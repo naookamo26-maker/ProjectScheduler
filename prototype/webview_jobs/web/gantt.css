@@ -1,0 +1,91 @@
+/* ガントチャート画面だけの見た目。色の役割は style.css の :root を使う。 */
+:root {
+  --g-row-alt: rgba(16, 24, 40, .025);
+  --g-weekend: rgba(16, 24, 40, .045);
+  --g-grid: #e9ecef;
+  --g-grid-strong: #d5dae0;
+  --g-milestone: #d1453b;
+  --g-today: #2f6fdb;
+  --g-bar-text: #1d2229;
+  --g-arrow: #44505e;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --g-row-alt: rgba(255, 255, 255, .025); --g-weekend: rgba(255, 255, 255, .035);
+    --g-grid: #272c32; --g-grid-strong: #363d45; --g-milestone: #f07167; --g-today: #6ea2f5;
+    --g-bar-text: #15181c; --g-arrow: #c6cdd6;
+  }
+}
+:root[data-theme="dark"] {
+  --g-row-alt: rgba(255, 255, 255, .025); --g-weekend: rgba(255, 255, 255, .035);
+  --g-grid: #272c32; --g-grid-strong: #363d45; --g-milestone: #f07167; --g-today: #6ea2f5;
+  --g-bar-text: #15181c; --g-arrow: #c6cdd6;
+}
+
+.check, .sel { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); white-space: nowrap; cursor: pointer; }
+.check input { accent-color: var(--accent); }
+.sel select {
+  font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: 6px; padding: 4px 6px;
+}
+
+.gbar { display: flex; align-items: center; gap: 12px; padding: 10px 16px 0; flex-wrap: wrap; }
+.gbar .filters { padding: 0; }
+
+.gmain { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 10px 16px 8px; min-height: 0; }
+.gwrap { position: relative; }
+.gscroll { position: absolute; inset: 0; overflow: auto; }
+#gspacer { width: 1px; height: 1px; }
+#gc { position: absolute; left: 0; top: 0; pointer-events: none; }
+.gscroll.panning { cursor: grabbing; }
+.gtip {
+  position: absolute; z-index: 5; pointer-events: none; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.18);
+  padding: 8px 10px; font-size: 12px; line-height: 1.5; max-width: 320px;
+}
+.gtip b { font-size: 13px; }
+.gtip .late { color: var(--danger); font-weight: 600; }
+.gtip .k { color: var(--text-3); }
+.gmsg { position: absolute; inset: 0; pointer-events: none; display: flex; align-items: center; justify-content: center; color: var(--text-3); padding: 24px; text-align: center; white-space: pre-line; }
+
+.gmsg[hidden], .gtip[hidden] { display: none; }
+
+.gside { overflow: auto; padding: 14px 14px 16px; }
+.gside h3 { margin: 0 0 8px; font-size: 13px; }
+.gside .sub { color: var(--text-3); font-size: 12px; margin-bottom: 10px; }
+.kv { display: grid; grid-template-columns: 84px 1fr; gap: 5px 8px; font-size: 12.5px; margin: 10px 0 12px; }
+.kv .k { color: var(--text-3); }
+.kv .late { color: var(--danger); font-weight: 600; }
+.legend { display: flex; flex-direction: column; gap: 2px; margin-top: 6px; }
+.legend-item {
+  display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; cursor: pointer;
+  border: 1px solid transparent; background: none; text-align: left; color: var(--text);
+}
+.legend-item:hover { background: var(--surface-2); }
+.legend-item.off { opacity: .4; }
+.legend-item .sw { width: 14px; height: 10px; border-radius: 3px; border: 1px solid rgba(0,0,0,.15); flex: none; }
+.legend-item .n { margin-left: auto; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.big-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+.big-stats .stat-v { font-size: 17px; }
+.stat.bad .stat-v { color: var(--danger); }
+.link-list { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 12px; }
+.link-list button {
+  text-align: left; border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  border-radius: 6px; padding: 4px 8px; cursor: pointer; font-size: 12px;
+}
+.link-list button:hover { border-color: var(--accent); color: var(--accent); }
+.link-list .x { color: var(--text-3); font-size: 11px; }
+.side-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.hint-box { font-size: 12px; color: var(--text-3); line-height: 1.6; border-top: 1px solid var(--border); padding-top: 10px; margin-top: 4px; }
+.hint-box kbd {
+  font: 11px/1 inherit; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px;
+  padding: 1px 4px; background: var(--surface-2); color: var(--text-2);
+}
+
+.perf {
+  padding: 4px 16px 8px; color: var(--text-3); font-size: 11.5px; font-variant-numeric: tabular-nums;
+  display: flex; gap: 14px; flex-wrap: wrap;
+}
+.perf b { color: var(--text-2); font-weight: 600; }
+
+#resort.stale { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); }

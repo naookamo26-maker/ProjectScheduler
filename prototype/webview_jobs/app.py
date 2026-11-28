@@ -13,8 +13,12 @@
 """
 
 import argparse
+import contextlib
+import io
 import json
 import sys
+import time
+from datetime import date
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,6 +30,10 @@ WEB = HERE / "web"
 sys.path.insert(0, str(ROOT))
 
 from gui.db import ProjectDatabase  # noqa: E402
+from gui.gantt_edit import WorkDayCalendar, format_entity_id, parse_entity_id  # noqa: E402
+from gui.gantt_generator import (  # noqa: E402
+    build_display, build_frames, compute_schedule_from_frames, validate_for_generation,
+)
 from gui.undo_manager import UndoManager  # noqa: E402
 
 
@@ -51,9 +59,11 @@ class Api:
     def _open(self, path):
         self.db = ProjectDatabase.open_existing(path)
         self.selected_job_id = None
+        self.selected_task = None  # ガントで選んでいるタスク [Job_ID, Task_ID]
+        self._display = None
         self.undo = UndoManager(
             self.db,
-            capture_ui_state=lambda: {"job_id": self.selected_job_id},
+            capture_ui_state=lambda: {"job_id": self.selected_job_id, "task": self.selected_task},
             restore_ui_state=self._restore_ui,
             apply_db_state=self.db.restore_state,
         )
@@ -63,6 +73,7 @@ class Api:
     def _restore_ui(self, state):
         if state:
             self.selected_job_id = state.get("job_id")
+            self.selected_task = state.get("task")
 
     # ---- 読み取り -------------------------------------------------------
 
@@ -216,6 +227,173 @@ class Api:
     def save(self):
         self.db.save()
         self.undo.mark_clean()
+        return True
+
+    # ---- ガントチャート ----------------------------------------------------
+
+    def gantt(self):
+        """今のDBの内容でスケジューリングし、描画に要るものだけを返す。
+
+        タスクは1件ずつの辞書ではなく、列ごとの配列（日付は起点からの日数）にして
+        渡す。16000件規模でも JSON が小さく、JS 側で配列のまま高速に扱えるため。"""
+        errors = validate_for_generation(self.db)
+        if errors:
+            return {"errors": errors}
+        t0 = time.perf_counter()
+        frames = build_frames(self.db)
+        display = build_display(self.db)
+        t1 = time.perf_counter()
+        # スケジューラは verbose=False でも警告を print するので、画面には出さない
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            df = compute_schedule_from_frames(
+                frames, verbose=False, distribution_ratio=self.db.get_project()["distribution_ratio"])
+        t2 = time.perf_counter()
+        self._display = display
+        payload = self._gantt_payload(df, display)
+        t3 = time.perf_counter()
+        payload["timing"] = {
+            "read_ms": round((t1 - t0) * 1000), "schedule_ms": round((t2 - t1) * 1000),
+            "pack_ms": round((t3 - t2) * 1000),
+        }
+        payload["selected_task"] = self.selected_task
+        payload.update(self._undo_state())
+        return payload
+
+    def _undo_state(self):
+        return {
+            "undo": self.undo.undo_label() if self.undo.can_undo() else None,
+            "redo": self.undo.redo_label() if self.undo.can_redo() else None,
+            "dirty": not self.undo.is_clean(),
+            "confirmed": self.db.has_confirmation(),
+        }
+
+    def _gantt_payload(self, df, display):
+        proj = self.db.get_project()
+        origin = min(df["Start_Date"].min().date(), date.fromisoformat(proj["start_date"])) if len(df) \
+            else date.fromisoformat(proj["start_date"])
+        o = origin.toordinal()
+
+        def off(ts):
+            return ts.date().toordinal() - o
+
+        team_keys = list(display["team_names"].keys())
+        team_idx = {k: i for i, k in enumerate(team_keys)}
+        wf_keys = list(display["workflow_names"].keys())
+        wf_idx = {k: i for i, k in enumerate(wf_keys)}
+        db_jobs = {format_entity_id("JOB", j["id"]): j for j in self.db.list_jobs()}
+
+        job_keys, job_idx = [], {}
+        names, name_idx = [], {}
+        cols = {k: [] for k in ("j", "k", "n", "s", "e", "es", "t", "o", "st", "p", "m")}
+        ms_idx = {m[0]: i for i, m in enumerate(display["milestone_markers"])}
+        status_code = {"in_progress": 1, "done": 2}
+        pins = display["start_pins"]
+        status = display["task_status"]
+        for r in df.itertuples(index=False):
+            if r.Job_ID not in job_idx:
+                job_idx[r.Job_ID] = len(job_keys)
+                job_keys.append(r.Job_ID)
+            if r.Task_Name not in name_idx:
+                name_idx[r.Task_Name] = len(names)
+                names.append(r.Task_Name)
+            key = (r.Job_ID, r.Task_ID)
+            cols["j"].append(job_idx[r.Job_ID])
+            cols["k"].append(r.Task_ID)
+            cols["n"].append(name_idx[r.Task_Name])
+            cols["s"].append(off(r.Start_Date))
+            cols["e"].append(off(r.End_Date))
+            # 開始日を固定したタスクなどは Earliest_Start が空（NaT）になる
+            cols["es"].append(off(r.Earliest_Start) if r.Earliest_Start == r.Earliest_Start else off(r.Start_Date))
+            cols["t"].append(team_idx.get(r.Team_ID, 0))
+            cols["o"].append(int(r.Deadline_Overrun_Days))
+            cols["st"].append(status_code.get(status.get(key), 0))
+            cols["p"].append(1 if key in pins else 0)
+            cols["m"].append(ms_idx.get(r.Milestone_ID, -1))
+
+        jobs = []
+        for k in job_keys:
+            j = db_jobs.get(k, {})
+            jobs.append({
+                "key": k, "name": j.get("name", k), "priority": j.get("priority") or 0,
+                "wf": wf_idx.get(format_entity_id("WF", j["workflow_id"]) if j else None, 0),
+                "tags": j.get("tags") or "",
+            })
+
+        # 依存（先行→後続）。ワークフロー内（ラグが負のものは除く。今のガントと同じ）と、
+        # スケジューラが実際に使ったジョブ間の依存。
+        task_pos = {(job_keys[j], k): i for i, (j, k) in enumerate(zip(cols["j"], cols["k"]))}
+        edges = []
+        deps_by_wf = {}
+        for jk, j in db_jobs.items():
+            wf = j["workflow_id"]
+            if wf not in deps_by_wf:
+                deps_by_wf[wf] = [d for d in self.db.list_task_dependencies(wf) if d["lag_days"] >= 0]
+            for d in deps_by_wf[wf]:
+                a = task_pos.get((jk, format_entity_id("T", d["predecessor_task_id"])))
+                b = task_pos.get((jk, format_entity_id("T", d["successor_task_id"])))
+                if a is not None and b is not None:
+                    edges += [a, b, 0]
+        for pred, succ, *_ in df.attrs.get("job_links", []):
+            a, b = task_pos.get(tuple(pred)), task_pos.get(tuple(succ))
+            if a is not None and b is not None:
+                edges += [a, b, 1]
+
+        hol = sorted({d.toordinal() - o for d in (display["common_holiday_dates"] | display["jp_holiday_dates"])})
+        return {
+            "project": proj["project_name"],
+            "origin": origin.isoformat(),
+            "today": date.today().toordinal() - o,
+            "teams": [{"key": k, "name": display["team_names"][k], "color": display["team_colors"].get(k, "#999")} for k in team_keys],
+            "workflows": [{"key": k, "name": display["workflow_names"][k], "color": display["workflow_colors"].get(k, "#999")} for k in wf_keys],
+            "milestones": [{"key": k, "name": n, "day": off(ts)} for k, n, ts in display["milestone_markers"]],
+            "holidays": [h for h in hol if -400 < h < 6000],
+            "jobs": jobs,
+            "names": names,
+            "tasks": cols,
+            "edges": edges,
+        }
+
+    def _calendar_day(self, iso, team_key):
+        cal = WorkDayCalendar.from_display(self._display)
+        return cal, cal.next_working(date.fromisoformat(iso), team_key)
+
+    def _check_editable(self, job_key, task_key, field):
+        if self.db.has_confirmation():
+            raise ValueError("計画を確定済みのファイルでの移動（変更案）は、試作では扱っていません")
+        st = (self._display or {}).get("task_status", {}).get((job_key, task_key))
+        if st == "done" or (st == "in_progress" and field == "start_pin_date"):
+            raise ValueError("進行中・完了のタスクは実績の日付で置くので、ここでは動かせません")
+
+    def move_task(self, job_key, task_key, team_key, new_start):
+        """バーを動かした先の日付を開始固定日にする（今のガントと同じ）。休業日なら次の稼働日へ。"""
+        self._check_editable(job_key, task_key, "start_pin_date")
+        _cal, d = self._calendar_day(new_start, team_key)
+        self.selected_task = [job_key, task_key]
+        with self.db.undo_group("タスクを移動"):
+            self.db.update_job_task_override_fields(
+                parse_entity_id(job_key), parse_entity_id(task_key), start_pin_date=d.isoformat())
+        return self.gantt()
+
+    def resize_task(self, job_key, task_key, team_key, start, new_end):
+        """バーの右端を動かした分を、営業日の日数上書きにする。new_end はその日を含まない終了日。"""
+        self._check_editable(job_key, task_key, "override_days")
+        cal = WorkDayCalendar.from_display(self._display)
+        days = max(1, cal.count(date.fromisoformat(start), date.fromisoformat(new_end), team_key))
+        self.selected_task = [job_key, task_key]
+        with self.db.undo_group("タスクの日数を変更"):
+            self.db.update_job_task_override_fields(
+                parse_entity_id(job_key), parse_entity_id(task_key), override_days=days)
+        return self.gantt()
+
+    def unpin_task(self, job_key, task_key):
+        self.selected_task = [job_key, task_key]
+        with self.db.undo_group("タスクの開始日の固定を解除"):
+            self.db.update_job_task_override_fields(
+                parse_entity_id(job_key), parse_entity_id(task_key), start_pin_date=None)
+        return self.gantt()
+
+    def select_task(self, job_key, task_key):
+        self.selected_task = [job_key, task_key] if job_key else None
         return True
 
     # ---- 共通の呼び出し口 ------------------------------------------------

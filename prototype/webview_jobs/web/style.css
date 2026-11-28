@@ -115,6 +115,14 @@ svg .fill { fill: currentColor; stroke: none; }
 .seg button.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); position: relative; z-index: 1; font-weight: 600; }
 .spacer { flex: 1; }
 
+/* ---- 画面の切り替え（タブ） ----------------------------------------- */
+.tabs { display: flex; gap: 2px; margin-right: 6px; }
+.tabs a {
+  padding: 6px 12px; border-radius: 6px; color: var(--text-2); text-decoration: none; font-weight: 600; font-size: 14px;
+}
+.tabs a:hover { background: var(--surface-2); }
+.tabs a.on { background: var(--accent-soft); color: var(--accent); }
+
 /* ---- 絞り込みのチップ ------------------------------------------------- */
 .filters { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 16px 0; }
 .fgroup { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
