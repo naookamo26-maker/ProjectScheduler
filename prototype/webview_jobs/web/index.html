@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ジョブ一覧（試作）</title>
+<link rel="stylesheet" href="vendor/tabulator.min.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-title">ジョブ</span>
+    <span class="count" id="job-count"></span>
+  </div>
+  <div class="search">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4 4"/></svg>
+    <input id="search" type="search" placeholder="ジョブ名・タグで探す">
+  </div>
+  <div class="seg" role="group" aria-label="まとめて表示">
+    <span class="seg-label">まとめる</span>
+    <button data-group="" class="on">なし</button>
+    <button data-group="workflow_id">ワークフロー</button>
+    <button data-group="milestone_id">マイルストーン</button>
+  </div>
+  <div class="spacer"></div>
+  <button class="icon-btn" id="undo" title="元に戻す (Ctrl+Z)" disabled>
+    <svg viewBox="0 0 20 20"><path d="M7 5L3 9l4 4"/><path d="M3 9h9a5 5 0 010 10h-2"/></svg>
+  </button>
+  <button class="icon-btn" id="redo" title="やり直す (Ctrl+Y)" disabled>
+    <svg viewBox="0 0 20 20"><path d="M13 5l4 4-4 4"/><path d="M17 9H8a5 5 0 000 10h2"/></svg>
+  </button>
+  <button class="btn" id="save" title="保存 (Ctrl+S)">保存</button>
+  <button class="icon-btn" id="theme" title="ライト／ダーク切り替え">
+    <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6"/><path d="M10 4a6 6 0 000 12z" class="fill"/></svg>
+  </button>
+</header>
+
+<div class="filters" id="filters"></div>
+
+<main class="split">
+  <section class="card list">
+    <div class="card-head">
+      <div class="actions">
+        <button class="btn primary" id="add">＋ 追加</button>
+        <button class="btn" id="dup">複製</button>
+        <button class="btn danger" id="del">削除</button>
+      </div>
+      <div class="hint">ダブルクリックで編集</div>
+    </div>
+    <div id="jobs-table"></div>
+  </section>
+
+  <aside class="card detail" id="detail">
+    <div class="empty">左の一覧からジョブを選んでください</div>
+  </aside>
+</main>
+
+<div id="toasts" aria-live="polite"></div>
+
+<script src="vendor/tabulator.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
