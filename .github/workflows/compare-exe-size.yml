@@ -8,10 +8,13 @@ name: Compare exe size (Qt vs Web prototype)
 
 on:
   workflow_dispatch: {}
-  # このファイルを変えて push したときだけ自動で走る（試作の比較用。常用しない）
+  # このファイルか試作の .exe に関わるファイルを変えて push したときだけ自動で走る
+  # （試作の比較用。常用しない）
   push:
     paths:
       - .github/workflows/compare-exe-size.yml
+      - prototype/webview_jobs/app.py
+      - prototype/webview_jobs/ProjectSchedulerWeb.spec
 
 jobs:
   build:
@@ -55,33 +58,53 @@ jobs:
           esac
           ls -l dist
 
-      # Web 版: .exe を --browser で起動し、画面ファイルと API が応答するまでの時間を測る
+      # Web 版: --browser で起動し、画面ファイルと API が応答するまでの時間を測る
       # （--onefile は起動のたびに一時フォルダへ展開するので、その時間も含まれる）。
+      # まず .exe にする前の Python スクリプトで試し、次に .exe で試す（失敗したとき、
+      # .exe 化の問題か Windows の問題かを切り分けるため）。.exe は画面を持たず出力先が
+      # 無いので、--log で記録をファイルに書かせ、失敗したら表示する。
+      # 起動テストが失敗しても、大きさの記録は続ける（continue-on-error）。
       - name: Smoke test (Web)
+        id: smoke
         if: matrix.variant != 'qt'
+        continue-on-error: true
         shell: pwsh
         run: |
-          $exe = (Get-Item dist\ProjectSchedulerWeb.exe).FullName
           $sample = (Get-Item data\Project_Schedule_Sample_GameDev_v22.pschedule).FullName
-          $sw = [Diagnostics.Stopwatch]::StartNew()
-          $p = Start-Process -FilePath $exe -ArgumentList '--browser','--no-open','--port','8777',$sample -PassThru
-          $ok = $false
-          while ($sw.Elapsed.TotalSeconds -lt 120) {
-            try { $page = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8777/gantt.html; $ok = $true; break }
-            catch { Start-Sleep -Milliseconds 100 }
+          function Test-Start($file, $prefix, $port, $log) {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $argv = @(@($prefix) + @('--browser','--no-open','--port',"$port",'--log',$log,$sample) | Where-Object { $_ })
+            $p = Start-Process -FilePath $file -ArgumentList $argv -PassThru
+            $ok = $false
+            while ($sw.Elapsed.TotalSeconds -lt 90) {
+              try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$port/gantt.html" | Out-Null; $ok = $true; break }
+              catch { Start-Sleep -Milliseconds 100 }
+              if ($p.HasExited) { break }
+            }
+            $t = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+            $n = 0
+            if ($ok) {
+              $g = Invoke-RestMethod -Method Post -TimeoutSec 60 -Uri "http://127.0.0.1:$port/api/gantt" -Body '[]'
+              if ($g.error) { Write-Host "API エラー: $($g.error)" } else { $n = $g.result.tasks.s.Count }
+            }
+            Write-Host "--- $file ($t 秒, 応答=$ok, タスク=$n, 終了済み=$($p.HasExited)) の記録 ---"
+            if (Test-Path $log) { Get-Content $log -Encoding utf8 | Write-Host } else { Write-Host "（記録ファイルなし）" }
+            if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force }
+            return @{ ok = ($ok -and $n -gt 0); t = $t; n = $n }
           }
-          $startup = [math]::Round($sw.Elapsed.TotalSeconds, 2)
-          if (-not $ok) { Stop-Process -Id $p.Id -Force; throw "起動しませんでした" }
-          $g = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8777/api/gantt -Body '[]'
-          if ($g.error) { Stop-Process -Id $p.Id -Force; throw "API エラー: $($g.error)" }
-          $n = $g.result.tasks.s.Count
-          Stop-Process -Id $p.Id -Force
-          Write-Host "startup=$startup s, tasks=$n"
-          if ($n -lt 1) { throw "タスクが0件でした" }
-          "STARTUP=$startup" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "TASKS=$n" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $py = Test-Start (Get-Command python).Source 'prototype\webview_jobs\app.py' 8776 "$env:RUNNER_TEMP\script.log"
+          $exe = Test-Start (Get-Item dist\ProjectSchedulerWeb.exe).FullName $null 8777 "$env:RUNNER_TEMP\exe.log"
+          Write-Host "script: $($py.ok) ($($py.t) 秒) / exe: $($exe.ok) ($($exe.t) 秒)"
+          if ($exe.ok) {
+            "STARTUP=$($exe.t)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+            "TASKS=$($exe.n)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          } else {
+            "STARTUP=失敗" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+            throw "exe が応答しませんでした（script: $($py.ok)）"
+          }
 
       - name: Record size
+        if: always()
         shell: pwsh
         run: |
           $f = Get-ChildItem dist\*.exe | Select-Object -First 1
@@ -92,6 +115,7 @@ jobs:
           "| ${{ matrix.label }} | $($f.Name) | **$mb MB** |" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: size-${{ matrix.variant }}
           path: result/${{ matrix.variant }}.json
@@ -126,7 +150,8 @@ jobs:
               if base and key != "qt":
                   d = (r["bytes"] - base["bytes"]) / 2**20
                   diff = f"{d:+.1f} MB（{r['bytes'] / base['bytes'] * 100:.0f}%）"
-              st = f"{r['startup_s']} 秒（{r['tasks']}タスクを計算）" if r.get("startup_s") else "—"
+              s = r.get("startup_s")
+              st = "—" if not s else ("起動テスト失敗" if s == "失敗" else f"{s} 秒（{r['tasks']}タスクを計算）")
               print(f"| {r['label']} | {r['file']} | **{r['mb']} MB** | {diff} | {st} |")
           EOF
           cat "$GITHUB_STEP_SUMMARY"
