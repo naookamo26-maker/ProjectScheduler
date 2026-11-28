@@ -79,6 +79,25 @@ python prototype/webview_jobs/app.py data/Project_Schedule_Sample_GameDev_v22.ps
 画面の最下段に、その場の計測値（計算・受け渡し・描画の内訳）を表示している。
 試作は計画の確定（変更案）を扱っていないので、その分の計算が今のアプリより少ない点に注意。
 
+## 配布サイズ（測定済み）
+
+GitHub Actions（windows-latest）で、今のアプリと同じ `--onefile` 構成でビルドして比べた
+（測定用のワークフローと spec は測定後に削除した）。
+
+| 種類 | `.exe` の大きさ |
+| --- | --- |
+| 今のアプリ（PySide6） | 78.3 MB |
+| Web 版（pywebview、plotly なし） | 33.4 MB（今の43%） |
+| Web 版＋Python 版 plotly（HTML 出力を今のまま残す場合） | 42.5 MB（今の54%） |
+
+PySide6 が抜ける分で約45MB減る。残りの大半は pandas・numpy（スケジューラが使う）。
+
+未解決: `.exe` にした Web 版を `--browser` で起動すると、プロジェクトを開いてサーバーを
+立てるところまでは進むが、Windows のランナー上では HTTP に応答しなかった（同じ環境で
+`.exe` にする前のスクリプトは0.8秒で応答した。Linux で作った `.exe` は応答した）。
+WebView2 の窓で開くモードは確かめていない。本格的に移行するときは、配布形態として
+最初に確かめること。
+
 ## 試作でやっていないこと
 
 - 多言語対応（`tr()`）。文言は日本語だけ。

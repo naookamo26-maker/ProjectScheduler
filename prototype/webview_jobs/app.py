@@ -25,12 +25,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-if getattr(sys, "frozen", False):
-    # PyInstaller の .exe: 画面ファイルは展開先の一時フォルダ（sys._MEIPASS）に同梱している
-    WEB = Path(sys._MEIPASS) / "web"
-else:
-    WEB = HERE / "web"
-    sys.path.insert(0, str(HERE.parents[1]))  # リポジトリ直下（gui/ を import するため）
+ROOT = HERE.parents[1]
+WEB = HERE / "web"
+sys.path.insert(0, str(ROOT))
 
 from gui.db import ProjectDatabase  # noqa: E402
 from gui.gantt_edit import WorkDayCalendar, format_entity_id, parse_entity_id  # noqa: E402
@@ -466,22 +463,11 @@ def main():
     p.add_argument("--browser", action="store_true", help="WebView2 ではなく既定のブラウザで開く")
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--no-open", action="store_true", help="--browser 時にブラウザを自動で開かない")
-    p.add_argument("--log", help="動作の記録を書き出すファイル（.exe は画面を持たず出力先が無いため、調査用）")
     a = p.parse_args()
-    if a.log:
-        import faulthandler
-        f = open(a.log, "w", encoding="utf-8", buffering=1)
-        sys.stdout = sys.stderr = f
-        faulthandler.enable(f)
-        faulthandler.dump_traceback_later(20, exit=False)  # 20秒たっても止まっていたら、その場所を書く
-    print(f"起動: frozen={getattr(sys, 'frozen', False)} web={WEB} exists={WEB.exists()}")
     api = Api(a.project)
-    print("プロジェクトを開きました")
 
     if a.browser:
         server, url = run_browser(api, a.port)
-        if a.log:
-            faulthandler.cancel_dump_traceback_later()
         if not a.no_open:
             webbrowser.open(url)
         try:
