@@ -1,0 +1,132 @@
+name: Compare exe size (Qt vs Web prototype)
+
+# 今のアプリ（PySide6）と Web 画面の試作（pywebview / WebView2）を、同じ
+# --onefile 構成で windows-latest 上でビルドし、.exe の大きさを比べる。
+# 結果は実行結果ページの Summary に表で出す。.exe そのものは Artifact に
+# 残さない（保存容量の上限を圧迫しないため。比べたいのは大きさだけ）。
+# Web 版は実際に起動して API が応答するところまで確かめ、起動にかかった時間も測る。
+
+on:
+  workflow_dispatch: {}
+  # このファイルを変えて push したときだけ自動で走る（試作の比較用。常用しない）
+  push:
+    paths:
+      - .github/workflows/compare-exe-size.yml
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: qt
+            label: 今のアプリ（PySide6）
+          - variant: web
+            label: Web版（pywebview、plotlyなし）
+          - variant: web-plotly
+            label: Web版＋plotly（HTML出力をPython版plotlyのまま残す場合）
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Web 版の環境には PySide6 を入れない（入っていないものは取り込まれようがないため）
+      - name: Install dependencies
+        shell: bash
+        run: |
+          pip install pyinstaller
+          case "${{ matrix.variant }}" in
+            qt)         pip install -r requirements.txt ;;
+            web)        pip install "pandas>=2.0" "numpy>=1.24" "pywebview==5.4" ;;
+            web-plotly) pip install "pandas>=2.0" "numpy>=1.24" "plotly>=5.20" "pywebview==5.4" ;;
+          esac
+          pip list
+
+      - name: Build
+        shell: bash
+        run: |
+          case "${{ matrix.variant }}" in
+            qt)         pyinstaller packaging/ProjectSchedulerGUI.spec ;;
+            web)        pyinstaller prototype/webview_jobs/ProjectSchedulerWeb.spec ;;
+            web-plotly) WITH_PLOTLY=1 pyinstaller prototype/webview_jobs/ProjectSchedulerWeb.spec ;;
+          esac
+          ls -l dist
+
+      # Web 版: .exe を --browser で起動し、画面ファイルと API が応答するまでの時間を測る
+      # （--onefile は起動のたびに一時フォルダへ展開するので、その時間も含まれる）。
+      - name: Smoke test (Web)
+        if: matrix.variant != 'qt'
+        shell: pwsh
+        run: |
+          $exe = (Get-Item dist\ProjectSchedulerWeb.exe).FullName
+          $sample = (Get-Item data\Project_Schedule_Sample_GameDev_v22.pschedule).FullName
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process -FilePath $exe -ArgumentList '--browser','--no-open','--port','8777',$sample -PassThru
+          $ok = $false
+          while ($sw.Elapsed.TotalSeconds -lt 120) {
+            try { $page = Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8777/gantt.html; $ok = $true; break }
+            catch { Start-Sleep -Milliseconds 100 }
+          }
+          $startup = [math]::Round($sw.Elapsed.TotalSeconds, 2)
+          if (-not $ok) { Stop-Process -Id $p.Id -Force; throw "起動しませんでした" }
+          $g = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8777/api/gantt -Body '[]'
+          if ($g.error) { Stop-Process -Id $p.Id -Force; throw "API エラー: $($g.error)" }
+          $n = $g.result.tasks.s.Count
+          Stop-Process -Id $p.Id -Force
+          Write-Host "startup=$startup s, tasks=$n"
+          if ($n -lt 1) { throw "タスクが0件でした" }
+          "STARTUP=$startup" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "TASKS=$n" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Record size
+        shell: pwsh
+        run: |
+          $f = Get-ChildItem dist\*.exe | Select-Object -First 1
+          $mb = [math]::Round($f.Length / 1MB, 1)
+          $o = [ordered]@{ variant = '${{ matrix.variant }}'; label = '${{ matrix.label }}'; file = $f.Name; bytes = $f.Length; mb = $mb; startup_s = $env:STARTUP; tasks = $env:TASKS }
+          New-Item -ItemType Directory -Force result | Out-Null
+          $o | ConvertTo-Json | Out-File -Encoding utf8 "result\${{ matrix.variant }}.json"
+          "| ${{ matrix.label }} | $($f.Name) | **$mb MB** |" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: size-${{ matrix.variant }}
+          path: result/${{ matrix.variant }}.json
+          retention-days: 1
+
+  summary:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: size-*
+          merge-multiple: true
+          path: result
+
+      - name: Summary table
+        run: |
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json, pathlib
+          rows = {p.stem: json.loads(p.read_text(encoding="utf-8-sig")) for p in pathlib.Path("result").glob("*.json")}
+          base = rows.get("qt")
+          print("## .exe の大きさ（--onefile）\n")
+          print("| 種類 | ファイル | 大きさ | 今のアプリとの差 | 起動して応答するまで |")
+          print("| --- | --- | --- | --- | --- |")
+          for key in ("qt", "web", "web-plotly"):
+              r = rows.get(key)
+              if not r:
+                  print(f"| {key} | （ビルド失敗） | | | |")
+                  continue
+              diff = ""
+              if base and key != "qt":
+                  d = (r["bytes"] - base["bytes"]) / 2**20
+                  diff = f"{d:+.1f} MB（{r['bytes'] / base['bytes'] * 100:.0f}%）"
+              st = f"{r['startup_s']} 秒（{r['tasks']}タスクを計算）" if r.get("startup_s") else "—"
+              print(f"| {r['label']} | {r['file']} | **{r['mb']} MB** | {diff} | {st} |")
+          EOF
+          cat "$GITHUB_STEP_SUMMARY"

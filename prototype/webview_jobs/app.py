@@ -25,9 +25,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[1]
-WEB = HERE / "web"
-sys.path.insert(0, str(ROOT))
+if getattr(sys, "frozen", False):
+    # PyInstaller の .exe: 画面ファイルは展開先の一時フォルダ（sys._MEIPASS）に同梱している
+    WEB = Path(sys._MEIPASS) / "web"
+else:
+    WEB = HERE / "web"
+    sys.path.insert(0, str(HERE.parents[1]))  # リポジトリ直下（gui/ を import するため）
 
 from gui.db import ProjectDatabase  # noqa: E402
 from gui.gantt_edit import WorkDayCalendar, format_entity_id, parse_entity_id  # noqa: E402
