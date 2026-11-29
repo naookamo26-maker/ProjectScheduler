@@ -250,26 +250,41 @@ export function WorkflowsTab() {
   const selectedRow = (kind) => sel.find((k) => k.startsWith(kind + ":"));
   const nodeName = (id) => (g.nodes.find((n) => n.id === id) || {}).name || "";
 
-  // 表の上の操作（追加・編集・削除）。kind: "t"（タスク）/ "p"（依存テンプレート）
-  const tableTools = (kind, add) => html`<div class="toolbar">
-    <button class="btn small primary" onClick=${add}><${Icon} name="plus" size=${13} />${tr("追加")}</button>
-    <button class="btn small" onClick=${() => { const k = selectedRow(kind); k ? open(kind, Number(k.slice(2))) : infoDialog(tr("編集"), tr("編集する行を選択してください。")); }}>${tr("編集...")}</button>
-    <button class="btn small danger" onClick=${() => { const k = selectedRow(kind); k ? deleteSelected([k]) : infoDialog(tr("削除"), tr("削除する行を選択してください。")); }}><${Icon} name="trash" size=${13} />${tr("削除")}</button></div>`;
-  const teamColor = (n) => n.color;
+  // 表の上の操作（追加・編集・削除）。kind: "t"（タスク）/ "p"（依存テンプレート）。行を選んでいないときは編集・削除を押せない
+  const tableTools = (kind, add) => {
+    const k = selectedRow(kind);
+    return html`<div class="toolbar">
+      <button class="btn small primary" onClick=${add}><${Icon} name="plus" size=${13} />${tr("追加")}</button>
+      <button class="btn small" disabled=${!k} onClick=${() => k && open(kind, Number(k.slice(2)))}><${Icon} name="edit" size=${13} />${tr("編集...")}</button>
+      <button class="btn small danger" disabled=${!k} onClick=${() => k && deleteSelected([k])}><${Icon} name="trash" size=${13} />${tr("削除")}</button></div>`;
+  };
+  // 表の見出し: 題・件数のラベル・薄い説明の2段
+  const panelHead = (title, n, note, tools, tpl) => html`<header class="wt-head">
+    <div class="wt-title"><h3>${title}<span class=${"wt-count" + (tpl ? " tpl" : "")}>${n}</span></h3><p>${note}</p></div>${tools}</header>`;
+  const wfColor = (id) => ((list || []).find((w) => w.id === id) || {}).color;
 
   const tableView = g && html`<div class="wtables">
-    <section class="bpanel"><header><h3>${tr("タスク一覧（上流→下流の順に表示）")}<span class="count">${g.nodes.length}</span></h3>${tableTools("t", () => taskFlow(null))}</header>
-      <div class="bbody"><table class="btable wtable"><colgroup><col /><col class="w-team" /><col class="w-days" /><col /></colgroup>
-        <thead><tr><th>${tr("タスク名")}</th><th>${tr("担当チーム")}</th><th class="c">${tr("所要日数")}</th><th>${tr("先行タスク")}</th></tr></thead>
-        <tbody>${g.rows.map((r) => { const n = g.nodes.find((x) => x.id === r.id); return html`<tr key=${r.id} class=${"task-row" + (sel.includes(keyOf("t", r.id)) ? " selected" : "")}
-          onClick=${() => setSel([keyOf("t", r.id)])} onDblClick=${() => open("t", r.id)}>
-          <td class="strong">${n.name}</td><td><span class="wteam"><i class="dot" style=${{ background: teamColor(n) }}></i>${n.team_name}</span></td>
-          <td class="c">${tr("{default_days}日", { default_days: n.days })}</td><td class="muted">${r.preds.join(tr("、"))}</td></tr>`; })}</tbody></table></div></section>
-    <section class="bpanel"><header><h3>${tr("依存テンプレート（このワークフローが他のワークフローに依存する場合の既定タスク対応）")}<span class="count">${g.templates.length}</span></h3>${tableTools("p", () => templateFlow(null))}</header>
-      <div class="bbody"><table class="btable wtable"><thead><tr><th>${tr("このワークフローのタスク")}</th><th>${tr("依存先ワークフロー")}</th><th>${tr("依存先タスク")}</th></tr></thead>
-        <tbody>${g.templates.map((t) => html`<tr key=${t.id} class=${"tpl-row" + (sel.includes(keyOf("p", t.id)) ? " selected" : "")}
+    <section class="bpanel">${panelHead(tr("タスク一覧"), g.nodes.length, tr("上流→下流の順に表示"), tableTools("t", () => taskFlow(null)))}
+      <div class="bbody"><table class="btable wtable"><colgroup><col class="w-no" /><col class="w-name" /><col class="w-team" /><col class="w-days" /><col /></colgroup>
+        <thead><tr><th class="c">#</th><th>${tr("タスク名")}</th><th>${tr("担当チーム")}</th><th class="c">${tr("所要日数")}</th><th>${tr("先行タスク")}</th></tr></thead>
+        <tbody>${g.rows.length === 0 ? html`<tr class="wt-empty"><td colspan="5">${tr("タスクはありません")}</td></tr>`
+          : g.rows.map((r, i) => { const n = g.nodes.find((x) => x.id === r.id); return html`<tr key=${r.id} class=${"task-row" + (sel.includes(keyOf("t", r.id)) ? " selected" : "")}
+          style=${{ "--tc": n.color }} onClick=${() => setSel([keyOf("t", r.id)])} onDblClick=${() => open("t", r.id)}>
+          <td class="c"><span class="wt-no">${i + 1}</span></td>
+          <td class="strong">${n.name}</td>
+          <td><span class="wt-team" title=${n.team_name}><i class="dot"></i><span class="t">${n.team_name}</span></span></td>
+          <td class="c"><span class="wt-days">${tr("{default_days}日", { default_days: n.days })}</span></td>
+          <td class="wt-preds">${r.preds.length ? r.preds.map((p) => html`<span class="wt-pred">${p}</span>`) : html`<span class="wt-none">—</span>`}</td></tr>`; })}</tbody></table></div></section>
+    <section class="bpanel tpl">${panelHead(tr("依存テンプレート"), g.templates.length, tr("他のワークフローに依存するときの、既定のタスクの対応"), tableTools("p", () => templateFlow(null)), true)}
+      <div class="bbody"><table class="btable wtable tpl"><colgroup><col class="w-name2" /><col class="w-arrow" /><col /><col /></colgroup>
+        <thead><tr><th>${tr("このワークフローのタスク")}</th><th></th><th>${tr("依存先ワークフロー")}</th><th>${tr("依存先タスク")}</th></tr></thead>
+        <tbody>${g.templates.length === 0 ? html`<tr class="wt-empty"><td colspan="4">${tr("依存テンプレートはありません")}</td></tr>`
+          : g.templates.map((t) => html`<tr key=${t.id} class=${"tpl-row" + (sel.includes(keyOf("p", t.id)) ? " selected" : "")}
           onClick=${() => setSel([keyOf("p", t.id)])} onDblClick=${() => open("p", t.id)}>
-          <td class="strong">${nodeName(t.task_id)}</td><td>${t.workflow_name}</td><td>${t.target_name}</td></tr>`)}</tbody></table></div></section></div>`;
+          <td class="strong">${nodeName(t.task_id)}</td>
+          <td class="c wt-arrow"><${Icon} name="arrow_left" size=${14} /></td>
+          <td><span class="wt-wf" title=${t.workflow_name}><i class="dot" style=${{ background: wfColor(t.workflow_id) }}></i><span class="t">${t.workflow_name}</span></span></td>
+          <td class="strong">${t.target_name}</td></tr>`)}</tbody></table></div></section></div>`;
 
   const current = list.find((w) => w.id === wfId);
   return html`<div class="workflows">

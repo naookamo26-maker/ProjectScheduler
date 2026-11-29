@@ -22,6 +22,8 @@ export const ICON_PATHS = {
   fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
   alert: "M12 3l10 18H2zM12 10v4M12 17h.01",
   check: "M5 12l4 4 10-10",
+  edit: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4",
+  arrow_left: "M19 12H5M11 6l-6 6 6 6",
   clock: "M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3 3",
   layers: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
   flag: "M5 21V4M5 4h11l-2 4 2 4H5",

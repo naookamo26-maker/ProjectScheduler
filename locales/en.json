@@ -719,5 +719,10 @@
  "－ 変動点": "− Change point",
  "－削除": "− Delete",
  "／": " / ",
- "右クリックで追加・右端の丸からドラッグで依存・ホイールで拡大縮小": "Right-click to add · Drag from the right circle to add a dependency · Wheel to zoom"
+ "右クリックで追加・右端の丸からドラッグで依存・ホイールで拡大縮小": "Right-click to add · Drag from the right circle to add a dependency · Wheel to zoom",
+ "タスク一覧": "Tasks",
+ "上流→下流の順に表示": "Listed upstream → downstream",
+ "他のワークフローに依存するときの、既定のタスクの対応": "Default task mapping when this workflow depends on another",
+ "タスクはありません": "No tasks",
+ "依存テンプレートはありません": "No dependency templates"
 }
