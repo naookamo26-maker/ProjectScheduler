@@ -1,7 +1,7 @@
 // 画面で使う小さなアイコン（線で描く SVG。色は文字色に従う）。
 import { html } from "../vendor/preact-htm.module.js";
 
-const ICON_PATHS = {
+export const ICON_PATHS = {
   basic: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
   workflow: "M5 7h4v4H5zM15 4h4v4h-4zM15 14h4v4h-4zM9 9h3l3-3M12 9l3 7",
   jobs: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",

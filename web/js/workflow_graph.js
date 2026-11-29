@@ -5,7 +5,7 @@
 //       ノードの右の丸から別のノードへドラッグして依存を作る・ダブルクリックで編集・右クリックでメニュー・Delete で削除。
 import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import { tr } from "./i18n.js";
-import { Icon } from "./icons.js";
+import { Icon, ICON_PATHS } from "./icons.js";
 
 export const NODE_W = 170;
 export const NODE_H = 64;
@@ -20,6 +20,29 @@ function Fit(boxes, w, h, pad = 40) {
   const x1 = Math.max(...boxes.map((b) => b.x + b.w)); const y1 = Math.max(...boxes.map((b) => b.y + b.h));
   const k = Math.max(0.2, Math.min(1.5, (w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0)));
   return { k, tx: (w - (x1 - x0) * k) / 2 - x0 * k, ty: (h - (y1 - y0) * k) / 2 - y0 * k };
+}
+
+// 文字の幅（ラベルの丸の幅を決めるため。画面と同じ書体で測る）
+let measureCtx = null;
+function textWidth(text, font) {
+  if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
+  measureCtx.font = font;
+  return measureCtx.measureText(text).width;
+}
+
+// 最短日数の目盛り（画面の座標）。両端の区切り＋淡い線＋中央に時計のアイコン付きの丸いラベル
+function Marker({ x0, x1, y, text }) {
+  const family = getComputedStyle(document.body).fontFamily;
+  const w = Math.ceil(textWidth(text, `700 12px ${family}`)) + 12 + 5 + 22;
+  const cx = (x0 + x1) / 2; const h = 24;
+  const left = cx - w / 2; const right = cx + w / 2;
+  return html`<g class="wmarker" pointer-events="none">
+    ${left - 6 > x0 && html`<line x1=${x0} x2=${left - 6} y1=${y} y2=${y} class="wmarker-line" />`}
+    ${right + 6 < x1 && html`<line x1=${right + 6} x2=${x1} y1=${y} y2=${y} class="wmarker-line" />`}
+    <line x1=${x0} x2=${x0} y1=${y - 7} y2=${y + 7} class="wmarker-tick" /><line x1=${x1} x2=${x1} y1=${y - 7} y2=${y + 7} class="wmarker-tick" />
+    <rect x=${left} y=${y - h / 2} width=${w} height=${h} rx=${h / 2} class="wmarker-bg" />
+    <path d=${ICON_PATHS.clock} transform=${`translate(${left + 11},${y - 6}) scale(0.5)`} class="wmarker-icon" />
+    <text x=${left + 11 + 12 + 5} y=${y + 4.2} class="wmarker-text">${text}</text></g>`;
 }
 
 export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete, onFitKey }) {
@@ -155,7 +178,8 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
   const arrow = (b) => `${b.x},${b.y} ${b.x - 9},${b.y - 4.5} ${b.x - 9},${b.y + 4.5}`;
   const taskBoxes = g.nodes.map((n) => place("t", n));
   const allBoxes = [...taskBoxes, ...g.templates.map((n) => place("p", n))];
-  const markerY = allBoxes.length ? Math.min(...allBoxes.map((b) => b.y)) - 40 : 0;
+  // 最短日数の目盛り: 拡大縮小の外（画面の座標）に描き、文字の大きさを倍率によらず一定にする。位置と長さだけ図に合わせる
+  const topY = allBoxes.length ? Math.min(...allBoxes.map((b) => b.y)) : 0;
   const mx0 = taskBoxes.length ? Math.min(...taskBoxes.map((b) => b.x)) : 0;
   const mx1 = taskBoxes.length ? Math.max(...taskBoxes.map((b) => b.x + NODE_W)) : 0;
   // 枠の幅に収まるように切る（全角は半角のおよそ2倍の幅として見積もる。文字数で切ると全角の名前がはみ出す）
@@ -180,11 +204,9 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
       onDblClick=${onDouble} onContextMenu=${onContext} onKeyDown=${onKeyDown}>
       <defs><marker id="warrow" markerWidth="1" markerHeight="1"></marker>
         <clipPath id="wnode-clip"><rect width=${NODE_W} height=${NODE_H} rx="10" /></clipPath></defs>
+      ${g.nodes.length > 0 && html`<${Marker} x0=${view.tx + mx0 * view.k} x1=${view.tx + mx1 * view.k} y=${view.ty + topY * view.k - 30}
+        text=${tr("最短{days}日", { days: g.min_duration })} />`}
       <g transform=${`translate(${view.tx},${view.ty}) scale(${view.k})`}>
-        ${g.nodes.length > 0 && html`<g class="wmarker"><line x1=${mx0} x2=${mx1} y1=${markerY} y2=${markerY} />
-          <line x1=${mx0} x2=${mx0} y1=${markerY - 6} y2=${markerY + 6} /><line x1=${mx1} x2=${mx1} y1=${markerY - 6} y2=${markerY + 6} />
-          <rect x=${(mx0 + mx1) / 2 - 38} y=${markerY - 10} width="76" height="20" class="wmarker-bg" />
-          <text x=${(mx0 + mx1) / 2} y=${markerY + 4} text-anchor="middle">${tr("最短{days}日", { days: g.min_duration })}</text></g>`}
         ${g.edges.map((e) => {
           const p = nodeBy.get(e.pred); const s = nodeBy.get(e.succ); if (!p || !s) return null;
           const a = anchorOut("t", p); const b = anchorIn(s); const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
