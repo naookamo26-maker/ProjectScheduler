@@ -29,7 +29,7 @@ def test_values_round_trip_through_the_file(tmp_path):
 
 def test_invalid_values_are_rejected_and_broken_files_fall_back_to_defaults(tmp_path):
     path = tmp_path / "b.ini"
-    path.write_text("[%General]\nlanguage=klingon\nundo_memory_limit_mb=abc\n"
+    path.write_text("[app]\nlanguage=klingon\nundo_memory_limit_mb=abc\n"
                     "[gantt]\nbar_show_name=maybe\ndrag_modifier=ctrl\n", encoding="utf-8")
     s = ws.AppSettings(str(path))
     assert s.get("language") == s.default("language")
@@ -44,7 +44,7 @@ def test_invalid_values_are_rejected_and_broken_files_fall_back_to_defaults(tmp_
 
 def test_unknown_entries_survive_a_save(tmp_path):
     path = tmp_path / "c.ini"
-    path.write_text("[ui]\ngeometry=@ByteArray(abc)\nname=x\n[%General]\nlanguage=en\n", encoding="utf-8")
+    path.write_text("[ui]\ngeometry=@ByteArray(abc)\nname=x\n[app]\nlanguage=en\n", encoding="utf-8")
     s = ws.AppSettings(str(path))
     s.set("undo_memory_limit_mb", 64)
     s.sync()

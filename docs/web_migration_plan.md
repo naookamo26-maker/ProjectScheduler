@@ -115,8 +115,9 @@ Web では画面の状態が JS 側にあるため、次の形に変える。
 ### 2-6. オプション設定
 
 - 今の ini ファイル（QSettings の IniFormat、`gui/app_settings.py`）を、Qt を使わずに
-  読み書きする `webapp/settings.py` に置き換える。**保存先とキー名は変えない**ので、
-  利用者の設定は引き継がれる
+  読み書きする `webapp/settings.py` に置き換える。**保存先とキー名は今のアプリと同じ**
+  にする（v1.3.3 で、再起動で戻ってしまうキー `general/…` を `app/…` に改めた。実用前なので、古いキーの
+  引き継ぎはしない）
 - 表示言語の既定（OS の言語）は、Qt の `QLocale` の代わりに Windows の API
   （`GetUserDefaultUILanguage`）で求める
 - 「ドラッグするときに押すキー」など、ガント固有の設定はそのまま移す

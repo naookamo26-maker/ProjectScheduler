@@ -60,13 +60,32 @@ def test_saved_values_survive_reopening(settings_path):
     assert reopened.get("language") == "vi"
 
 
+def test_saved_values_are_read_by_another_process(settings_path):
+    """回帰テスト: キーが "general/…" だと、ファイルには書かれるのに、別のプロセスで開くと
+    読めなかった（再起動で表示言語・Undoのメモリ上限が戻る）。QSettings は同じプロセスの
+    中では内容を共有するので、上の再オープンのテストでは見つからない。"""
+    import subprocess
+
+    s = AppSettings(settings_path)
+    s.set("language", "zh_CN")
+    s.set("undo_memory_limit_mb", 256)
+    s.sync()
+    code = (
+        "import sys; from gui.app_settings import AppSettings; s = AppSettings(sys.argv[1]); "
+        "print(s.get('language'), s.get('undo_memory_limit_mb'))"
+    )
+    out = subprocess.run([sys.executable, "-c", code, settings_path], capture_output=True, text=True,
+                         cwd=str(Path(__file__).resolve().parent.parent), env=dict(os.environ)).stdout
+    assert out.split() == ["zh_CN", "256"]
+
+
 def test_broken_values_in_the_file_fall_back_to_defaults(settings_path):
     """ini は手で編集できるので、型違い・範囲外・選択肢外の値でも起動できること。"""
     raw = QSettings(settings_path, QSettings.IniFormat)
-    raw.setValue("general/undo_memory_limit_mb", "たくさん")
+    raw.setValue("app/undo_memory_limit_mb", "たくさん")
     raw.setValue("plan/full_replan_threshold_percent", 500)
     raw.setValue("gantt/drag_modifier", "meta")
-    raw.setValue("general/language", "fr")
+    raw.setValue("app/language", "fr")
     raw.sync()
 
     s = AppSettings(settings_path)

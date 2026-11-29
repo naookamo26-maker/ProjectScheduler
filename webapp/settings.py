@@ -6,9 +6,8 @@ docs/web_migration_plan.md 2-6。**保存先とキー名は今のアプリと同
 
 - ini は QSettings の IniFormat と同じ形で読み書きする。セクション名はキーの `/` の前
   （`[gantt]`）、キー中の `/` は `\\`、値に記号などを含むときは `"…"` で囲む。
-  `general/…` のキーは `[%general]` で書く（`%` は「この名前そのまま」の意味）。Qt は自分では
-  `[%General]` と書くが、読み直すと別のキー `General/…` として扱い `general/…` が取れない
-  ため、今のアプリが読める小文字の形で書く。読むときは `[%General]` も受け付ける。
+  キーを `general/…` にしないのは、Qt が `[%General]` と書き、読み直すと別のキー（`General/…`）に
+  なるため（`gui/app_settings.py` の同名の注意）。
 - 読み書きしない項目（ウィンドウの位置の `@ByteArray(…)` など）も、書き戻すときに消さない。
 - 項目・既定値・取りうる値は OPTIONS に集める。今のアプリの `gui.app_settings.OPTIONS` と
   一致していることを `tests/test_webapp_settings.py` が確かめる（移行の間、二重に持つため）。
@@ -108,8 +107,8 @@ class _Option:
 
 
 OPTIONS = {
-    "language": _Option("general/language", system_language, str, choices=SUPPORTED_LANGUAGES),
-    "undo_memory_limit_mb": _Option("general/undo_memory_limit_mb", 128, int, minimum=16, maximum=4096),
+    "language": _Option("app/language", system_language, str, choices=SUPPORTED_LANGUAGES),
+    "undo_memory_limit_mb": _Option("app/undo_memory_limit_mb", 128, int, minimum=16, maximum=4096),
     "gantt_drag_modifier": _Option("gantt/drag_modifier", "shift", str, choices=DRAG_MODIFIERS),
     "moved_bar_highlight_seconds": _Option(
         "gantt/moved_bar_highlight_seconds", 0, int, minimum=0, maximum=60),
@@ -205,7 +204,7 @@ def _parse_ini(text):
         if not line or line.startswith((";", "#")):
             continue
         if line.startswith("[") and line.endswith("]"):
-            section = line[1:-1].lstrip("%").lower()
+            section = line[1:-1].lower()
             continue
         if "=" not in line:
             continue
@@ -222,8 +221,8 @@ def _render_ini(values):
         section, _slash, name = key.partition("/") if "/" in key else ("general", "", key)
         sections.setdefault(section, []).append((name.replace("/", "\\"), raw))
     out = []
-    for section, items in sorted(sections.items(), key=lambda kv: (kv[0] == "general", kv[0])):
-        out.append(f"[%{section}]" if section == "general" else f"[{section}]")
+    for section, items in sorted(sections.items()):
+        out.append(f"[{section}]")
         out.extend(f"{name}={raw}" for name, raw in items)
         out.append("")
     return "\n".join(out)
