@@ -4,6 +4,7 @@ import {
   TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, showAbout, showOptions, undo,
 } from "./actions.js";
 import { menuLabel, tr } from "./i18n.js";
+import { AnalysisTab } from "./tab_analysis.js";
 import { GanttTab } from "./tab_gantt.js";
 import { runPlanAction, useCanConfirmSelected } from "./plan_actions.js";
 import { JobsTab } from "./tab_jobs.js";
@@ -104,7 +105,7 @@ export function tabDefinitions() {
     { title: tr("ワークフロー設計"), panel: placeholder(tr("ワークフロー設計"), tr("ワークフローとタスクの依存関係、およびワークフロー間の依存テンプレートをここで設計します。")) },
     { title: tr("ジョブ作成"), panel: JobsTab },
     { title: tr("ガントチャート"), panel: GanttTab },
-    { title: tr("プロジェクト分析"), panel: placeholder(tr("プロジェクト分析"), tr("ガントチャートタブの計算結果を、KPI・マイルストーン別サマリーとして集計表示します。")) },
+    { title: tr("プロジェクト分析"), panel: AnalysisTab },
   ];
 }
 

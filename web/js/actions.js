@@ -176,6 +176,7 @@ export async function quit() {
 export function currentUiState() {
   return {
     tab: state.tab, jobs: { selected: state.selectedJobId, dep: state.selectedDep }, gantt: { selected: state.selectedTasks },
+    analysis: state.analysis,
   };
 }
 
@@ -190,6 +191,7 @@ async function history(name) {
     if (ui && Number.isInteger(ui.tab) && ui.tab >= 0 && ui.tab < TAB_COUNT) update({ tab: ui.tab });
     if (ui && ui.jobs) update({ selectedJobId: ui.jobs.selected, selectedDep: ui.jobs.dep });
     if (ui && ui.gantt) update({ selectedTasks: ui.gantt.selected || [] });
+    if (ui && ui.analysis) update({ analysis: { ...state.analysis, ...ui.analysis } });
     update({ dataRevision: (state.dataRevision || 0) + 1 });
     requestScheduleSoon();
   } catch (e) { await showError(e); }

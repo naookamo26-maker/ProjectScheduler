@@ -353,3 +353,48 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; backg
 .plan-band .btn.small:disabled { opacity: .45; }
 .replan-preview { margin: 8px 0; } .replan-preview > div { margin: 2px 0; }
 .dialog .body .hint { white-space: pre-line; }
+
+/* ---- プロジェクト分析タブ ---- */
+.analysis { padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; overflow: auto; height: 100%; box-sizing: border-box; }
+.astatus { font-size: 12px; color: var(--text-muted); }
+.astatus.error { color: var(--danger); border: 1px solid var(--danger); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
+.kpi-row { display: grid; grid-template-columns: repeat(6, minmax(120px, 1fr)); gap: 8px; }
+.kpi-tile { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.kpi-title { font-size: 11px; color: var(--text-muted); }
+.kpi-value { font-size: 20px; font-weight: 600; margin: 2px 0; white-space: nowrap; }
+.kpi-value.alert { color: var(--danger); }
+.kpi-sub { font-size: 11px; color: var(--text-muted); min-height: 14px; }
+.asub { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
+.asubtab { background: transparent; color: var(--text-muted); border: 1px solid transparent; border-bottom: 0; padding: 6px 14px; cursor: pointer; border-radius: 6px 6px 0 0; font: inherit; }
+.asubtab.active { background: var(--surface); color: var(--text); border-color: var(--border); font-weight: 600; }
+.asection { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.atoolbar { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.atoolbar .seg { display: flex; gap: 4px; }
+.atoolbar .btn.small.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.atable-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 6px; }
+.atable { border-collapse: collapse; width: 100%; font-size: 13px; }
+.atable th { background: var(--surface-2); text-align: left; font-weight: 600; padding: 5px 10px; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.atable td { padding: 4px 10px; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.atable .r { text-align: right; }
+.atable td.alert { color: var(--danger); }
+.atable tr.bold td { font-weight: 700; }
+.atable tr.selectable { cursor: pointer; }
+.atable tr.selectable:hover { background: var(--hover); }
+.atable tr.selected { background: var(--g-row-sel); }
+.achart-title { font-size: 13px; font-weight: 600; }
+.achart { display: flex; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); position: relative; }
+.achart-scroll { overflow-x: auto; flex: 1; position: relative; }
+.alabel { font-size: 11px; fill: var(--text-muted); }
+.agrid { stroke: var(--g-grid); stroke-width: 1; }
+.agrid.light { stroke-opacity: .5; }
+.aband { stroke: var(--surface); stroke-width: 1; fill-opacity: .9; }
+.acap { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.ams { stroke: var(--g-milestone); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.amslabel { font-size: 10px; fill: var(--g-milestone); }
+.apeak { stroke: var(--danger); stroke-width: 1; stroke-dasharray: 4 3; }
+.apeaklabel { font-size: 11px; font-weight: 700; fill: var(--danger); }
+.achart-tip { position: absolute; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px;
+  font-size: 12px; white-space: pre; pointer-events: none; box-shadow: var(--shadow); z-index: 5; }
+.alegend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
+.alegend i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; }
+@media (max-width: 1000px) { .kpi-row { grid-template-columns: repeat(3, minmax(120px, 1fr)); } }

@@ -675,7 +675,11 @@ def test_a_move_makes_a_draft_that_can_be_discarded_and_the_tooltip_tells_both_p
     wait_band(page, "confirmed")
     # 確定後の結果が届くのを待つ（届くと表示が作り直され、バーの位置が変わる）
     page.wait_for_function("() => window.__ps.gantt.model !== window.__m0 && window.__ps.gantt.model.CS")
-    page.wait_for_timeout(1500)
+    for _ in range(40):  # 表示が作り直されなくなる（落ち着く）まで待つ。負荷が高いと確定後の再計算が遅れる
+        page.evaluate("() => { window.__m1 = window.__ps.gantt.model; }")
+        page.wait_for_timeout(700)
+        if page.evaluate("() => window.__ps.gantt.model === window.__m1"):
+            break
     page.click("button:has-text('日単位')")
     idx = select_bars(page, ("ジョブ1", "設計"))
     page.evaluate("l => window.__ps.gantt.setSelection(l)", idx)

@@ -280,4 +280,4 @@ def _translations(api):
 
 
 # タブごとの処理（同じ表 `_HANDLERS` に足す）。ここより後に import する（handler を使うため）。
-from webapp import gantt, jobs  # noqa: E402,F401
+from webapp import analysis, gantt, jobs  # noqa: E402,F401
