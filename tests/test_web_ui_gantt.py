@@ -71,7 +71,7 @@ def test_clicking_a_job_name_selects_all_its_tasks_and_a_bar_shows_the_details(p
     page.wait_for_selector(".gside .task-title")
     assert page.inner_text(".gside .sub") == "ジョブ1" and page.inner_text(".gside .task-title") == "設計"
     side = page.inner_text(".gside")
-    assert "チーム1" in side and "3日間" in side and "M2" in side
+    assert "3営業日" in side and "M2" in side and page.input_value(".e-team") == ""  # 計算上の日程・締切・チーム（既定）
     page.click(".gside button:has-text('選択を外す')")
     page.wait_for_selector(".gside .task-title", state="detached")
     page.evaluate("window.__ps.gantt.select(0)")
@@ -186,6 +186,7 @@ def test_cross_job_dependencies_are_drawn_as_arrows(page, ids, app):
     open_gantt(page)
     edges = page.evaluate("window.__ps.gantt.model.data.edges")
     assert len(edges) == 3 and edges[2] == 0
+    page.wait_for_timeout(600)  # 受け取り直しなどの再描画が落ち着くまで
     # 矢印の線の色（半透明の灰）が、後のタスクの左で見つかる = 何も描かないモードとの差
     def painted(mode):
         return page.evaluate("""async ([mode, task]) => { const g = window.__ps.gantt;
@@ -431,3 +432,160 @@ def test_the_drag_preview_uses_the_team_holidays_so_it_matches_the_saved_positio
             break
         page.wait_for_timeout(100)
     assert pinned[5:].replace("-", "/") == target
+
+
+# -- タスクの編集（右の欄）・右クリックメニュー --------------------------------------------------------
+
+
+def select_bars(page, *names):
+    """(ジョブ, タスク) の名前でバーを選ぶ。"""
+    idx = [bar(page, j, k)["i"] for j, k in names]
+    page.evaluate("l => window.__ps.gantt.setSelection(l)", idx)
+    return idx
+
+
+def override(app, ids, job, task):
+    return next(t for t in app.api.call("job_tasks", [ids[job]])["result"]["tasks"] if t["id"] == ids[task])
+
+
+def wait_override(page, app, ids, job, task, field, value, tries=60):
+    """書き込みが済むまで待ってから、上書きの値を確かめる（画面の操作は非同期に API を呼ぶ）。"""
+    for _ in range(tries):
+        if override(app, ids, job, task)[field] == value:
+            return
+        page.wait_for_timeout(100)
+    assert override(app, ids, job, task)[field] == value
+
+
+def test_the_editor_edits_one_task_and_each_change_is_one_undo(page, ids, app):
+    open_gantt(page)
+    select_bars(page, ("ジョブ1", "設計"))
+    page.wait_for_selector(".editor .e-days")
+    page.fill(".e-days", "6")
+    page.keyboard.press("Enter")  # 数値は Enter かフォーカスを外したときに確定する
+    page.wait_for_function("document.title.includes('*')")
+    assert override(app, ids, "j1", "a1")["override_days"] == 6
+    page.wait_for_function("document.querySelector('.e-days').value === '6'")
+    page.select_option(".e-team", label="チーム2")
+    page.wait_for_function(f"document.querySelector('.e-team').value === '{ids['t2']}'")
+    assert override(app, ids, "j1", "a1")["team_id"] == ids["t2"]
+    page.fill(".e-tags", "重要 ,レビュー")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('.e-tags').value === '重要, レビュー'")
+    assert app.api.call("app_state")["result"]["project"]["undo_label"] == "タスク タグを変更"
+    menu(page, "編集", "元に戻す")
+    page.wait_for_function("document.querySelector('.e-tags').value === ''")
+    assert override(app, ids, "j1", "a1")["tags"] == ""
+
+
+def test_pin_now_and_a_weekend_pin_is_moved_with_a_message(page, ids, app):
+    open_gantt(page)
+    select_bars(page, ("ジョブ1", "設計"))
+    page.click(".e-pin-now")
+    page.wait_for_function("document.querySelector('.e-pin').value !== ''")
+    assert override(app, ids, "j1", "a1")["start_pin_date"] == page.input_value(".e-pin")
+    page.fill(".e-pin", "2026-02-07")  # 土曜日
+    page.wait_for_function("document.querySelector('.e-pin').value === '2026-02-09'")
+    page.wait_for_function("document.querySelector('.gstatus').innerText.includes('休業日のため')")  # 再計算のあとに出る
+
+
+def test_status_locks_the_fields_that_do_not_matter_and_actual_dates_appear(page, ids, app):
+    open_gantt(page)
+    select_bars(page, ("ジョブ1", "設計"))
+    page.select_option(".e-status", "done")
+    page.wait_for_selector(".e-fact-start")
+    assert page.is_disabled(".e-pin") and page.is_disabled(".e-days") and page.is_disabled(".e-team") and page.is_disabled(".e-active")
+    assert "実績の日付" in page.get_attribute(".e-pin", "title")
+    assert "完了のタスクは、実績の開始日〜終了日に置きます" in page.inner_text(".e-note")
+    page.fill(".e-fact-start", "2026-02-07")  # 土曜日でも、実際に作業した日としてそのまま記録する
+    page.wait_for_function("document.querySelector('.e-note').innerText.includes('2026-02-07 は休業日です')")
+    page.select_option(".e-status", "")
+    page.wait_for_selector(".e-fact-start", state="detached")
+    assert not page.is_disabled(".e-pin")
+
+
+def test_the_multi_editor_shifts_unpins_and_edits_tags_and_shows_mixed_values(page, ids, app):
+    app.api.call("set_task_override", [ids["j1"], ids["a1"], {"team_id": ids["t2"], "start_pin_date": "2026-03-02"}])
+    open_gantt(page)
+    page.click("button:has-text('週単位')")
+    select_bars(page, ("ジョブ1", "設計"), ("ジョブ1", "実装"))
+    page.wait_for_selector(".editor.multi")
+    assert "2件のタスクを編集" in page.inner_text(".editor h3")
+    assert page.input_value(".editor.multi .erow:has(.k:text-is('チーム')) select") == "__mixed__"  # 値が揃っていない
+    assert "（複数の値）" in page.inner_text(".editor.multi")
+    page.click(".e-unpin")
+    page.wait_for_function("document.title.includes('*')")
+    assert override(app, ids, "j1", "a1")["start_pin_date"] is None
+    page.click(".e-tag-add")
+    page.fill(".dialog input[type=text]", "新, 重要")
+    page.click(".dialog .btn.primary")
+    wait_override(page, app, ids, "j1", "a1", "tags", "新, 重要")
+    assert override(app, ids, "j1", "a2")["tags"] == "新, 重要"
+    assert app.api.call("app_state")["result"]["project"]["undo_label"] == "タスク タグを追加"
+    page.fill(".e-shift", "2")
+    page.click(".e-shift-go")
+    for task in ("a1", "a2"):
+        for _ in range(60):
+            if override(app, ids, "j1", task)["start_pin_date"]:
+                break
+            page.wait_for_timeout(100)
+        assert override(app, ids, "j1", task)["start_pin_date"]
+
+
+def test_the_right_click_menu_acts_on_the_selection_and_disables_what_does_not_apply(page, ids, app):
+    open_gantt(page)
+    page.click("button:has-text('日単位')")
+    b = bar(page, "ジョブ1", "設計")
+    page.evaluate("window.__ps.gantt.setSelection([])")
+    page.mouse.click((b["x1"] + b["x2"]) / 2, b["y"], button="right")  # 選ばれていないバー → そのバーだけを選んでメニュー
+    page.wait_for_selector(".ctxmenu")
+    assert page.inner_text(".ctx-title") == "ジョブ1 / 設計"
+    assert page.is_disabled(".ctx-item:has-text('固定を解除')") and page.is_disabled(".ctx-item:has-text('既定の日数に戻す')")
+    page.click(".ctx-item:has-text('開始日を固定')")
+    page.wait_for_function("document.title.includes('*')")
+    assert override(app, ids, "j1", "a1")["start_pin_date"] is not None
+    page.wait_for_function("window.__ps.gantt.selected.length === 1")
+    # 日数を増減…（ダイアログに営業日数を入れる）
+    page.mouse.click((b["x1"] + b["x2"]) / 2, b["y"], button="right")
+    page.wait_for_selector(".ctxmenu")
+    page.click(".ctx-item:has-text('日数を増減')")
+    page.fill(".dialog input[type=text]", "2")
+    page.click(".dialog .btn.primary")
+    page.wait_for_function("!document.querySelector('.dialog')")
+    wait_override(page, app, ids, "j1", "a1", "override_days", 5)  # 3 + 2
+    # 状態・チームは、今の値に印が付く
+    page.mouse.click((b["x1"] + b["x2"]) / 2, b["y"], button="right")
+    page.wait_for_selector(".ctxmenu")
+    assert "checked" in page.get_attribute(".ctx-item:has-text('未着手')", "class")
+    page.click(".ctx-item:has-text('進行中')")
+    page.wait_for_function("document.querySelector('.e-pin') && document.querySelector('.e-pin').disabled")
+    assert override(app, ids, "j1", "a1")["status"] == "in_progress"
+
+
+def test_the_context_menu_is_not_shown_without_a_selection_and_esc_closes_it(page, ids):
+    open_gantt(page)
+    page.evaluate("window.__ps.gantt.setSelection([])")
+    box = page.locator(".gscroll").bounding_box()
+    page.mouse.click(box["x"] + 400, box["y"] + 120, button="right")  # 何も選んでいない
+    page.wait_for_timeout(200)
+    assert not page.is_visible(".ctxmenu")
+    select_bars(page, ("ジョブ1", "設計"))
+    page.mouse.click(box["x"] + 400, box["y"] + 120, button="right")  # 何も無い所でも、選択中のタスクへのメニュー
+    page.wait_for_selector(".ctxmenu")
+    page.keyboard.press("Escape")
+    page.wait_for_selector(".ctxmenu", state="detached")
+
+
+def test_a_move_of_started_and_not_started_tasks_says_how_many_were_skipped(page, ids, app):
+    app.api.call("set_task_override", [ids["j1"], ids["a1"], {"status": "in_progress"}])
+    page.reload()
+    page.wait_for_selector(".tab:not([disabled])")
+    open_gantt(page)
+    page.click("button:has-text('日単位')")
+    idx = select_bars(page, ("ジョブ1", "設計"), ("ジョブ1", "実装"))
+    b = bar(page, "ジョブ1", "実装")
+    page.evaluate("l => window.__ps.gantt.setSelection(l)", idx)
+    x = (b["x1"] + b["x2"]) / 2
+    drag(page, x, b["y"], x + 34 * 2, b["y"])
+    page.wait_for_function("document.title.includes('*')")
+    page.wait_for_function("document.querySelector('.gstatus').innerText.includes('進行中・完了の1件には適用しませんでした。')")

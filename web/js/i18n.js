@@ -17,7 +17,7 @@ export function currentLanguage() { return language; }
 
 export function tr(text, values) {
   const translated = catalog[text] || text;
-  return values ? translated.replace(/\{(\w+)\}/g, (m, key) => (key in values ? values[key] : m)) : translated;
+  return values ? translated.replace(/\{(\w+)(?::[^}]*)?\}/g, (m, key) => (key in values ? values[key] : m)) : translated;
 }
 
 // Qt のメニューの文言（"保存(&S)"・"&Save"）から、ニーモニックの印を取り除く。

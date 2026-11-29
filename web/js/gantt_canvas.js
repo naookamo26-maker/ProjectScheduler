@@ -2,7 +2,7 @@
 // Preact には依存しない。タスクは列ごとの配列で受け取り、見えている行・期間だけを描く
 // （16230タスクでも1回の描画は数ミリ秒）。
 //
-//   const g = createGantt(host, { onSelect, onMove, onResize, onBodyPressed, getModifier })
+//   const g = createGantt(host, { onSelect, onMove, onResize, onBodyPressed, onContextMenu, getModifier })
 //   g.load(payload)            // webapp/gantt.py の gantt_view の payload
 //   g.setRows([ジョブの番号…]) // 表示するジョブと、その並び
 //   g.select(i) / g.setSelection([i…]) / g.fit() / g.setZoom(px/日) / g.setArrows("none"|"selected"|"all")
@@ -22,7 +22,7 @@ const MIN_PPD = 0.15, MAX_PPD = 60;
 const EMPTY = new Set();
 
 export function createGantt(host, {
-  onSelect = () => {}, onMove = () => {}, onResize = () => {}, onBodyPressed = () => {}, getModifier = () => "shift",
+  onSelect = () => {}, onMove = () => {}, onResize = () => {}, onBodyPressed = () => {}, onContextMenu = () => {}, getModifier = () => "shift",
 } = {}) {
   host.innerHTML = '<div class="gscroll"><div class="gspacer"></div></div><canvas class="gcanvas"></canvas><div class="gtip" hidden></div>';
   const sc = host.querySelector(".gscroll");
@@ -650,6 +650,17 @@ export function createGantt(host, {
     }
     return b.ctrl ? [...new Set([...view.selection, ...hits])] : hits;
   }
+
+  // 右クリックは選択を変えない（複数選択したままメニューを使える）。ただし選ばれていないバーを右クリックしたときは、
+  // そのバーだけを選んでからメニューを出す。何も無い所でも、選択中のタスクへのメニューを出す
+  sc.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    if (!G) return;
+    const [px, py] = local(e);
+    const h = hit(px, py);
+    if (h && h.i !== undefined && !view.selection.has(h.i)) setSelection([h.i]);
+    if (view.selection.size) onContextMenu({ x: e.clientX, y: e.clientY });
+  });
 
   const onUp = (e) => {
     if (view.pan) { view.pan = null; sc.classList.remove("panning"); return; }

@@ -23,7 +23,7 @@ async function attempt(fn, title) {
 // テキスト・数値の入力欄。キー入力のたびではなく、フォーカスが外れたとき（Enter でも）に1回だけ送る
 // （連続して値が変わる入力を1回の Undo にまとめる。docs/web_migration_plan.md 2-2）。
 // onCommit が false を返したとき（保存を断られた）は、入力した文字を捨てて元の値に戻す。
-function CommitInput({ value, onCommit, disabled, title, type = "text", ...rest }) {
+export function CommitInput({ value, onCommit, disabled, title, type = "text", ...rest }) {
   const shown = value == null ? "" : String(value);
   const [text, setText] = useState(shown);
   const latest = useRef(shown);
@@ -38,7 +38,7 @@ function CommitInput({ value, onCommit, disabled, title, type = "text", ...rest 
     onKeyDown=${(e) => { if (e.key === "Enter") e.target.blur(); else if (e.key === "Escape") { setText(shown); } }} />`;
 }
 
-function Select({ value, onChange, options, disabled, title, className }) {
+export function Select({ value, onChange, options, disabled, title, className }) {
   return html`<select class=${className || ""} value=${value == null ? "" : String(value)} disabled=${disabled}
     title=${title || ""} onChange=${(e) => onChange(e.target.value)}>
     ${options.map((o) => html`<option value=${String(o.value)}>${o.label}</option>`)}

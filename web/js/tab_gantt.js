@@ -3,7 +3,8 @@
 // schedule_updated の知らせが届く。このタブはそのたびにデータを受け取り直す。
 import { html, useEffect, useMemo, useRef, useState } from "../vendor/preact-htm.module.js";
 import { call, onEvent } from "./bridge.js";
-import { showError } from "./actions.js";
+import { showDialog, showError } from "./actions.js";
+import { ContextMenu, TaskEditor } from "./gantt_editor.js";
 import { tr } from "./i18n.js";
 import { createGantt } from "./gantt_canvas.js";
 import { state, update, useStore } from "./store.js";
@@ -30,13 +31,14 @@ function keepOrder(previous, fresh) {
 
 const emptyFilter = () => ({ workflow: new Set(), team: new Set(), tag: new Set(), taskTag: new Set(), q: "", late: false });
 
-function Side({ gantt, selected, focusTeams, setFocusTeams, onSelectTask, onClear }) {
+function Side({ gantt, selected, focusTeams, setFocusTeams, onSelectTask, onClear, editor }) {
   const statusText = [tr("未着手"), tr("進行中"), tr("完了")];
   const info = selected.length === 1 ? selected[0] : null;
   if (selected.length > 1) { // 複数選択（編集は次の段階）。選んだタスクの一覧
     return html`<aside class="gside">
       <h3>${tr("選択中の{n}件のタスク", { n: selected.length })}</h3>
       <div class="side-actions"><button class="btn" onClick=${onClear}>${tr("選択を外す")}</button></div>
+      ${editor}
       <div class="link-list">${selected.slice(0, 40).map((d) => html`<button class="link" key=${d.i} onClick=${() => onSelectTask(d.i)}>${d.task}<span class="x"> — ${d.job} (${d.start})</span></button>`)}</div>
     </aside>`;
   }
@@ -63,14 +65,10 @@ function Side({ gantt, selected, focusTeams, setFocusTeams, onSelectTask, onClea
   return html`<aside class="gside">
     <div class="sub">${info.job}</div>
     <h3 class="task-title">${info.task}</h3>
+    ${editor}
     <div class="kv">
-      <span class="k">${tr("チーム")}</span><span><span class="sw" style=${{ background: info.teamColor }}></span> ${info.team}</span>
-      <span class="k">${tr("開始日")}</span><span>${info.start}${info.pinned ? tr("（固定）") : ""}</span>
-      <span class="k">${tr("終了日")}</span><span>${info.end}</span>
-      <span class="k">${tr("期間")}</span><span>${tr("{days}日間", { days: info.days })}</span>
       <span class="k">${tr("締切")}</span><span>${info.milestone ? tr("{name}（{end_date}）", { name: info.milestone.name, end_date: info.milestone.date }) : "—"}</span>
       ${info.overrun > 0 ? html`<span class="k">${tr("超過")}</span><span class="late">${tr("マイルストーンの締切を{overrun_days}日超過", { overrun_days: info.overrun })}</span>` : null}
-      <span class="k">${tr("状態")}</span><span>${statusText[info.status]}</span>
     </div>
     <div class="side-actions"><button class="btn" onClick=${onClear}>${tr("選択を外す")}</button></div>
     <h3>${tr("このタスクが待っているタスク")}</h3>
@@ -98,9 +96,11 @@ export function GanttTab() {
   const [note, setNote] = useState("");                     // 編集のあとの注意書き（他に動いたタスクの件数など）
   const [ratio, setRatio] = useState(null);                 // 配置（0〜100%）の表示中の値
   const modifierRef = useRef("shift");                      // バーをドラッグするときに押すキー（オプション）
-  const pendingRef = useRef(null);                          // 書き込んだあと、再計算の結果を待っている編集
+  const pendingRef = useRef([]);                            // 書き込んだあと、再計算の結果を待っている編集（続けて編集しても失わない）
   const actionsRef = useRef({});                            // キャンバスの操作から呼ぶ（常に最新の関数）
   const highlightTimer = useRef(0);
+  const [editData, setEditData] = useState(null);           // 選んだタスクの編集の欄（gantt_task_rows）
+  const [menu, setMenu] = useState(null);                   // 右クリックメニュー {at, data}
 
   // キャンバスは1回だけ作る
   useEffect(() => {
@@ -113,6 +113,7 @@ export function GanttTab() {
       onMove: (m) => actionsRef.current.move(m),
       onResize: (r) => actionsRef.current.resize(r),
       onBodyPressed: () => actionsRef.current.clearHighlight(),
+      onContextMenu: (at) => actionsRef.current.contextMenu(at),
       getModifier: () => modifierRef.current,
     });
     ganttRef.current = g;
@@ -160,7 +161,8 @@ export function GanttTab() {
       .then((r) => {
         if (!live) return;
         if (r.payload) { cache.payload = r.payload; cache.revision = r.revision; }
-        if (r.state !== "fresh") { cache.payload = null; cache.revision = null; }
+        // 計算中は、前のチャートを残す（続けて編集しても、チャートが消えない）。エラーのときだけ捨てる
+        if (r.state === "error") { cache.payload = null; cache.revision = null; }
         // どの並びの選択肢で受け取った結果か（選択肢を変えた直後は、古い並びの結果がまだ表示されている）
         setView({ ...r, opts: `${prefs.grouping}|${prefs.order}|${prefs.descending}` });
       })
@@ -206,7 +208,14 @@ export function GanttTab() {
     setShown({ tasks: count, jobs: g.rows.length });
     if (first) g.fit(); // 全体表示になるのは、初めて描くときと A キーだけ（作り直しても表示位置は保つ）
     // 選んでいたタスクを戻す（編集の後は、選んだバーが見えるようにスクロールする）
-    const edit = pendingRef.current;
+    // 書き込んだ編集のうち、この結果（再計算）に反映されたもの。rev は書き込んだあとのDBの版で、結果の版以前なら反映済み
+    const resultRev = Number(String(view.revision).split(":")[1]);
+    const done = view.payload ? pendingRef.current.filter((e) => e.rev <= resultRev) : [];
+    pendingRef.current = pendingRef.current.filter((e) => !done.includes(e));
+    const edit = done.length ? {
+      before: done[0].before, edited: new Set(done.flatMap((e) => [...e.edited])),
+      note: done.map((e) => e.note).join(""), adjusted: done.reduce((n, e) => n + e.adjusted, 0),
+    } : null;
     const sel = state.selectedTasks.map(([j, k]) => g.indexOf(j, k)).filter((i) => i >= 0);
     g.setSelection(sel, { notify: false, reveal: !!edit });
     setSelected(sel.map((i) => g.describe(i)));
@@ -218,7 +227,6 @@ export function GanttTab() {
 
   // 編集の結果（再計算のあと）: 編集したもの以外で日程が変わったタスクを黄色の内枠で強調し、件数を知らせる
   function finishEdit(g, payload, edit) {
-    pendingRef.current = null;
     const m = g.model;
     const moved = new Set();
     for (let i = 0; i < m.n; i++) {
@@ -240,38 +248,78 @@ export function GanttTab() {
   }
 
   // 書き込む（1回の操作が1回の Undo）。成功したら、再計算の結果を受け取って後始末する
+  const selectedKeys = () => state.selectedTasks;
   actionsRef.current = {
     clearHighlight() { const g = ganttRef.current; if (g) g.setHighlight(new Set()); setNote(""); },
     async move({ indices, n, skipped }) {
       const g = ganttRef.current; const m = g.model;
       const keys = indices.map((i) => [m.data.jobs[m.J[i]].key, m.data.tasks.k[i]]);
-      const r = await write(() => call("gantt_move", [keys, n]), keys);
-      if (r && skipped) setNote((x) => x + tr("進行中・完了の{n}件には適用しませんでした。", { n: skipped }));
+      await write(() => call("gantt_move", [keys, n]), keys, skipped ? tr("進行中・完了の{n}件には適用しませんでした。", { n: skipped }) : "");
     },
     async resize({ i, newEnd }) {
       const g = ganttRef.current; const m = g.model;
       const key = [m.data.jobs[m.J[i]].key, m.data.tasks.k[i]];
       await write(() => call("gantt_resize", [key[0], key[1], newEnd]), [key]);
     },
+    // 右クリック: メニューに出す今の値を取ってから出す
+    async contextMenu(at) {
+      try { setMenu({ at, data: await call("gantt_task_rows", [selectedKeys()]) }); } catch (e) { await showError(e); }
+    },
   };
 
-  async function write(run, keys) {
-    const g = ganttRef.current; const m = g.model; const payload = cache.payload;
+  async function write(run, keys, extraNote = "") {
+    const g = ganttRef.current; const m = g.model; const payload = m.data;
     const before = new Map();
     for (let i = 0; i < m.n; i++) before.set(`${payload.jobs[m.J[i]].key}|${payload.tasks.k[i]}`, [m.S[i], m.E[i]]);
-    pendingRef.current = { before, edited: new Set(keys.map(([j, k]) => `${j}|${k}`)), note: "", adjusted: 0 };
+    const entry = { before, edited: new Set(keys.map(([j, k]) => `${j}|${k}`)), note: extraNote, adjusted: 0, rev: Infinity };
+    pendingRef.current.push(entry);
     clearTimeout(highlightTimer.current); g.setHighlight(new Set());
     try {
       const r = await run();
-      pendingRef.current.adjusted = r.adjusted || 0;
+      entry.adjusted = r.adjusted || 0;
+      if (r.notes) entry.note += r.notes; // 休業日の補正・適用しなかった件数など
+      entry.rev = r.rev === undefined ? 0 : r.rev;
       setTick((x) => x + 1);
       return r;
     } catch (e) {
-      pendingRef.current = null;
+      pendingRef.current = pendingRef.current.filter((x) => x !== entry);
       await showError(e, tr("タスクの編集"));
       return null;
     }
   }
+
+  // 編集の欄・右クリックメニューからの操作（選んでいるタスクすべてに）
+  const editAction = (action, value) => write(() => call("gantt_edit", [selectedKeys(), action, value]), selectedKeys());
+  const saveFact = (start, end) => {
+    const [jobKey, taskKey] = selectedKeys()[0];
+    return write(() => call("gantt_fact", [jobKey, taskKey, start, end]), [[jobKey, taskKey]]);
+  };
+  const shiftSelected = (n) => write(() => call("gantt_move", [selectedKeys(), n]), selectedKeys());
+  const inputDialog = (title, body) => showDialog({
+    title, body, input: { value: "" },
+    buttons: [{ label: tr("キャンセル"), value: null }, { label: "OK", value: "__input__", primary: true }],
+  });
+  const askTags = async (action) => {
+    const text = await inputDialog(action === "tags_add" ? tr("タグを追加") : tr("タグを外す"),
+      action === "tags_add" ? tr("追加するタグ（カンマ区切り）:") : tr("外すタグ（カンマ区切り）:"));
+    if (text && text.trim()) editAction(action, text);
+  };
+  const askDays = async () => {
+    const n = selectedKeys().length;
+    const text = await inputDialog(tr("日数を増減"), n <= 1 ? tr("日数を何営業日増やしますか（マイナスで減らします）:")
+      : tr("選んだ{n}件のタスクの日数を、それぞれ何営業日増やしますか（マイナスで減らします）:", { n }));
+    const delta = parseInt(text, 10);
+    if (Number.isInteger(delta) && delta !== 0) editAction("days_delta", delta);
+  };
+
+  // 選んだタスクの編集の欄（再計算のあとも読み直す）
+  const selectionKey = JSON.stringify(s.selectedTasks);
+  useEffect(() => {
+    if (!s.selectedTasks.length) { setEditData(null); return undefined; }
+    let live = true;
+    call("gantt_task_rows", [s.selectedTasks]).then((d) => { if (live) setEditData(d); }).catch(() => {});
+    return () => { live = false; };
+  }, [selectionKey, view, tick]);
 
   // 配置（distribution_ratio）: 操作中は表示を変えるだけで、操作が終わったときに1回だけ確定して計算し直す
   const ratioTimer = useRef(0);
@@ -328,7 +376,7 @@ export function GanttTab() {
 
   const message = !view ? null
     : view.state === "error" ? tr("スケジューリングできないため、チャートを表示できません。上の赤字の内容を確認してください。")
-      : view.state === "pending" ? tr("計算中")
+      : view.state === "pending" ? (cache.payload ? null : tr("計算中"))  // 再計算中は前のチャートを見せたまま
         : ready && shown.tasks === 0 && total > 0 ? tr("絞り込みの条件に合うタスクがありません。「絞り込み」の条件を見直してください。")
           : ready && total === 0 ? tr("有効なタスクがありません。") : null;
   const errorText = view && (view.state === "error" ? view.message : view.errors);
@@ -391,8 +439,11 @@ export function GanttTab() {
       <div class="gwrap section" ref=${host}></div>
       ${message ? html`<div class="gmsg">${message}</div>` : null}
       <${Side} gantt=${g} selected=${selected} focusTeams=${focusTeams} setFocusTeams=${setFocusTeams}
-        onSelectTask=${(i) => g.setSelection([i], { reveal: true })} onClear=${() => g.setSelection([])} />
+        onSelectTask=${(i) => g.setSelection([i], { reveal: true })} onClear=${() => g.setSelection([])}
+        editor=${html`<${TaskEditor} data=${editData} edit=${editAction} saveFact=${saveFact} shift=${shiftSelected} askTags=${askTags} />`} />
     </div>
+    ${menu ? html`<${ContextMenu} at=${menu.at} data=${menu.data} edit=${editAction} askDays=${askDays} close=${() => setMenu(null)}
+      openEditor=${() => { const el = document.querySelector(".gside .editor input:not(:disabled), .gside .editor select:not(:disabled)"); if (el) el.focus(); }} />` : null}
     <div class="gstatus">${ready ? view.summary + note + (filtered ? tr("絞り込みで{shown}件を表示しています。", { shown: shown.tasks }) : "") : ""}</div>
   </div>`;
 }

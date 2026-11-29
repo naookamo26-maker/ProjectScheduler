@@ -12,11 +12,13 @@ docs/web_migration_plan.md P3）。
 - 絞り込み（ワークフロー・チーム・タグ・ジョブ名・間に合わないジョブ）は画面側で行う
 """
 
-from datetime import date
+import time
+from datetime import date, timedelta
 
+from gui.db import normalize_tags, parse_tags
 from gui.gantt_edit import WorkDayCalendar, format_entity_id, parse_entity_id
 from gui.gantt_row_order import GROUP_ALL, GROUPINGS, ORDER_START, ORDERS, sort_job_ids
-from i18n import tr
+from i18n import N_, tr
 from webapp.api import handler
 from webapp.session import ApiError
 
@@ -160,11 +162,20 @@ def gantt_view(api, known_revision=None, grouping=GROUP_ALL, order=ORDER_START, 
 # ガントの日程は計算結果なので、バーを直接書き換えるのではなく、タスク上書き（ジョブ作成タブの
 # 「タスク上書き」と同じもの）を書き換えて、計算し直す。1回の操作が1回の Undo で戻る。
 
-def _fresh(api):
-    """編集の前提になる、最新の日程の結果。無ければ（計算中・エラー）編集させない。"""
+def _wait_fresh(api, timeout=30.0):
+    """日程の計算が済むのを待つ（直前の編集の再計算が終わっていないときに、続けて編集しても失敗しないように）。
+    DB のスレッドは待つあいだ他の呼び出しを止めるが、計算は別スレッドで進み、DB には触れない。"""
     api.session.require_open()
     api.worker.ensure_fresh()
-    if not api.worker.is_fresh():
+    deadline = time.monotonic() + timeout
+    while api.worker.is_pending() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return api.worker.is_fresh()
+
+
+def _fresh(api):
+    """編集の前提になる、最新の日程の結果。無ければ（計算に失敗した・検証エラー）編集させない。"""
+    if not _wait_fresh(api):
         raise ApiError(tr("計算中"))
     return api.worker
 
@@ -220,7 +231,7 @@ def gantt_move(api, keys, n):
             else:
                 results.append(db.update_job_task_override_fields(
                     job_id, task_id, start_pin_date=new_start.isoformat()))
-    return {"moved": len(targets), "skipped": skipped, "adjusted": _adjusted(results)}
+    return {"moved": len(targets), "skipped": skipped, "adjusted": _adjusted(results), "rev": db.revision}
 
 
 @handler("gantt_resize")
@@ -241,11 +252,200 @@ def gantt_resize(api, job_key, task_key, new_end):
     override = None if days == row["default_days"] else days
     with db.undo_group("ガントでタスクの期間を変更"):
         result = db.update_job_task_override_fields(job_id, task_id, override_days=override)
-    return {"days": days, "adjusted": _adjusted([result])}
+    return {"days": days, "adjusted": _adjusted([result]), "rev": db.revision}
 
 
 @handler("set_distribution_ratio")
 def set_distribution_ratio(api, ratio):
     """配置（distribution_ratio。0＝最速、1＝ギリギリ）をプロジェクト設定として保存する。"""
-    api.session.require_open().set_distribution_ratio(ratio)
-    return True
+    db = api.session.require_open()
+    db.set_distribution_ratio(ratio)
+    return {"rev": db.revision}
+
+
+# -- 編集（タスクの編集・右クリックメニュー） ---------------------------------------------------------
+
+# 進行中・完了のタスクでは、日程に効かない項目は書き込まない。書いても実績の日付で置かれるので何も起きず、
+# 未着手に戻した瞬間にまとめて効いてタスクが動いてしまうため。
+_INEFFECTIVE_WHEN_STARTED = {
+    "in_progress": frozenset({"start_pin_date", "is_active"}),
+    "done": frozenset({"start_pin_date", "override_days", "team_id", "is_active"}),
+}
+
+# 操作の名前 → Undo のラベル（編集の内容で付ける。1回の操作が1回の Undo）
+_LABELS = {
+    "pin": N_("タスクの開始日を固定"), "set_pin": N_("タスクの開始固定日を変更"),
+    "unpin": N_("タスクの開始日の固定を解除"), "days": N_("タスクの日数上書きを変更"),
+    "days_delta": N_("タスクの日数を増減"), "days_reset": N_("タスクの日数を既定に戻す"),
+    "team": N_("タスクのチームを変更"), "milestone": N_("タスクのマイルストーンを変更"),
+    "status": N_("タスクの状態を変更"), "active": N_("タスクの有効／無効を変更"),
+    "disable": N_("タスクを無効にする"), "tags": N_("タスク タグを変更"),
+    "tags_add": N_("タスク タグを追加"), "tags_remove": N_("タスク タグを外す"),
+}
+
+
+def _rows(api, keys):
+    """編集用に、各タスクの上書きの現在値と、計算上の日程（結果があれば）をまとめる。"""
+    api.session.require_open()
+    db, worker = api.session.db, api.worker
+    fresh = worker.is_fresh()
+    positions = _positions(worker.result_df) if fresh else {}
+    calendar = WorkDayCalendar.from_display(worker.display) if fresh else None
+    milestones = {m["id"]: m["name"] for m in db.list_milestones()}
+    jobs = {j["id"]: j for j in db.list_jobs()}
+    facts = {(f["job_id"], f["workflow_task_id"]): f for f in db.list_task_facts()}
+    by_job, rows = {}, []
+    for job_key, task_key in keys:
+        job_id, task_id = parse_entity_id(job_key), parse_entity_id(task_key)
+        job = jobs.get(job_id)
+        if job is None:
+            continue
+        if job_id not in by_job:
+            by_job[job_id] = {r["workflow_task_id"]: r for r in db.list_job_tasks_with_overrides(job_id)}
+        r = by_job[job_id].get(task_id)
+        if r is None:
+            continue
+        pos = positions.get((job_key, task_key))
+        started = r["status"] in _STARTED
+        fact = facts.get((job_id, task_id)) if started else None
+        # 実績の (開始日, 最後の日)。記録が無い（古いファイル等）ときは計算上の日程
+        if fact is not None:
+            fact_dates = (date.fromisoformat(fact["start_date"]), date.fromisoformat(fact["end_date"]) - timedelta(days=1))
+        else:
+            fact_dates = (pos[0], pos[1] - timedelta(days=1)) if pos else (None, None)
+        rows.append({
+            "key": [job_key, task_key], "job_id": job_id, "task_id": task_id,
+            "job_name": job["name"], "task_name": r["task_name"], "status": r["status"],
+            # 上書き行の無いタスクは is_active が NULL で返る。既定は有効
+            "is_active": r["is_active"] is None or bool(r["is_active"]),
+            "start_pin_date": r["start_pin_date"], "override_days": r["override_days"], "default_days": r["default_days"],
+            "team_id": r["override_team_id"], "default_team_id": r["default_team_id"], "default_team_name": r["default_team_name"],
+            "milestone_id": r["override_milestone_id"], "default_milestone_name": milestones.get(job["default_milestone_id"], tr("未設定")),
+            "tags": r["tags"],
+            "start": pos[0].isoformat() if pos else None,
+            "last_day": (pos[1] - timedelta(days=1)).isoformat() if pos else None,
+            "working_days": calendar.count(pos[0], pos[1], pos[2]) if pos and calendar else None,
+            "fact_start": fact_dates[0].isoformat() if started and fact_dates[0] else None,
+            "fact_last_day": fact_dates[1].isoformat() if started and fact_dates[1] else None,
+            # 実績の日が休業日のとき（実際に作業した日なので、そのまま記録する旨を添える）
+            "fact_holidays": [d.isoformat() for d in (fact_dates[0], fact_dates[1] if r["status"] == "done" else None)
+                              if started and d is not None and calendar and pos and not calendar.is_working(d, pos[2])],
+        })
+    return rows
+
+
+@handler("gantt_task_rows")
+def gantt_task_rows(api, keys):
+    """編集の欄に出す、選んだタスクの現在値。teams・milestones は選択肢。"""
+    db = api.session.require_open()
+    return {
+        "rows": _rows(api, keys),
+        "teams": [{"id": t["id"], "name": t["name"]} for t in db.list_teams()],
+        "milestones": [{"id": m["id"], "name": m["name"]} for m in db.list_milestones()],
+    }
+
+
+def _working_pin(calendar, iso_date, team_key):
+    """開始固定日が休業日なら、次の稼働日にした日付と、そのことを知らせる文（稼働日ならそのままと空文字）。
+    スケジューラも休業日の固定日は次の稼働日から始めるので、欄の値とバーの位置をそろえる。"""
+    if calendar is None:
+        return iso_date, ""
+    day = date.fromisoformat(iso_date)
+    working = calendar.next_working(day, team_key)
+    if working == day:
+        return iso_date, ""
+    return working.isoformat(), tr("{day} は休業日のため、次の稼働日 {working} を開始固定日にしました。", day=day, working=working)
+
+
+@handler("gantt_edit")
+def gantt_edit(api, keys, action, value=None):
+    """選んだタスクの上書きを、操作（action）に従って書き換える。1回の操作が1回の Undo。
+
+    action: pin（今の開始日で固定）・set_pin（value＝日付 or null）・unpin・days（value＝日数 or null）・
+    days_delta（value＝増減する営業日）・days_reset・team・milestone（value＝ID or null）・status・
+    active（value＝真偽）・disable・tags（value＝文字列）・tags_add／tags_remove（value＝タグの文字列）。
+    進行中・完了のタスクには、日程に効かない項目を書かない。
+
+    Returns: {"applied", "skipped", "notes"（画面下部に出す文）, "adjusted"（自動調整したマイルストーン）}"""
+    if action not in _LABELS:
+        raise ApiError(f"unknown action: {action}")
+    db = api.session.require_open()
+    _wait_fresh(api)  # 開始日の固定などが、最新の日程を使えるように
+    rows = {tuple(r["key"]): r for r in _rows(api, keys)}
+    calendar = WorkDayCalendar.from_display(api.worker.display) if api.worker.is_fresh() else None
+    positions = _positions(api.worker.result_df) if api.worker.is_fresh() else {}
+    added = parse_tags(value) if action in ("tags_add", "tags_remove") and value else []
+
+    def fields(r):
+        if action == "pin":
+            pos = positions.get(tuple(r["key"]))
+            return {"start_pin_date": pos[0].isoformat()} if pos else {}
+        if action == "set_pin":
+            return {"start_pin_date": value or None}
+        if action == "unpin":
+            return {"start_pin_date": None}
+        if action == "days":
+            return {"override_days": value or None}
+        if action == "days_delta":
+            days = max(1, (r["override_days"] or r["default_days"]) + int(value))
+            return {"override_days": None if days == r["default_days"] else days}
+        if action == "days_reset":
+            return {"override_days": None}
+        if action == "team":
+            return {"team_id": value}
+        if action == "milestone":
+            return {"milestone_id": value}
+        if action == "status":
+            return {"status": value or None}
+        if action == "active":
+            return {"is_active": bool(value)}
+        if action == "disable":
+            return {"is_active": False}
+        if action == "tags":
+            return {"tags": normalize_tags(value or "")}
+        if action == "tags_add":
+            return {"tags": normalize_tags(", ".join(parse_tags(r["tags"]) + added))} if added else {}
+        return {"tags": normalize_tags(", ".join(x for x in parse_tags(r["tags"]) if x not in set(added)))} if added else {}
+
+    planned, skipped, notes = [], 0, []
+    for key in [tuple(k) for k in keys if tuple(k) in rows]:
+        r = rows[key]
+        values = dict(fields(r))
+        if "status" not in values:
+            blocked = _INEFFECTIVE_WHEN_STARTED.get(r["status"], frozenset())
+            kept = {c: v for c, v in values.items() if c not in blocked}
+            skipped += len(kept) < len(values)
+            values = kept
+        if values.get("start_pin_date"):
+            team_key = positions[key][2] if key in positions else None
+            values["start_pin_date"], note = _working_pin(calendar, values["start_pin_date"], team_key)
+            if note:
+                notes.append(note)
+        if values:
+            planned.append((r, values))
+    if not planned:
+        raise ApiError(tr("選んだタスクは進行中・完了のため、この項目は変えられません"
+                          "（実績の日付はタスクの編集ウィンドウで直せます）。"))
+    if skipped:
+        notes.append(tr("進行中・完了の{n}件には適用しませんでした。", n=skipped))
+    with db.undo_group(_LABELS[action]):
+        results = [db.update_job_task_override_fields(r["job_id"], r["task_id"], **values) for r, values in planned]
+    return {"applied": len(planned), "skipped": skipped, "notes": "".join(notes), "adjusted": _adjusted(results), "rev": db.revision}
+
+
+@handler("gantt_fact")
+def gantt_fact(api, job_key, task_key, start, end=None):
+    """実績の日付を直す（進行中・完了のタスク）。start は開始日、end は最後の日（完了のタスクだけ。省略可）。
+    実際に作業した日なので、休業日でもそのまま記録する。"""
+    db = api.session.require_open()
+    worker = api.worker
+    pos = _positions(worker.result_df).get((job_key, task_key)) if worker.is_fresh() else None
+    calendar = WorkDayCalendar.from_display(worker.display) if pos else None
+    start_d = date.fromisoformat(start)
+    days = None
+    last = date.fromisoformat(end) if end else None
+    if last is not None and calendar is not None:
+        days = max(1, calendar.count(start_d, last + timedelta(days=1), pos[2]))
+    db.update_task_fact(parse_entity_id(job_key), parse_entity_id(task_key), start_d.isoformat(),
+                        (last + timedelta(days=1)).isoformat() if last else None, days)
+    return {"rev": db.revision}

@@ -173,7 +173,8 @@ def test_move_shifts_by_working_days_pins_the_start_and_is_one_undo(gantt):
     start, _end = start_end(before, "ジョブ1", "設計")
     # 3営業日あとへ（土日を飛ばして数える）
     result = ok(api.call("gantt_move", [keys, 3]))
-    assert result == {"moved": 1, "skipped": 0, "adjusted": 0}
+    assert {k: v for k, v in result.items() if k != "rev"} == {"moved": 1, "skipped": 0, "adjusted": 0}
+    assert result["rev"] > 0  # 書き込んだあとの DB の版（画面が、どの再計算の結果で後始末するかの目印）
     after = refreshed(api)
     new_start, _ = start_end(after, "ジョブ1", "設計")
     from datetime import date, timedelta
@@ -213,7 +214,8 @@ def test_started_tasks_are_not_moved_or_resized(gantt):
     assert "動かせません" in api.call("gantt_resize", [started[0][0], started[0][1], "2026-04-01"])["error"]
     # 未着手と一緒に選ぶと、未着手だけを動かし、動かさなかった件数を返す
     mixed = started + keys_of(before, "ジョブ3", "調整")
-    assert ok(api.call("gantt_move", [mixed, 2])) == {"moved": 1, "skipped": 2, "adjusted": 0}
+    moved = ok(api.call("gantt_move", [mixed, 2]))
+    assert (moved["moved"], moved["skipped"], moved["adjusted"]) == (1, 2, 0)
 
 
 def exclusive_end(start, days):
@@ -282,3 +284,141 @@ def test_the_placement_ratio_is_saved_as_a_project_setting_and_undoable(gantt):
 def test_edits_wait_for_a_fresh_schedule(api):
     ok(api.call("new_project"))
     assert "error" in api.call("gantt_move", [[["JOB_001", "T_001"]], 1])
+
+
+# -- 編集（タスクの編集・右クリックメニュー） ---------------------------------------------------------
+
+
+def task_row(api, job, task):
+    p = view(api)["payload"]
+    keys = keys_of({"payload": p}, job, task)
+    rows = ok(api.call("gantt_task_rows", [keys]))["rows"]
+    return rows[0], keys[0]
+
+
+def label(api):
+    return ok(api.call("app_state"))["project"]["undo_label"]
+
+
+def test_task_rows_have_the_current_values_the_schedule_and_the_choices(gantt):
+    api, ids = gantt.api, gantt.ids
+    ok(api.call("set_task_override", [ids["j1"], ids["a1"], {"override_days": 4, "tags": "重要"}]))
+    row, key = task_row(api, "ジョブ1", "設計")
+    assert (row["override_days"], row["default_days"], row["tags"], row["is_active"], row["status"]) == (4, 3, "重要", True, None)
+    assert row["default_team_name"] == "チーム1" and row["default_milestone_name"] == "M2" and row["job_name"] == "ジョブ1"
+    assert row["working_days"] == 4 and row["start"] <= row["last_day"] and row["fact_start"] is None
+    data = ok(api.call("gantt_task_rows", [[key]]))
+    assert [t["name"] for t in data["teams"]] == ["チーム1", "チーム2"] and [m["name"] for m in data["milestones"]] == ["M1", "M2"]
+    assert ok(api.call("gantt_task_rows", [[["JOB_999", "T_001"]]]))["rows"] == []  # 消えたタスクは出ない
+
+
+def test_started_tasks_carry_their_actual_dates(gantt):
+    api, ids = gantt.api, gantt.ids
+    view(api)
+    ok(api.call("set_task_override", [ids["j1"], ids["a1"], {"status": "done"}]))
+    row, _key = task_row(api, "ジョブ1", "設計")
+    assert row["status"] == "done" and row["fact_start"] and row["fact_last_day"] >= row["fact_start"]
+
+
+@pytest.mark.parametrize("task, action, value, field, expected, undo_label", [
+    ("a2", "team", "t2", "team_id", "t2", "タスクのチームを変更"),
+    ("a1", "milestone", "m1", "milestone_id", "m1", "タスクのマイルストーンを変更"),
+    ("a2", "status", "in_progress", "status", "in_progress", "タスクの状態を変更"),
+    ("a2", "active", False, "is_active", False, "タスクの有効／無効を変更"),
+    ("a2", "disable", None, "is_active", False, "タスクを無効にする"),
+    ("a2", "tags", "b ,a,, b", "tags", "b, a", "タスク タグを変更"),
+    ("a2", "days", 6, "override_days", 6, "タスクの日数上書きを変更"),
+])
+def test_edit_actions_write_one_field_with_their_undo_label(gantt, task, action, value, field, expected, undo_label):
+    api, ids = gantt.api, gantt.ids
+    view(api)
+    key = [f"JOB_{ids['j1']:03d}", f"T_{ids[task]:03d}"]  # 無効にしたタスクはガントに出ないので、キーは組み立てる
+
+    def row():
+        return ok(api.call("gantt_task_rows", [[key]]))["rows"][0]
+    if isinstance(value, str) and value in ids:
+        value = ids[value]
+    if isinstance(expected, str) and expected in ids:
+        expected = ids[expected]
+    before = row()[field]
+    result = ok(api.call("gantt_edit", [[key], action, value]))
+    assert result["applied"] == 1 and result["skipped"] == 0
+    assert row()[field] == expected
+    assert label(api) == undo_label
+    ok(api.call("undo"))
+    assert row()[field] == before
+
+
+def test_days_delta_never_goes_below_one_and_an_equal_default_removes_the_override(gantt):
+    api = gantt.api
+    _row, key = task_row(api, "ジョブ1", "実装")  # 既定5日
+    ok(api.call("gantt_edit", [[key], "days_delta", 3]))
+    assert task_row(api, "ジョブ1", "実装")[0]["override_days"] == 8
+    ok(api.call("gantt_edit", [[key], "days_delta", -3]))
+    assert task_row(api, "ジョブ1", "実装")[0]["override_days"] is None  # 既定と同じ → 上書きを外す
+    ok(api.call("gantt_edit", [[key], "days_delta", -99]))
+    assert task_row(api, "ジョブ1", "実装")[0]["override_days"] == 1
+    assert label(api) == "タスクの日数を増減"
+    ok(api.call("gantt_edit", [[key], "days_reset"]))
+    assert task_row(api, "ジョブ1", "実装")[0]["override_days"] is None
+
+
+def test_pin_uses_the_current_start_and_set_pin_moves_a_weekend_to_a_working_day(gantt):
+    api = gantt.api
+    row, key = task_row(api, "ジョブ1", "設計")
+    ok(api.call("gantt_edit", [[key], "pin"]))
+    assert task_row(api, "ジョブ1", "設計")[0]["start_pin_date"] == row["start"]
+    result = ok(api.call("gantt_edit", [[key], "set_pin", "2026-02-07"]))  # 土曜日
+    assert "休業日のため" in result["notes"] and task_row(api, "ジョブ1", "設計")[0]["start_pin_date"] == "2026-02-09"
+    ok(api.call("gantt_edit", [[key], "unpin"]))
+    assert task_row(api, "ジョブ1", "設計")[0]["start_pin_date"] is None
+
+
+def test_tags_can_be_added_and_removed_for_several_tasks_at_once(gantt):
+    api, ids = gantt.api, gantt.ids
+    ok(api.call("set_task_override", [ids["j1"], ids["a1"], {"tags": "古い, 重要"}]))
+    p = view(api)["payload"]
+    keys = keys_of({"payload": p}, "ジョブ1", "設計", "実装")
+    ok(api.call("gantt_edit", [keys, "tags_add", "新, 重要"]))
+    tags = sorted(r["tags"] for r in ok(api.call("gantt_task_rows", [keys]))["rows"])
+    assert tags == ["古い, 重要, 新", "新, 重要"]
+    assert label(api) == "タスク タグを追加"  # 2件でも1回の Undo
+    ok(api.call("gantt_edit", [keys, "tags_remove", "重要"]))
+    assert sorted(r["tags"] for r in ok(api.call("gantt_task_rows", [keys]))["rows"]) == ["古い, 新", "新"]
+    ok(api.call("undo"))
+    ok(api.call("undo"))
+    after = {r["task_name"]: r["tags"] for r in ok(api.call("gantt_task_rows", [keys]))["rows"]}
+    assert after == {"設計": "古い, 重要", "実装": ""}
+
+
+def test_started_tasks_skip_ineffective_fields_and_an_all_started_selection_is_refused(gantt):
+    api, ids = gantt.api, gantt.ids
+    ok(api.call("set_task_override", [ids["j1"], ids["a1"], {"status": "in_progress"}]))
+    ok(api.call("set_task_override", [ids["j2"], ids["a1"], {"status": "done"}]))
+    p = view(api)["payload"]
+    started = keys_of({"payload": p}, "ジョブ1", "設計") + keys_of({"payload": p}, "ジョブ2", "設計")
+    free = keys_of({"payload": p}, "ジョブ3", "調整")
+    refused = api.call("gantt_edit", [started, "set_pin", "2026-03-02"])
+    assert "進行中・完了のため" in refused["error"]
+    assert "error" in api.call("gantt_edit", [started[1:], "days", 9])  # 完了は日数も使わない
+    mixed = ok(api.call("gantt_edit", [started + free, "days", 9]))  # 進行中は日数が効く、完了は効かない
+    assert mixed["applied"] == 2 and mixed["skipped"] == 1 and "進行中・完了の1件には適用しませんでした。" in mixed["notes"]
+    assert ok(api.call("gantt_edit", [started, "status", None]))["applied"] == 2  # 未着手へ戻すのは、状態の変更なので効く
+
+
+def test_actual_dates_are_recorded_as_given_even_on_holidays_and_need_a_started_task(gantt):
+    api, ids = gantt.api, gantt.ids
+    row, key = task_row(api, "ジョブ1", "設計")
+    assert "error" in api.call("gantt_fact", [key[0], key[1], "2026-02-02"])  # 未着手には記録できない
+    ok(api.call("set_task_override", [ids["j1"], ids["a1"], {"status": "done"}]))
+    ok(api.call("gantt_fact", [key[0], key[1], "2026-02-07", "2026-02-10"]))  # 開始が土曜日でもそのまま
+    after, _ = task_row(api, "ジョブ1", "設計")
+    assert after["fact_start"] == "2026-02-07" and after["fact_last_day"] == "2026-02-10"
+    assert after["fact_holidays"] == ["2026-02-07"]
+    assert label(api) == "実績の日付を変更"
+    assert "error" in api.call("gantt_fact", [key[0], key[1], "2026-02-10", "2026-02-02"])  # 終了が開始より前
+
+
+def test_unknown_actions_are_refused(gantt):
+    _row, key = task_row(gantt.api, "ジョブ1", "設計")
+    assert "error" in gantt.api.call("gantt_edit", [[key], "nope"])
