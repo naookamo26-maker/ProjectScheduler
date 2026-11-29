@@ -95,11 +95,14 @@ class _Option:
 
 
 OPTIONS = {
+    # キーの先頭を "general/" にしてはいけない: QSettings は "general/…" を [%General] と
+    # 書き出すが、読み直すと別のキー "General/…" になり、別のプロセスで開くと値が取れない
+    # （同じプロセスの中では内容を共有しているため気づきにくい）。
     # 表示言語。既定はOSの言語（対応4言語以外なら英語）。§11 で使う。
-    "language": _Option("general/language", system_language, str, choices=SUPPORTED_LANGUAGES),
+    "language": _Option("app/language", system_language, str, choices=SUPPORTED_LANGUAGES),
     # Undoに使うメモリの上限（MB）。gui/undo_manager.py の合計バイト数の上限になる。
     "undo_memory_limit_mb": _Option(
-        "general/undo_memory_limit_mb", 128, int, minimum=16, maximum=4096,
+        "app/undo_memory_limit_mb", 128, int, minimum=16, maximum=4096,
     ),
     # ガントのバーをドラッグするキー。§9 で使う。
     "gantt_drag_modifier": _Option("gantt/drag_modifier", "shift", str, choices=DRAG_MODIFIERS),

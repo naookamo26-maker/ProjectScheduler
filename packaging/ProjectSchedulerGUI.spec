@@ -9,8 +9,8 @@
 #   pyinstaller packaging/ProjectSchedulerGUI.spec
 #
 # 単一ファイル（--onefile）としてビルドする。生成物は
-# dist/ProjectSchedulerGUI.exe の1ファイルのみ（依存ライブラリ・plotly.min.js
-# 等も実行ファイル内に埋め込まれる）。起動時に一時フォルダへ自己展開するため、
+# dist/ProjectSchedulerGUI.exe の1ファイルのみ（依存ライブラリも
+# 実行ファイル内に埋め込まれる）。起動時に一時フォルダへ自己展開するため、
 # --onedir構成（フォルダ配布）よりわずかに起動が遅くなるが、配布・受け渡しは
 # この1ファイルをコピーするだけでよい。
 
@@ -56,10 +56,10 @@ a = Analysis(
         (os.path.join(REPO_ROOT, "locales"), "locales"),
         (os.path.join(REPO_ROOT, "assets", "icon", "app_icon.ico"), os.path.join("assets", "icon")),
     ],
-    # pandas/plotly はいずれも project_scheduler.py が使用する実行時依存で、
+    # pandas は project_scheduler.py が使用する実行時依存で、
     # pyinstaller-hooks-contrib が同梱するフックにより通常は自動検出されるが、
     # 明示しておくことで検出漏れ時の切り分けを容易にする。
-    hiddenimports=["pandas", "plotly"],
+    hiddenimports=["pandas"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

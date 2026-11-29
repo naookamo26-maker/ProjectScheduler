@@ -34,8 +34,8 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_confirmed.png" alt="確定した後の画面">
-<span class="pin" style="left:12.5%;top:5.3%">1</span>
-<span class="pin" style="left:84%;top:5.3%">2</span>
+<span class="pin" style="left:7.1%;top:7.4%">1</span>
+<span class="pin" style="left:82.8%;top:7.4%">2</span>
 </div>
 <figcaption>計画を確定した後</figcaption>
 </figure>
@@ -69,8 +69,8 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_draft.png" alt="変更案の画面">
-<span class="pin" style="left:35%;top:5.3%">1</span>
-<span class="pin" style="left:60.8%;top:5.3%">2</span>
+<span class="pin" style="left:39.9%;top:7.4%">1</span>
+<span class="pin" style="left:59.3%;top:7.4%">2</span>
 </div>
 <figcaption>変更案の画面</figcaption>
 </figure>
@@ -85,8 +85,8 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_draft_changed.png" alt="動いたタスクと確定していた位置">
-<span class="pin" style="left:65.7%;top:58.8%">1</span>
-<span class="pin" style="left:48.5%;top:67.6%">2</span>
+<span class="pin" style="left:56.5%;top:64.8%">1</span>
+<span class="pin" style="left:46.8%;top:66.2%">2</span>
 </div>
 <figcaption>確定から動いたタスク（拡大）</figcaption>
 </figure>
@@ -106,10 +106,10 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_draft_jobs.png" alt="変更案のときのジョブ作成タブ">
-<span class="pin" style="left:35%;top:4.9%">1</span>
-<span class="pin" style="left:49.6%;top:41.4%">2</span>
-<span class="pin" style="left:1%;top:56.4%">3</span>
-<span class="pin" style="left:1%;top:67.6%">4</span>
+<span class="pin" style="left:39.9%;top:7.4%">1</span>
+<span class="pin" style="left:67.8%;top:27.3%">2</span>
+<span class="pin" style="left:49.1%;top:37.7%">3</span>
+<span class="pin" style="left:49.1%;top:33.2%">4</span>
 </div>
 <figcaption>変更案のときのジョブ作成タブ（「魔王」を選んだところ）</figcaption>
 </figure>
@@ -139,12 +139,11 @@
 「変更を破棄」と「未確定に戻す」は、実行する前に確認のメッセージが出ます。どの操作も Ctrl+Z で元に戻せます。
 
 変更案のあいだは、プロジェクト分析タブも変更案の日程を集計します。
-「ガントチャートを生成」でファイルに書き出すときは、変更案と確定した日程のどちらを書き出すかを選べます。
 
 ## 進み具合を反映する
 
 計画を進め始めたら、定例のミーティングなどで、各タスクの状態（未着手・進行中・完了）を記録します。
-状態は、ジョブ作成タブのタスク上書き、またはガントチャートの編集ウィンドウや右クリックで変えられます。
+状態は、ジョブ作成タブのタスク上書き、またはガントチャートの右の編集欄や右クリックで変えられます。
 状態を記録しても、バーはその場から動きません。進行中・完了にした時点の日程が、そのタスクの**実績**として記録されます。
 確定していない計画や、確定の後に追加したタスクでも記録されます。
 
@@ -153,7 +152,7 @@
 - 進行中・完了のタスクは、ガントチャートのドラッグでは動かせません（うっかり実績を動かさないためです）。
 - 進行中・完了のタスクでは、日程に効かない項目は入力できません（進行中は開始固定日、完了は開始固定日・日数・チーム）。
 
-実際の日付が予定とずれたときは、ガントチャートの編集ウィンドウで**実績の開始日**（完了なら**実績の終了日**も）を直します。
+実際の日付が予定とずれたときは、ガントチャートの右の編集欄で**実績の開始日**（完了なら**実績の終了日**も）を直します。
 休業日に作業した場合も、その日付のまま記録できます。
 確定済みの計画では、実績が確定した日程と違うタスクは変更案になるので、後ろのタスクへの影響を確かめてから「変更を確定」します。
 
@@ -169,8 +168,8 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_draft_large_zoom.png" alt="日数を延ばした変更案">
-<span class="pin" style="left:74.4%;top:58.8%">1</span>
-<span class="pin" style="left:60.1%;top:67.6%">2</span>
+<span class="pin" style="left:58.7%;top:64.8%">1</span>
+<span class="pin" style="left:53.8%;top:68.9%">2</span>
 </div>
 <figcaption>魔王のモーション制作を25日から30日に延ばした変更案（拡大）</figcaption>
 </figure>

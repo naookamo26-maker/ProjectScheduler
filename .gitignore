@@ -6,6 +6,5 @@ build/
 dist/
 *.spec.bak
 output/*.md
-output/*.html
 !output/.gitkeep
 output/*.pdf

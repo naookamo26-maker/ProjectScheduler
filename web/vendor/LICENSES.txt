@@ -1,0 +1,12 @@
+web/vendor/preact-htm.module.js
+  htm 3.1.1 の "preact/standalone.module.js"（Preact 10.x と htm と Preact hooks を1つにまとめたもの）。
+  ビルドは行わず、npm のパッケージの dist をそのまま置いている。
+
+Preact — MIT License
+  Copyright (c) 2015-present Jason Miller
+  https://github.com/preactjs/preact/blob/main/LICENSE
+
+htm — Apache License 2.0
+  Copyright 2018 Google Inc.
+  https://github.com/developit/htm/blob/master/LICENSE
+  （Apache 2.0 の全文: https://www.apache.org/licenses/LICENSE-2.0）

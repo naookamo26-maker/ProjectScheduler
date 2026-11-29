@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ガントチャート（試作）</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="gantt.css">
+</head>
+<body>
+<header class="topbar">
+  <nav class="tabs">
+    <a href="index.html">ジョブ</a>
+    <a href="gantt.html" class="on">ガントチャート</a>
+  </nav>
+  <div class="search">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="M13 13l4 4"/></svg>
+    <input id="search" type="search" placeholder="ジョブ名で探す">
+  </div>
+  <label class="check"><input type="checkbox" id="late-only"> 間に合わないジョブだけ</label>
+  <label class="sel">並び
+    <select id="sort">
+      <option value="start">開始日順</option>
+      <option value="end">終了日順</option>
+      <option value="deadline">締切順</option>
+      <option value="priority">優先度順</option>
+    </select>
+  </label>
+  <button class="icon-btn" id="resort" title="並べ直す（編集で並び順どおりでなくなったときに押す）">
+    <svg viewBox="0 0 20 20"><path d="M16 10a6 6 0 11-1.8-4.3"/><path d="M16 3v4h-4"/></svg>
+  </button>
+  <div class="spacer"></div>
+  <button class="icon-btn" id="undo" title="元に戻す (Ctrl+Z)" disabled>
+    <svg viewBox="0 0 20 20"><path d="M7 5L3 9l4 4"/><path d="M3 9h9a5 5 0 010 10h-2"/></svg>
+  </button>
+  <button class="icon-btn" id="redo" title="やり直す (Ctrl+Y)" disabled>
+    <svg viewBox="0 0 20 20"><path d="M13 5l4 4-4 4"/><path d="M17 9H8a5 5 0 000 10h2"/></svg>
+  </button>
+  <button class="btn" id="save" title="保存 (Ctrl+S)">保存</button>
+  <button class="icon-btn" id="theme" title="ライト／ダーク切り替え">
+    <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6"/><path d="M10 4a6 6 0 000 12z" class="fill"/></svg>
+  </button>
+</header>
+
+<div class="gbar">
+  <div class="seg" role="group" aria-label="表示の範囲">
+    <span class="seg-label">表示</span>
+    <button data-zoom="fit">全体</button>
+    <button data-zoom="3">月</button>
+    <button data-zoom="14">週</button>
+    <button data-zoom="34">日</button>
+  </div>
+  <div class="seg" role="group" aria-label="行の高さ">
+    <span class="seg-label">行</span>
+    <button data-density="normal" class="on">標準</button>
+    <button data-density="compact">詰める</button>
+  </div>
+  <button class="btn" id="go-today">今日へ</button>
+  <div class="filters" id="filters"></div>
+</div>
+
+<main class="gmain">
+  <div class="card gwrap" id="gwrap">
+    <div class="gscroll" id="gscroll"><div id="gspacer"></div></div>
+    <canvas id="gc"></canvas>
+    <div class="gtip" id="gtip" hidden></div>
+    <div class="gmsg" id="gmsg" hidden></div>
+  </div>
+  <aside class="card gside" id="gside"></aside>
+</main>
+
+<footer class="perf" id="perf"></footer>
+<div id="toasts" aria-live="polite"></div>
+
+<script src="gantt.js"></script>
+</body>
+</html>

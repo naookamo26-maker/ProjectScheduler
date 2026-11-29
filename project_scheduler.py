@@ -70,6 +70,7 @@ v8での変更点（大規模プロジェクトへの対応）:
 16. Mermaidガントチャート（Markdown）の出力を廃止した。規模が大きくなると
     Mermaid側のレンダラーが持つ文字数上限に掛かって表示できず、実用に
     ならないため。出力はインタラクティブHTML（Plotly製）に一本化する。
+    （のちにHTML出力も廃止した。結果はGUIのガントチャートタブで見る）
 17. マイルストーンの締切に間に合わないタスクを、HTMLガントチャートと
     GUIのガントチャートタブの両方で赤く太い枠線で強調するようにした。
 
@@ -94,7 +95,7 @@ from datetime import date as date_cls, timedelta
 import numpy as np
 import pandas as pd
 
-from i18n import current_language, tr
+from i18n import tr
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
@@ -183,7 +184,7 @@ def parse_dependency_ref(text):
     lag = m.group("lag")
     return m.group("task"), kind, int(lag.replace(" ", "")) if lag else 0
 
-# チーム別色分け（Plotlyガントチャート／ガントチャートタブ／ワークフロー設計）
+# チーム別色分け（ガントチャートタブ／ワークフロー設計）
 # 用の固定カテゴリカルパレット（12色、順序固定）。バー内に黒文字（#0b0b0b）を
 # 重ねて表示する用途で使うため、彩度を抑え明度を高めにした「淡い配色」にして
 # いる。並び替えたり途中に色を挿し込んだりしない（挿し込むと隣接色の分離が
@@ -1718,501 +1719,6 @@ def _run_leveling(active_tasks, leveling_order, team_capacity_schedule, project_
 
 
 
-_PLOTLY_GANTT_HTML_TEMPLATE = """<!DOCTYPE html>
-<html lang="__LANG__">
-<head>
-<meta charset="utf-8">
-<title>__TITLE__</title>
-<style>
-  body {
-    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-    margin: 0; padding: 24px; background: #fcfcfb; color: #0b0b0b;
-  }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .subtitle { color: #52514e; font-size: 13px; margin-bottom: 18px; }
-  #filter-panel {
-    border: 1px solid #e1e0d9; border-radius: 8px; padding: 12px 16px;
-    margin-bottom: 22px; background: #fff;
-  }
-  #filter-panel .filter-title { font-weight: 600; margin-bottom: 8px; font-size: 13px; }
-  #filter-panel .filter-actions { margin-bottom: 10px; }
-  #filter-panel .filter-actions button {
-    font-size: 12px; margin-right: 8px; padding: 4px 10px;
-    border: 1px solid #c3c2b7; border-radius: 4px; background: #fff; cursor: pointer;
-  }
-  #filter-panel .filter-actions button:hover { background: #f0efec; }
-  .team-list { display: flex; flex-wrap: wrap; gap: 8px 18px; }
-  .team-item { display: flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; user-select: none; }
-  .swatch { width: 12px; height: 12px; border-radius: 2px; display: inline-block; flex: none; }
-  .workflow-section { margin-bottom: 30px; }
-  .workflow-section h2 { font-size: 16px; margin: 0 0 2px; }
-  .workflow-meta { color: #898781; font-size: 12px; margin-bottom: 6px; }
-  .empty-note { color: #898781; font-size: 13px; padding: 16px 0; }
-  #overrun-note {
-    border: 1px solid #c5221f; border-left-width: 5px; border-radius: 6px;
-    padding: 10px 14px; margin-bottom: 18px; background: #fdf3f2;
-    color: #7c1512; font-size: 13px;
-  }
-  #overrun-note .swatch {
-    display: inline-block; width: 22px; height: 12px; vertical-align: -1px;
-    background: #e8e2b0; border: 3px solid #c5221f; margin: 0 4px;
-  }
-</style>
-</head>
-<body>
-<h1>__TITLE__</h1>
-<div class="subtitle">__SUBTITLE__</div>
-<div id="overrun-note"></div>
-<div id="filter-panel">
-  <div class="filter-title">__FILTER_TITLE__</div>
-</div>
-<div id="charts"></div>
-<script>__PLOTLY_JS__</script>
-<script>
-const TASKS = __TASKS_JSON__;
-const I18N = __I18N_JSON__;
-const TEAMS = __TEAMS_JSON__;
-const WORKFLOWS = __WORKFLOWS_JSON__;
-const MILESTONES = __MILESTONES_JSON__;
-
-const ROW_HEIGHT = 26;
-const BAR_BORDER_COLOR = '#0b0b0b';
-const BAR_BORDER_WIDTH = 0.5;
-// 締切超過タスクの強調（赤く太い枠線）。塗りつぶしの色ではなく枠線を変える
-// ことで、チーム別の色分けを保ったまま重ねて表現できる。
-const OVERRUN_BORDER_COLOR = '#c5221f';
-const OVERRUN_BORDER_WIDTH = 3;
-
-function teamColor(teamId) {
-  const t = TEAMS.find(function (t) { return t.id === teamId; });
-  return t ? t.color : "#cbc9c2";
-}
-
-function topMargin() {
-  var maxLen = 0;
-  MILESTONES.forEach(function (m) { maxLen = Math.max(maxLen, m.label.length); });
-  return 40 + maxLen * 9;
-}
-
-function overallDateRange() {
-  var dates = [];
-  TASKS.forEach(function (t) { dates.push(t.start, t.end); });
-  MILESTONES.forEach(function (m) { dates.push(m.date); });
-  dates.sort();
-  var pad = function (d, days) {
-    var dt = new Date(d + "T00:00:00");
-    dt.setDate(dt.getDate() + days);
-    return dt.toISOString().slice(0, 10);
-  };
-  return [pad(dates[0], -3), pad(dates[dates.length - 1], 3)];
-}
-const X_RANGE = overallDateRange();
-
-function packLanes(tasks) {
-  var sorted = tasks.slice().sort(function (a, b) { return a.start < b.start ? -1 : a.start > b.start ? 1 : 0; });
-  var laneEnds = [];
-  var assignments = [];
-  sorted.forEach(function (t) {
-    var lane = -1;
-    for (var i = 0; i < laneEnds.length; i++) {
-      if (t.start >= laneEnds[i]) { laneEnds[i] = t.end; lane = i; break; }
-    }
-    if (lane === -1) { laneEnds.push(t.end); lane = laneEnds.length - 1; }
-    assignments.push({ task: t, lane: lane });
-  });
-  return { assignments: assignments, laneCount: laneEnds.length };
-}
-
-function groupBy(arr, keyFn) {
-  var m = new Map();
-  arr.forEach(function (item) {
-    var k = keyFn(item);
-    if (!m.has(k)) m.set(k, []);
-    m.get(k).push(item);
-  });
-  return m;
-}
-
-// 画面の文言（表示言語に訳したもの。project_scheduler.py の _html_texts）。
-// {n} 等の差し込みは fmt() で埋める。
-function fmt(text, values) {
-  return text.replace(/\\{(\\w+)\\}/g, function (_m, k) { return values[k]; });
-}
-
-function hoverText(t) {
-  var adj = t.adjusted ? I18N.adjusted_yes : I18N.adjusted_no;
-  var overrun = t.overrun > 0
-    ? "<br><b>" + fmt(I18N.hover_overrun, { days: t.overrun }) + "</b>"
-    : "";
-  return "<b>" + t.job_name + " ＞ " + t.task_name + "</b><br>" +
-    fmt(I18N.hover_body, {
-      workflow: t.workflow_name, team: t.team_name, priority: t.priority,
-      start: t.start, end: t.end, adjusted: adj,
-    }) + overrun;
-}
-
-function getSelectedTeamIds() {
-  var ids = new Set();
-  document.querySelectorAll('#filter-panel input[type=checkbox]').forEach(function (cb) {
-    if (cb.checked) ids.add(cb.dataset.teamId);
-  });
-  return ids;
-}
-
-function buildFilterPanel() {
-  var panel = document.getElementById('filter-panel');
-
-  var actions = document.createElement('div');
-  actions.className = 'filter-actions';
-  var allBtn = document.createElement('button');
-  allBtn.textContent = I18N.show_all;
-  allBtn.onclick = function () { setAll(true); };
-  var noneBtn = document.createElement('button');
-  noneBtn.textContent = I18N.hide_all;
-  noneBtn.onclick = function () { setAll(false); };
-  actions.appendChild(allBtn);
-  actions.appendChild(noneBtn);
-  panel.appendChild(actions);
-
-  var list = document.createElement('div');
-  list.className = 'team-list';
-  TEAMS.forEach(function (team) {
-    var label = document.createElement('label');
-    label.className = 'team-item';
-    var cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = true;
-    cb.dataset.teamId = team.id;
-    cb.addEventListener('change', renderAll);
-    var swatch = document.createElement('span');
-    swatch.className = 'swatch';
-    swatch.style.background = team.color;
-    label.appendChild(cb);
-    label.appendChild(swatch);
-    label.appendChild(document.createTextNode(team.name));
-    list.appendChild(label);
-  });
-  panel.appendChild(list);
-}
-
-function setAll(checked) {
-  document.querySelectorAll('#filter-panel input[type=checkbox]').forEach(function (cb) { cb.checked = checked; });
-  renderAll();
-}
-
-function buildWorkflowSections() {
-  var root = document.getElementById('charts');
-  WORKFLOWS.forEach(function (wf) {
-    var section = document.createElement('div');
-    section.className = 'workflow-section';
-    var h2 = document.createElement('h2');
-    h2.textContent = wf.name;
-    section.appendChild(h2);
-    var meta = document.createElement('div');
-    meta.className = 'workflow-meta';
-    meta.id = 'meta-' + wf.id;
-    section.appendChild(meta);
-    var div = document.createElement('div');
-    div.id = 'chart-' + wf.id;
-    section.appendChild(div);
-    root.appendChild(section);
-  });
-}
-
-function renderWorkflow(wf) {
-  var container = document.getElementById('chart-' + wf.id);
-  var meta = document.getElementById('meta-' + wf.id);
-  var selected = getSelectedTeamIds();
-  var tasks = TASKS.filter(function (t) { return t.workflow_id === wf.id && selected.has(t.team_id); });
-
-  if (tasks.length === 0) {
-    Plotly.purge(container);
-    container.innerHTML = '<div class="empty-note">' + I18N.no_tasks + '</div>';
-    meta.textContent = '';
-    return;
-  }
-
-  var byJob = groupBy(tasks, function (t) { return t.job_id; });
-  var jobEntries = [];
-  byJob.forEach(function (jobTasks, jobId) {
-    var minStart = jobTasks.reduce(function (m, t) { return t.start < m ? t.start : m; }, jobTasks[0].start);
-    var packed = packLanes(jobTasks);
-    jobEntries.push({
-      jobId: jobId, jobName: jobTasks[0].job_name, minStart: minStart,
-      assignments: packed.assignments, laneCount: packed.laneCount,
-    });
-  });
-  jobEntries.sort(function (a, b) {
-    if (a.minStart !== b.minStart) return a.minStart < b.minStart ? -1 : 1;
-    return a.jobName.localeCompare(b.jobName);
-  });
-
-  meta.textContent = fmt(I18N.chart_meta, { jobs: jobEntries.length, tasks: tasks.length });
-
-  var cursor = 0;
-  var tickvals = [], ticktext = [], separators = [];
-  var bases = [], xs = [], ys = [], colors = [], texts = [], hovertexts = [];
-  // 締切を超過したタスクだけ、枠線を赤く太くして目立たせる（塗りはチーム色の
-  // ままにして、どのチームの作業かは引き続き分かるようにする）。
-  var lineColors = [], lineWidths = [];
-
-  jobEntries.forEach(function (job, jobIdx) {
-    if (jobIdx > 0) separators.push(cursor - 0.5);
-    var blockStart = cursor;
-    job.assignments.forEach(function (a) {
-      var t = a.task;
-      var rowIndex = blockStart + a.lane;
-      var startMs = new Date(t.start + "T00:00:00").getTime();
-      var endMs = new Date(t.end + "T00:00:00").getTime();
-      bases.push(t.start);
-      xs.push(endMs - startMs);
-      ys.push(rowIndex);
-      colors.push(teamColor(t.team_id));
-      lineColors.push(t.overrun > 0 ? OVERRUN_BORDER_COLOR : BAR_BORDER_COLOR);
-      lineWidths.push(t.overrun > 0 ? OVERRUN_BORDER_WIDTH : BAR_BORDER_WIDTH);
-      texts.push(t.task_name);
-      hovertexts.push(hoverText(t));
-    });
-    tickvals.push(blockStart + (job.laneCount - 1) / 2);
-    ticktext.push(job.jobName);
-    cursor += job.laneCount;
-  });
-
-  var totalRows = cursor;
-  var height = Math.max(140, totalRows * ROW_HEIGHT + topMargin() + 50);
-
-  var trace = {
-    type: 'bar', orientation: 'h',
-    base: bases, x: xs, y: ys,
-    marker: { color: colors, line: { color: lineColors, width: lineWidths } },
-    text: texts, textposition: 'inside', insidetextanchor: 'start',
-    textfont: { size: 11, color: '#0b0b0b' },
-    constraintext: 'both',
-    hovertext: hovertexts, hoverinfo: 'text',
-    width: 0.7,
-  };
-
-  var shapes = MILESTONES.map(function (m) {
-    return {
-      type: 'line', xref: 'x', x0: m.date, x1: m.date, yref: 'paper', y0: 0, y1: 1,
-      line: { color: '#52514e', width: 1.5, dash: 'dash' },
-    };
-  });
-  separators.forEach(function (y) {
-    shapes.push({
-      type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y', y0: y, y1: y,
-      line: { color: '#e1e0d9', width: 1 },
-    });
-  });
-
-  var annotations = MILESTONES.map(function (m) {
-    return {
-      x: m.date, y: 1, xref: 'x', yref: 'paper', text: '◆' + m.label,
-      showarrow: false, textangle: -90, xanchor: 'left', yanchor: 'bottom',
-      font: { size: 11, color: '#52514e' },
-    };
-  });
-
-  var layout = {
-    height: height,
-    margin: { l: 10, r: 10, t: topMargin(), b: 30 },
-    xaxis: { type: 'date', range: X_RANGE, gridcolor: '#e1e0d9' },
-    yaxis: {
-      range: [totalRows - 0.5, -0.5],
-      tickmode: 'array', tickvals: tickvals, ticktext: ticktext,
-      automargin: true, showgrid: false, zeroline: false,
-    },
-    shapes: shapes, annotations: annotations,
-    showlegend: false,
-    plot_bgcolor: '#fcfcfb', paper_bgcolor: '#fcfcfb',
-    font: { family: 'system-ui, -apple-system, "Segoe UI", sans-serif', color: '#0b0b0b' },
-  };
-
-  Plotly.react(container, [trace], layout, { displaylogo: false, responsive: true });
-}
-
-function buildOverrunNote() {
-  // 締切超過は例外ではなく結果として返ってくるため、件数を明示しないと
-  // 赤枠に気付かないまま見過ごされてしまう。件数が0なら何も表示しない。
-  var note = document.getElementById('overrun-note');
-  var overruns = TASKS.filter(function (t) { return t.overrun > 0; });
-  if (overruns.length === 0) {
-    note.style.display = 'none';
-    return;
-  }
-  var worst = overruns.reduce(function (m, t) { return Math.max(m, t.overrun); }, 0);
-  note.innerHTML = fmt(I18N.overrun_note, { n: overruns.length, worst: worst });
-}
-
-function renderAll() {
-  WORKFLOWS.forEach(renderWorkflow);
-}
-
-buildFilterPanel();
-buildWorkflowSections();
-buildOverrunNote();
-renderAll();
-</script>
-</body>
-</html>
-"""
-
-
-def _html_texts():
-    """HTMLガントチャートの JavaScript 側で使う文言（表示言語に訳したもの）。
-    {名前} は JavaScript の fmt() で埋める。"""
-    return {
-        "adjusted_yes": tr("あり（リソース制約）"),
-        "adjusted_no": tr("なし"),
-        "hover_overrun": tr("締切超過: {days}日"),
-        "hover_body": tr(
-            "ワークフロー: {workflow}<br>チーム: {team}<br>優先度: {priority}<br>"
-            "開始: {start} ／ 終了: {end}<br>リソース調整: {adjusted}"
-        ),
-        "show_all": tr("すべて表示"),
-        "hide_all": tr("すべて非表示"),
-        "no_tasks": tr("表示するタスクがありません（フィルタ条件に一致するタスクなし）"),
-        "chart_meta": tr("{jobs} ジョブ ／ {tasks} タスク"),
-        "overrun_note": tr(
-            "<b>マイルストーンの締切に間に合わないタスクが {n} 件あります（最大 {worst} 日超過）。</b><br>"
-            "該当タスクは<span class=\"swatch\"></span>のように<b>赤く太い枠線</b>で表示しています"
-            "（バーにマウスを乗せると超過日数を確認できます）。"
-            "チームのライン数・依存関係・締切のいずれかを見直してください。"
-        ),
-    }
-
-
-def export_plotly_gantt(result_df, output_path, project_name=None,
-                         team_name_map=None, workflow_name_map=None, team_order=None,
-                         milestone_markers=None, title_note=None):
-    """result_df（run_resource_constrained_scheduler_from_framesの戻り値）から、
-    サーバー不要でブラウザで直接開けるインタラクティブなガントチャート（単一HTMLファイル、
-    Plotly製）を書き出す。
-
-    - **ワークフローごとに別々のガントチャートに分割**する。
-    - 各チャート内は「ジョブ単位で1行」にまとめる。ジョブ名は1回だけ表示し、
-      時間的に重なるタスクがある場合だけレーン（行）を追加する（重ならない
-      タスクは同じ行に詰める）。ジョブの
-      境界には横線を入れて区切る。バー内にはタスク名を表示する。
-    - 各チャート内のジョブは、そのジョブの最初のタスクの開始日が早い順に
-      上から並べる。
-    - 画面上部の「チームで絞り込み」パネルでチームのチェックを外すと、その
-      チームのタスクを全チャートから除外し、**レーンを詰め直して行の高さも
-      縮める**（Plotlyの凡例クリックによる表示/非表示とは異なり、非表示分の
-      余白が残らない）。チェックボックスの色見本がチーム別配色を兼ねる。
-    - バーにマウスを乗せるとジョブ名・タスク名・ワークフロー・優先度・
-      開始/終了日・リソース調整有無・締切超過日数を表示する。
-    - **マイルストーンの締切に間に合わないタスク**（Deadline_Overrun_Days > 0）は、
-      塗りつぶしはチーム色のまま、**枠線を赤く太く**して強調する。件数と最大
-      超過日数はチャート上部に赤い枠で併記する。
-    - プロジェクト開始日と各マイルストーン（milestone_markers）を縦の破線として
-      全チャート共通で重ねる（表示期間もチャート間で揃える）。
-    - チーム色は固定12色のカテゴリカルパレット（team_order の登場順に割り当て）。
-      13チーム目以降は無彩色にフォールドする（色は識別の補助であり、チーム名は
-      常にチェックボックス・ホバーのテキストでも確認できる）。
-
-    実データはHTML内にJSON埋め込みし、レーンパッキングや再描画はブラウザ側の
-    JavaScriptで行う（フィルタ変更のたびにPython側で再生成する必要がない）。
-
-    team_name_map / workflow_name_map: {ID: 表示名} の辞書。省略時はIDをそのまま表示する。
-    team_order: 色を割り当てる順序を決めるチームIDのリスト（例: Teamsシートの行順）。
-        省略時は result_df 内の初出順を使う。
-    milestone_markers: [(id, label, date), ...] のリスト。
-
-    Returns:
-        書き出したファイルパス。
-    """
-    if project_name is None:
-        project_name = tr("プロジェクトスケジュール")
-    import json as _json
-    from html import escape as _esc
-
-    try:
-        import plotly.offline as pyo
-    except ImportError as e:
-        raise ImportError(
-            tr("export_plotly_gantt には plotly が必要です。`pip install plotly` を"
-            "実行するか、requirements.txt から依存関係をインストールしてください。")
-        ) from e
-
-    team_name_map = team_name_map or {}
-    workflow_name_map = workflow_name_map or {}
-    milestone_markers = milestone_markers or []
-
-    if result_df.empty:
-        with open(output_path, "w", encoding="utf-8") as f:
-            f.write(tr("<html><body><p>{project_name}: タスクなし</p></body></html>", project_name=_esc(project_name)))
-        logger.info(f"Plotlyガントチャートを書き出しました（タスクなし）: {output_path}")
-        return output_path
-
-    if team_order is None:
-        team_order = list(dict.fromkeys(result_df["Team_ID"].tolist()))
-    # team_order に無いチームIDが result_df 側にだけ存在する場合に備えて末尾に補う
-    team_order = list(dict.fromkeys(list(team_order) + result_df["Team_ID"].tolist()))
-    team_color_map = _build_team_color_map(team_order, team_name_map)
-
-    teams_json = [
-        {"id": str(tid), "name": team_name_map.get(str(tid), str(tid)),
-         "color": team_color_map.get(team_name_map.get(str(tid), str(tid)), _TEAM_COLOR_OVERFLOW)}
-        for tid in team_order
-    ]
-
-    workflow_ids_in_order = list(dict.fromkeys(result_df["Workflow_ID"].tolist()))
-    workflows_json = [
-        {"id": str(wid), "name": workflow_name_map.get(str(wid), str(wid))}
-        for wid in workflow_ids_in_order
-    ]
-
-    tasks_json = [
-        {
-            "job_id": str(r["Job_ID"]),
-            "job_name": str(r["Job_Name"]),
-            "workflow_id": str(r["Workflow_ID"]),
-            "workflow_name": workflow_name_map.get(str(r["Workflow_ID"]), str(r["Workflow_ID"])),
-            "task_name": str(r["Task_Name"]),
-            "team_id": str(r["Team_ID"]),
-            "team_name": team_name_map.get(str(r["Team_ID"]), str(r["Team_ID"])),
-            "priority": r["Priority"],
-            "start": r["Start_Date"].strftime("%Y-%m-%d"),
-            "end": r["End_Date"].strftime("%Y-%m-%d"),
-            "adjusted": bool(r["Resource_Adjusted"]),
-            "overrun": int(r.get("Deadline_Overrun_Days", 0) or 0),
-        }
-        for _, r in result_df.iterrows()
-    ]
-
-    milestones_json = [
-        {"id": str(mid), "label": str(mlabel), "date": mdate.strftime("%Y-%m-%d")}
-        for mid, mlabel, mdate in milestone_markers
-    ]
-
-    title = tr("{project_name} スケジュール", project_name=project_name)
-    if title_note:
-        # どの日程を出力したか（GUIの計画の確定: 確定した日程／変更案）
-        title += tr("（{title_note}）", title_note=title_note)
-    html_out = (
-        _PLOTLY_GANTT_HTML_TEMPLATE
-        .replace("__TITLE__", _esc(title))
-        .replace("__PLOTLY_JS__", pyo.get_plotlyjs())
-        .replace("__TASKS_JSON__", _json.dumps(tasks_json, ensure_ascii=False))
-        .replace("__I18N_JSON__", _json.dumps(_html_texts(), ensure_ascii=False))
-        .replace("__SUBTITLE__", _esc(tr(
-            "ジョブ単位で1行にまとめ（時間が重なるタスクだけ行を分ける）、作業開始が早い順に上から並べている。"
-            "チームのチェックを外すとそのチームのタスクを非表示にし、行の高さも詰めて再描画する。"
-        )))
-        .replace("__FILTER_TITLE__", _esc(tr("チームで絞り込み")))
-        .replace("__LANG__", current_language().replace("_", "-"))
-        .replace("__TEAMS_JSON__", _json.dumps(teams_json, ensure_ascii=False))
-        .replace("__WORKFLOWS_JSON__", _json.dumps(workflows_json, ensure_ascii=False))
-        .replace("__MILESTONES_JSON__", _json.dumps(milestones_json, ensure_ascii=False))
-    )
-
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(html_out)
-    logger.info(f"Plotlyガントチャートを書き出しました: {output_path}")
-    return output_path
-
-
 def run_resource_constrained_scheduler_from_frames(df_project, df_teams, df_ms, df_wf, df_jobs,
                                                      df_jtasks=None, df_holidays=None,
                                                      df_extdeps=None, df_wf_names=None,
@@ -2220,10 +1726,7 @@ def run_resource_constrained_scheduler_from_frames(df_project, df_teams, df_ms, 
                                                      verbose=True,
                                                      auto_exclude_weekends=True,
                                                      auto_exclude_jp_holidays=True,
-                                                     plotly_output_path=None,
-                                                     project_name=None,
-                                                     distribution_ratio=0.7,
-                                                     plotly_title_note=None):
+                                                     distribution_ratio=0.7):
     """
     リソース制約付きスケジューリングを実行し、結果を DataFrame で返す。
 
@@ -2248,15 +1751,6 @@ def run_resource_constrained_scheduler_from_frames(df_project, df_teams, df_ms, 
         auto_exclude_jp_holidays: True の場合、日本の祝日（振替休日含む）を自動的に除外する。
             土日・祝日以外の休業日（年末年始休業、チーム独自の研修日等）は、
             従来通り Holidays シートに明記する。
-        plotly_output_path: 指定すると、サーバー不要でブラウザから直接開ける
-            インタラクティブなガントチャート（単一HTMLファイル、Plotly製）を
-            書き出す（例: "schedule_gantt.html"）。チーム別に色分けし、凡例
-            クリックでチーム単位の表示/非表示切り替え（簡易フィルタリング）が
-            できる。省略時はファイル出力を行わない。
-        project_name: HTML冒頭の見出しに使うプロジェクト名。
-            省略時は Project シートの Project_Name を使う。
-        plotly_title_note: HTMLの見出しの後ろに括弧書きで添える注記
-            （GUIの計画の確定で「確定した日程」「変更案」のどちらを出力したか）。
         distribution_ratio: 0.0〜1.0。各タスクをASAP（最速）〜ALAP（締切ギリギリ）の
             どのあたりに配置するかの基準点。
               - 0.0: 依存関係が満たされ次第すぐ着手（従来のASAP前倒しに近い、前に詰まりやすい）
@@ -2267,10 +1761,6 @@ def run_resource_constrained_scheduler_from_frames(df_project, df_teams, df_ms, 
             （基準点で空きが無い場合は締切側まで自動的に探索範囲を広げるため）。
             リソースが足りず間に合わない場合は、可能な限り早い日程に配置した
             うえで Deadline_Overrun_Days 列に超過日数を入れて返す。
-
-    生成されるガントチャートには、プロジェクト開始日と各マイルストーンが
-    縦の破線として自動的に含まれる。すべてのチャートに同じマイルストーン集合を
-    含めるため、表示期間（軸の範囲）もチャート間で揃う。
 
     戻り値の DataFrame は、各タスクの Start_Date / End_Date に加えて
     Deadline_Overrun_Days 列（マイルストーンの締切をどれだけ超過したか。
@@ -2290,10 +1780,7 @@ def run_resource_constrained_scheduler_from_frames(df_project, df_teams, df_ms, 
         *frames, verbose=verbose,
         auto_exclude_weekends=auto_exclude_weekends,
         auto_exclude_jp_holidays=auto_exclude_jp_holidays,
-        plotly_output_path=plotly_output_path,
-        project_name=project_name,
         distribution_ratio=distribution_ratio,
-        plotly_title_note=plotly_title_note,
     )
 
 
@@ -2439,41 +1926,11 @@ def _run_scheduler_on_frames(df_project, df_teams, df_ms, df_wf, df_jobs, df_jta
                               df_holidays, df_extdeps, df_wf_names, df_team_capacity,
                               verbose=True,
                               auto_exclude_weekends=True, auto_exclude_jp_holidays=True,
-                              plotly_output_path=None, project_name=None,
-                              distribution_ratio=0.7, plotly_title_note=None):
+                              distribution_ratio=0.7):
     """run_resource_constrained_scheduler_from_frames() のスケジューリング本体
     （_load_data_from_frames() による検証・整形済みのDataFrameを受け取る）。"""
     project_start = _load_project_start(df_project)
-    if project_name is None:
-        project_name = str(df_project.iloc[0].get("Project_Name", tr("プロジェクトスケジュール")))
     holidays_all, holidays_by_team = _load_holidays(df_holidays)
-
-    # ガントチャート見出し用の表示名マップ（未指定なら ID をそのまま使う）
-    workflow_name_map = {
-        str(r["Workflow_ID"]): str(r["Workflow_Name"])
-        for _, r in df_wf_names.iterrows()
-        if pd.notna(r.get("Workflow_ID")) and pd.notna(r.get("Workflow_Name"))
-    }
-    team_name_map = {}
-    if "Team_Name" in df_teams.columns:
-        team_name_map = {
-            str(r["Team_ID"]): str(r["Team_Name"])
-            for _, r in df_teams.iterrows()
-            if pd.notna(r.get("Team_ID")) and pd.notna(r.get("Team_Name"))
-        }
-
-    # ガントチャートに表示するマイルストーン群（プロジェクト開始日 + 各マイルストーン）。
-    # 全チャートに同じ集合を差し込むことで、表示期間（軸の範囲）を
-    # チャート間で揃える（比較しやすくするため）。
-    milestone_markers = [("PROJECT_START", tr("プロジェクト開始"), project_start)]
-    for ms_id, ms_row in df_ms.iterrows():
-        ms_name = ms_row.get("Milestone_Name")
-        if not pd.notna(ms_name) or str(ms_name).strip() == "":
-            ms_name = ms_id
-        ms_end = pd.to_datetime(ms_row.get("End_Date"))
-        if pd.notna(ms_end):
-            milestone_markers.append((str(ms_id), str(ms_name), ms_end))
-    milestone_markers.sort(key=lambda m: m[2])
 
     teams_dict, active_tasks, active_ids = _parse_tasks(
         df_teams, df_ms, df_wf, df_jobs, df_jtasks, df_extdeps, project_start)
@@ -2488,13 +1945,6 @@ def _run_scheduler_on_frames(df_project, df_teams, df_ms, df_wf, df_jobs, df_jta
             "Constraint_Violation_Days", "Constraint_Violation", "Constraint_Overbooked",
             "Earliest_Start",
         ])
-        if plotly_output_path:
-            export_plotly_gantt(result_df, plotly_output_path, project_name,
-                                 team_name_map=team_name_map,
-                                 workflow_name_map=workflow_name_map,
-                                 team_order=list(df_teams["Team_ID"]),
-                                 milestone_markers=milestone_markers,
-                                 title_note=plotly_title_note)
         return result_df
 
     # 日本の祝日はカレンダーの範囲が決まってから求める（_build_work_calendar）
@@ -2585,13 +2035,5 @@ def _run_scheduler_on_frames(df_project, df_teams, df_ms, df_wf, df_jobs, df_jta
                 f"(優先度{r['Priority']}): "
                 f"{r['Start_Date'].strftime('%Y-%m-%d')} ～ {r['End_Date'].strftime('%Y-%m-%d')}{mark}"
             )
-
-    if plotly_output_path:
-        export_plotly_gantt(result_df, plotly_output_path, project_name,
-                             team_name_map=team_name_map,
-                             workflow_name_map=workflow_name_map,
-                             team_order=list(df_teams["Team_ID"]),
-                             milestone_markers=milestone_markers,
-                             title_note=plotly_title_note)
 
     return result_df

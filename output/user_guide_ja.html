@@ -1,0 +1,2636 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<base href="file:///home/user/ProjectScheduler/docs/user_guide/">
+<title>プロジェクトスケジューラー 利用者ガイド</title>
+<style>
+@page { size: A4; margin: 18mm 17mm 20mm 17mm; }
+:root {
+  --ink: #1f2933; --muted: #5b6770; --rule: #d5dbe0; --accent: #1d5f8c;
+  --kikan: #b3471d; --kikan-bg: #fff4ec;
+}
+html { font-family: "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", sans-serif;
+       font-size: 10.5pt; line-height: 1.75; color: var(--ink); }
+body { margin: 0; }
+h1, h2, h3 { line-height: 1.4; color: var(--ink); break-after: avoid; break-inside: avoid; }
+h1 { font-size: 20pt; margin: 0 0 6mm; padding-bottom: 2mm; border-bottom: 2px solid var(--accent); }
+h2 { font-size: 14pt; margin: 9mm 0 3mm; padding-left: 3mm; border-left: 4px solid var(--accent); }
+h3 { font-size: 11.5pt; margin: 6mm 0 2mm; }
+p, ul, ol { margin: 0 0 3mm; }
+li { margin: 0.5mm 0; }
+strong { color: #0f1a22; }
+.chapter { break-before: page; }
+table { border-collapse: collapse; width: 100%; margin: 3mm 0 5mm; font-size: 9.5pt; break-inside: auto; }
+tr { break-inside: avoid; }
+th, td { border: 1px solid var(--rule); padding: 1.8mm 2.5mm; vertical-align: top; text-align: left; }
+th { background: #eef2f5; font-weight: 700; }
+img { max-width: 100%; border: 1px solid var(--rule); }
+figure { margin: 4mm 0 6mm; text-align: center; break-inside: avoid; }
+/* 画面全体のスクリーンショットは幅いっぱいだと高さが約106mmになり、ページの残りに
+   収まらずに次のページへ送られて大きな余白を残しやすい。高さに上限を設けて収まりやすくする */
+figure img { max-height: 92mm; }
+figcaption { font-size: 9pt; color: var(--muted); margin-top: 1.5mm; }
+code { font-family: "Noto Sans Mono CJK JP", monospace; font-size: 9.5pt;
+       background: #f1f3f5; padding: 0 1mm; border-radius: 2px; }
+
+/* 期間≠工数・ライン数≠人数の囲み */
+.admonition { break-inside: avoid; }
+.admonition.kikan { border: 2px solid var(--kikan); background: var(--kikan-bg);
+  border-radius: 3mm; padding: 4mm 6mm 2mm; margin: 5mm 0 7mm; }
+.admonition.kikan > .admonition-title { font-size: 13pt; font-weight: 700; color: var(--kikan);
+  margin: 0 0 2.5mm; }
+.admonition.kikan-note, .admonition.lines-note { border-left: 4px solid var(--kikan); background: var(--kikan-bg);
+  padding: 2mm 4mm 0.5mm; margin: 3mm 0 4mm; font-size: 9.8pt; }
+.admonition.kikan-note > .admonition-title,
+.admonition.lines-note > .admonition-title { font-weight: 700; color: var(--kikan); margin: 0 0 1mm; }
+.admonition.kikan > .admonition-title::before,
+.admonition.kikan-note > .admonition-title::before,
+.admonition.lines-note > .admonition-title::before {
+  content: "期間≠工数"; display: inline-block; font-size: 8pt; font-weight: 700; color: #fff;
+  background: var(--kikan); border-radius: 1mm; padding: 0 1.8mm; margin-right: 2.5mm;
+  vertical-align: 0.15em; line-height: 1.7; }
+.admonition.lines-note > .admonition-title::before { content: "ライン数≠人数"; }
+
+/* 画面写真に番号の目印を重ねる図（4章）。位置は画像に対する % で指定する:
+   <div class="annotated"><img …><span class="pin" style="left:3%;top:1%">1</span></div> */
+.annotated { position: relative; display: inline-block; max-width: 100%; }
+.annotated img { display: block; }
+.annotated .pin { position: absolute; transform: translate(-50%, -50%);
+  width: 6mm; height: 6mm; border-radius: 50%; background: #c0392b; color: #fff;
+  font-size: 9pt; font-weight: 700; line-height: 6mm; text-align: center;
+  box-shadow: 0 0 0 0.6mm #fff; }
+.pinref { display: inline-block; width: 4.6mm; height: 4.6mm; border-radius: 50%;
+  background: #c0392b; color: #fff; font-size: 7.5pt; font-weight: 700;
+  line-height: 4.6mm; text-align: center; vertical-align: 0.1em; }
+
+/* 表の中に置く小さな見本の画像（5章のガントチャートの見た目の一覧） */
+.swatch img { max-height: 13mm; max-width: 42mm; border: none; margin-bottom: 1mm; }
+.swatches td:first-child, .swatches th:first-child { width: 46mm; }
+
+/* 表紙・目次 */
+.cover { height: 250mm; display: flex; flex-direction: column; justify-content: center; }
+.cover .product { font-size: 13pt; color: var(--muted); letter-spacing: 0.1em; }
+.cover .title { font-size: 30pt; font-weight: 700; margin: 3mm 0 10mm; }
+.cover .icon { width: 30mm; height: 30mm; border: none; margin-bottom: 8mm; }
+.cover .version { font-size: 11pt; margin-bottom: 2mm; }
+.cover .date { font-size: 10pt; color: var(--muted); }
+/* 文中に置くアプリのアイコン（2章「起動する」） */
+img.inline-icon { height: 6mm; width: 6mm; border: none; vertical-align: -1.5mm; margin: 0 0.5mm; }
+.toc { break-before: page; }
+.toc h1 { border-bottom-color: var(--rule); }
+.toc ol { list-style: none; padding: 0; }
+.toc li.ch { font-weight: 700; margin-top: 3mm; }
+.toc li.sec { padding-left: 6mm; color: var(--muted); font-size: 9.8pt; }
+.toc a { color: inherit; text-decoration: none; display: flex; align-items: baseline; }
+.toc .dots { flex: 1; border-bottom: 1px dotted #9aa5ae; margin: 0 2mm; transform: translateY(-0.3em); }
+.toc .pg { min-width: 8mm; text-align: right; font-variant-numeric: tabular-nums; }
+</style></head><body>
+<div class="cover"><img class="icon" src="file:///home/user/ProjectScheduler/assets/icon/app_icon_256.png" alt="">
+<div class="product">プロジェクトスケジューラー</div>
+<div class="title">利用者ガイド</div>
+<div class="version">対象バージョン 1.3.3</div>
+<div class="date">第2版　2026-11-29</div></div>
+<nav class="toc"><h1>目次</h1><ol><li class="ch"><a href="#c0-1"><span class="t">このツールの狙い・目的</span><span class="dots"></span><span class="pg">4</span></a></li><li class="sec"><a href="#c0-2"><span class="t">どんな困りごとを解決するか</span><span class="dots"></span><span class="pg">5</span></a></li><li class="sec"><a href="#c0-3"><span class="t">使い方の流れ</span><span class="dots"></span><span class="pg">5</span></a></li><li class="sec"><a href="#c0-4"><span class="t">利用規模と用途</span><span class="dots"></span><span class="pg">6</span></a></li><li class="sec"><a href="#c0-5"><span class="t">このツールが扱わないもの</span><span class="dots"></span><span class="pg">6</span></a></li><li class="ch"><a href="#c1-1"><span class="t">はじめに</span><span class="dots"></span><span class="pg">7</span></a></li><li class="sec"><a href="#c1-2"><span class="t">全体の関係</span><span class="dots"></span><span class="pg">7</span></a></li><li class="sec"><a href="#c1-3"><span class="t">プロジェクト</span><span class="dots"></span><span class="pg">7</span></a></li><li class="sec"><a href="#c1-4"><span class="t">マイルストーン</span><span class="dots"></span><span class="pg">7</span></a></li><li class="sec"><a href="#c1-5"><span class="t">チームとライン数</span><span class="dots"></span><span class="pg">8</span></a></li><li class="sec"><a href="#c1-6"><span class="t">休業日と営業日</span><span class="dots"></span><span class="pg">8</span></a></li><li class="sec"><a href="#c1-7"><span class="t">ワークフローとタスク</span><span class="dots"></span><span class="pg">8</span></a></li><li class="sec"><a href="#c1-8"><span class="t">依存</span><span class="dots"></span><span class="pg">9</span></a></li><li class="sec"><a href="#c1-9"><span class="t">ジョブ</span><span class="dots"></span><span class="pg">9</span></a></li><li class="sec"><a href="#c1-10"><span class="t">ジョブ同士の依存</span><span class="dots"></span><span class="pg">10</span></a></li><li class="sec"><a href="#c1-11"><span class="t">優先度</span><span class="dots"></span><span class="pg">10</span></a></li><li class="sec"><a href="#c1-12"><span class="t">あなたが決めること、ツールが決めること</span><span class="dots"></span><span class="pg">10</span></a></li><li class="ch"><a href="#c2-1"><span class="t">起動と初期設定</span><span class="dots"></span><span class="pg">11</span></a></li><li class="sec"><a href="#c2-2"><span class="t">起動する</span><span class="dots"></span><span class="pg">11</span></a></li><li class="sec"><a href="#c2-3"><span class="t">プロジェクトファイルの扱い</span><span class="dots"></span><span class="pg">11</span></a></li><li class="sec"><a href="#c2-6"><span class="t">オプション設定</span><span class="dots"></span><span class="pg">12</span></a></li><li class="sec"><a href="#c2-7"><span class="t">バージョンを確かめる</span><span class="dots"></span><span class="pg">13</span></a></li><li class="ch"><a href="#c3-1"><span class="t">クイックスタート</span><span class="dots"></span><span class="pg">14</span></a></li><li class="sec"><a href="#c3-2"><span class="t">手順1: 基本情報を入れる</span><span class="dots"></span><span class="pg">14</span></a></li><li class="sec"><a href="#c3-3"><span class="t">手順2: 作業の流れ（ワークフロー）を作る</span><span class="dots"></span><span class="pg">15</span></a></li><li class="sec"><a href="#c3-4"><span class="t">手順3: 実際の仕事（ジョブ）を作る</span><span class="dots"></span><span class="pg">16</span></a></li><li class="sec"><a href="#c3-5"><span class="t">手順4: ガントチャートで日程を見る</span><span class="dots"></span><span class="pg">17</span></a></li><li class="sec"><a href="#c3-6"><span class="t">手順5: 条件を変えてみる</span><span class="dots"></span><span class="pg">18</span></a></li><li class="sec"><a href="#c3-7"><span class="t">手順6: 保存する</span><span class="dots"></span><span class="pg">19</span></a></li><li class="ch"><a href="#c4-1"><span class="t">画面の見方</span><span class="dots"></span><span class="pg">20</span></a></li><li class="sec"><a href="#c4-2"><span class="t">メニュー</span><span class="dots"></span><span class="pg">21</span></a></li><li class="sec"><a href="#c4-3"><span class="t">計画の状態帯</span><span class="dots"></span><span class="pg">21</span></a></li><li class="sec"><a href="#c4-4"><span class="t">タブ</span><span class="dots"></span><span class="pg">21</span></a></li><li class="sec"><a href="#c4-5"><span class="t">ステータスバーとタイトル</span><span class="dots"></span><span class="pg">22</span></a></li><li class="ch"><a href="#c5-1"><span class="t">タブごとの操作</span><span class="dots"></span><span class="pg">23</span></a></li><li class="sec"><a href="#c5-2"><span class="t">基本情報設定</span><span class="dots"></span><span class="pg">23</span></a></li><li class="sec"><a href="#c5-7"><span class="t">ワークフロー設計</span><span class="dots"></span><span class="pg">25</span></a></li><li class="sec"><a href="#c5-12"><span class="t">ジョブ作成</span><span class="dots"></span><span class="pg">28</span></a></li><li class="sec"><a href="#c5-17"><span class="t">ガントチャート</span><span class="dots"></span><span class="pg">31</span></a></li><li class="sec"><a href="#c5-26"><span class="t">プロジェクト分析</span><span class="dots"></span><span class="pg">40</span></a></li><li class="ch"><a href="#c6-1"><span class="t">計画の確定と再計画</span><span class="dots"></span><span class="pg">44</span></a></li><li class="sec"><a href="#c6-2"><span class="t">3つの状態</span><span class="dots"></span><span class="pg">44</span></a></li><li class="sec"><a href="#c6-3"><span class="t">計画を確定する</span><span class="dots"></span><span class="pg">44</span></a></li><li class="sec"><a href="#c6-4"><span class="t">確定した後に計画を変える（変更案）</span><span class="dots"></span><span class="pg">45</span></a></li><li class="sec"><a href="#c6-7"><span class="t">進み具合を反映する</span><span class="dots"></span><span class="pg">49</span></a></li><li class="sec"><a href="#c6-8"><span class="t">全面再計画</span><span class="dots"></span><span class="pg">50</span></a></li><li class="sec"><a href="#c6-10"><span class="t">未確定に戻す</span><span class="dots"></span><span class="pg">52</span></a></li><li class="ch"><a href="#c7-1"><span class="t">日程の決まり方</span><span class="dots"></span><span class="pg">53</span></a></li><li class="sec"><a href="#c7-2"><span class="t">基本の決まり</span><span class="dots"></span><span class="pg">53</span></a></li><li class="sec"><a href="#c7-3"><span class="t">日数は営業日で数えます</span><span class="dots"></span><span class="pg">53</span></a></li><li class="sec"><a href="#c7-4"><span class="t">作業がぶつかったとき（優先度）</span><span class="dots"></span><span class="pg">54</span></a></li><li class="sec"><a href="#c7-5"><span class="t">配置</span><span class="dots"></span><span class="pg">54</span></a></li><li class="sec"><a href="#c7-6"><span class="t">締切に間に合わないとき</span><span class="dots"></span><span class="pg">56</span></a></li><li class="sec"><a href="#c7-7"><span class="t">開始固定日が矛盾しているとき</span><span class="dots"></span><span class="pg">57</span></a></li><li class="ch"><a href="#c8-1"><span class="t">活用例</span><span class="dots"></span><span class="pg">58</span></a></li><li class="sec"><a href="#c8-2"><span class="t">A. 新作タイトルの制作（大きな計画を粗い粒度で）</span><span class="dots"></span><span class="pg">58</span></a></li><li class="sec"><a href="#c8-8"><span class="t">B. アップデートの制作（小さな計画を細かい粒度で）</span><span class="dots"></span><span class="pg">61</span></a></li><li class="ch"><a href="#c9-1"><span class="t">困ったとき</span><span class="dots"></span><span class="pg">64</span></a></li><li class="sec"><a href="#c9-2"><span class="t">日程を組めない</span><span class="dots"></span><span class="pg">64</span></a></li><li class="sec"><a href="#c9-6"><span class="t">日程が思ったとおりにならない</span><span class="dots"></span><span class="pg">65</span></a></li><li class="sec"><a href="#c9-13"><span class="t">表示されない・見当たらない</span><span class="dots"></span><span class="pg">66</span></a></li><li class="sec"><a href="#c9-18"><span class="t">追加・削除できない</span><span class="dots"></span><span class="pg">66</span></a></li><li class="sec"><a href="#c9-25"><span class="t">ファイルと設定</span><span class="dots"></span><span class="pg">67</span></a></li><li class="ch"><a href="#c10-1"><span class="t">付録</span><span class="dots"></span><span class="pg">68</span></a></li><li class="sec"><a href="#c10-2"><span class="t">A. 元に戻す・やり直す</span><span class="dots"></span><span class="pg">68</span></a></li><li class="sec"><a href="#c10-3"><span class="t">B. 操作の一覧</span><span class="dots"></span><span class="pg">68</span></a></li><li class="sec"><a href="#c10-8"><span class="t">C. 用語集</span><span class="dots"></span><span class="pg">70</span></a></li></ol></nav>
+<section class="chapter"><h1 id="c0-1">このツールの狙い・目的</h1>
+<p>プロジェクトスケジューラーは、<strong>チームが同時にこなせる作業量と締切を踏まえて、無理なく進められる期間の計画を組み立て、関係者と合意しながら進めていく</strong>ためのツールです。</p>
+<p>作業の流れと、それを受け持つチームを登録すると、ツールが日程を自動で組み立てます。できあがった計画はガントチャートで確かめられ、条件を変えて何度でも試せます。</p>
+<figure>
+<img src="images/ja/gantt_tab.png" alt="ガントチャートの画面">
+<figcaption>ツールが組み立てた日程（ガントチャート）</figcaption>
+</figure>
+
+<div class="admonition kikan">
+<p class="admonition-title">大切な前提 ― これは「期間」の計画です</p>
+<p>このツールで扱う日数は、すべて<strong>期間</strong>です。<strong>工数（人日）ではありません。</strong></p>
+<ul>
+<li>各タスクの「日数」は、<strong>着手してから完了するまでにかかる期間</strong>です。その作業にどれだけの手間がかかるか（工数。人日などで数える作業量）は表しません。「10日のタスク」は「着手から10営業日で仕上がる」という意味であり、「10人日の作業量」という意味ではありません。</li>
+<li>チームの「ライン数」は、そのチームが<strong>同時に並行して進められる作業の本数</strong>です。人数そのものではありません。</li>
+<li>このツールは工数を集計・管理しません。コストや人員の見積もりが必要な場合は、別の手段と組み合わせてお使いください。</li>
+</ul>
+<p>この前提は、この先の説明でも繰り返し出てきます。日数やライン数を入力するときは、「どれくらいの期間で仕上がるか」「同時にいくつ進められるか」を考えてください。</p>
+</div>
+<h2 id="c0-2">どんな困りごとを解決するか</h2>
+<table>
+<thead>
+<tr>
+<th>よくある困りごと</th>
+<th>このツールでは</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>表計算ソフトの計画表では、入力ミスや参照ミスが起きやすい</td>
+<td>名前を選び、線でつなぐだけで計画を組み立てられます</td>
+</tr>
+<tr>
+<td>作業のつながり（何が終わると何を始められるか）の全体像が見えない</td>
+<td>作業の流れを図で見ながら作れます</td>
+</tr>
+<tr>
+<td>つながりは正しくても、チームの手が回らない日程になってしまう</td>
+<td>同時に進められる本数と休日を踏まえて、日程を自動で組みます</td>
+</tr>
+<tr>
+<td>作業がぶつかったとき、どれを先に進めるかで揉める</td>
+<td>優先度に従い、一貫したルールで順番が決まります</td>
+</tr>
+<tr>
+<td>締切に間に合うかどうかが見えない</td>
+<td>間に合わない作業と、その遅れの日数が一目で分かります</td>
+</tr>
+<tr>
+<td>同じ流れの仕事を何件も手で並べるのは大変</td>
+<td>作業の流れを「型」として作り、必要な数だけ展開できます</td>
+</tr>
+<tr>
+<td>合意したはずの計画が、いつの間にか変わっている</td>
+<td>合意した計画を「確定」として残せます。変更は試してから、明示的に確定します</td>
+</tr>
+</tbody>
+</table>
+<h2 id="c0-3">使い方の流れ</h2>
+<p>このツールは、計画を一度作って終わりにするのではなく、
+<strong>合意と見直しを繰り返しながら進める</strong>ことを想定しています。</p>
+<figure>
+<svg viewBox="0 0 640 250" width="100%" style="max-width:150mm" role="img" aria-label="計画・確定・反映・再計画のサイクル">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1d5f8c"/>
+    </marker>
+  </defs>
+  <g font-size="14" text-anchor="middle" fill="#1f2933">
+    <rect x="10" y="85" width="150" height="80" rx="10" fill="#eef4f9" stroke="#1d5f8c" stroke-width="1.5"/>
+    <text x="85" y="118" font-weight="700">① 計画を作る</text>
+    <text x="85" y="140" font-size="12">条件を変えて試す</text>
+    <rect x="245" y="10" width="150" height="80" rx="10" fill="#eef4f9" stroke="#1d5f8c" stroke-width="1.5"/>
+    <text x="320" y="43" font-weight="700">② 合意する</text>
+    <text x="320" y="65" font-size="12">計画を「確定」</text>
+    <rect x="480" y="85" width="150" height="80" rx="10" fill="#eef4f9" stroke="#1d5f8c" stroke-width="1.5"/>
+    <text x="555" y="118" font-weight="700">③ 進める</text>
+    <text x="555" y="140" font-size="12">進み具合を反映</text>
+    <rect x="245" y="160" width="150" height="80" rx="10" fill="#eef4f9" stroke="#1d5f8c" stroke-width="1.5"/>
+    <text x="320" y="193" font-weight="700">④ 振り返る</text>
+    <text x="320" y="215" font-size="12">必要なら再計画</text>
+  </g>
+  <g fill="none" stroke="#1d5f8c" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M160,105 L243,65"/>
+    <path d="M395,65 L478,105"/>
+    <path d="M478,150 L397,190"/>
+    <path d="M320,158 L320,92"/>
+  </g>
+</svg>
+<figcaption>計画 → 合意 → 進行 → 振り返り（②〜④を繰り返す）</figcaption>
+</figure>
+
+<ol>
+<li><strong>計画を作る</strong> ― 期間・作業の流れ・仕事を登録し、条件を変えながら日程を試します。</li>
+<li><strong>合意する</strong> ― 関係者と合意できたら、その計画を「確定」します。確定した計画は、あとで勝手に変わることはありません。</li>
+<li><strong>進める</strong> ― 定例のミーティングなどで、各タスクの状態（未着手・進行中・完了）を反映します。</li>
+<li><strong>振り返る</strong> ― マイルストーンや月ごとに見直し、必要なら計画を変更して、もう一度合意します。</li>
+</ol>
+<h2 id="c0-4">利用規模と用途</h2>
+<p>数件の作業からなる小さな計画から、数千件の作業を抱える大きなプロジェクトまで、同じ考え方で扱えます。</p>
+<ul>
+<li>「チーム」は、部署でも、個人でも、協力会社でも構いません。ご自分の進め方に合わせて自由に割り当ててください。</li>
+<li>1つのプロジェクトに限らず、複数の業務をまとめて1つの計画として扱うこともできます。</li>
+<li>大まかな見通しを立てる使い方も、タスクを細かく区切り、その状態で進み具合を追う使い方もできます。具体的な例は「活用例」の章で紹介します。</li>
+</ul>
+<h2 id="c0-5">このツールが扱わないもの</h2>
+<p>このツールは、<strong>期間の計画を立て、合意し、見直していく</strong>ことに絞っています。次のことは扱いません。必要な場合は、別の手段と組み合わせてお使いください。</p>
+<table>
+<thead>
+<tr>
+<th>扱わないもの</th>
+<th>このツールでの考え方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>人員配置</td>
+<td>仕事はチームに割り当てます。チームの中で誰が担当するかは決めません</td>
+</tr>
+<tr>
+<td>詳細なタスク管理</td>
+<td>タスクは日程を組むための単位です。作業の中身や細かな手順、担当者ごとのやることリストは管理しません</td>
+</tr>
+<tr>
+<td>作業工数の予実管理</td>
+<td>日数は期間であり、工数ではありません。作業にかかった工数の記録や、見積もりとの比較はしません</td>
+</tr>
+<tr>
+<td>詳細な進捗管理</td>
+<td>進み具合は、タスクの状態（未着手・進行中・完了）で反映します。何％まで進んだかといった細かな進捗は追いません</td>
+</tr>
+<tr>
+<td>時間単位の予定</td>
+<td>日程は日単位で組みます。時刻や時間単位の予定は扱いません</td>
+</tr>
+<tr>
+<td>コスト・予算の管理</td>
+<td>費用の見積もりや集計はしません</td>
+</tr>
+</tbody>
+</table></section><section class="chapter"><h1 id="c1-1">はじめに</h1>
+<p>この章では、このツールを使うときに出てくる言葉と、それぞれの関係を説明します。例として、ゲームの新作タイトルを制作する計画を使います。</p>
+<h2 id="c1-2">全体の関係</h2>
+<p>最初に全体像を1枚の図で示します。この章の残りでは、図に出てくる言葉を1つずつ説明します。</p>
+<figure>
+<svg viewBox="0 0 680 300" width="100%" style="max-width:170mm" role="img" aria-label="ワークフロー・タスク・ジョブ・チーム・マイルストーンの関係">
+  <defs>
+    <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#5b6770"/>
+    </marker>
+    <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1d5f8c"/>
+    </marker>
+  </defs>
+  <g fill="#1f2933" font-size="12">
+    <!-- 左: ワークフロー（型） -->
+    <text x="12" y="20" font-weight="700" font-size="13">ワークフロー（作業の流れの型）</text>
+    <rect x="10" y="30" width="250" height="160" rx="8" fill="#f6f8fa" stroke="#9aa5ae"/>
+    <text x="22" y="52" font-size="11" fill="#5b6770">例:「キャラクター制作」（一部を省略）</text>
+    <g font-size="10" text-anchor="middle">
+      <rect x="16" y="66" width="52" height="44" rx="4" fill="#b8bde8" stroke="#4a4f8a"/>
+      <text x="42" y="82">設定・仕様</text><text x="42" y="95" font-size="8">プランナー</text><text x="42" y="106" font-size="8">10日</text>
+      <rect x="76" y="66" width="52" height="44" rx="4" fill="#a3d98a" stroke="#4d7a3a"/>
+      <text x="102" y="82">モデル制作</text><text x="102" y="95" font-size="8">キャラモデル</text><text x="102" y="106" font-size="8">30日</text>
+      <rect x="136" y="66" width="52" height="44" rx="4" fill="#eab3d2" stroke="#8a4a6d"/>
+      <text x="162" y="82">モーション</text><text x="162" y="95" font-size="8">モーション</text><text x="162" y="106" font-size="8">25日</text>
+      <rect x="196" y="66" width="52" height="44" rx="4" fill="#e6a595" stroke="#8a4a3f"/>
+      <text x="222" y="82">確認</text><text x="222" y="95" font-size="8">QA</text><text x="222" y="106" font-size="8">5日</text>
+    </g>
+    <g stroke="#5b6770" stroke-width="1.5" marker-end="url(#a1)">
+      <line x1="68" y1="88" x2="75" y2="88"/><line x1="128" y1="88" x2="135" y2="88"/><line x1="188" y1="88" x2="195" y2="88"/>
+    </g>
+    <text x="22" y="138" font-size="11">□ タスク … 1つの作業（担当チームと日数）</text>
+    <text x="22" y="158" font-size="11">→ 依存 … 前の作業が終わったら次へ</text>
+    <text x="22" y="178" font-size="11" fill="#5b6770">型なので、日付はまだ持たない</text>
+
+    <!-- 中央の矢印 -->
+    <line x1="266" y1="110" x2="306" y2="110" stroke="#1d5f8c" stroke-width="2.5" marker-end="url(#a2)"/>
+    <text x="286" y="100" font-size="10" text-anchor="middle" fill="#1d5f8c">型から</text>
+    <text x="286" y="128" font-size="10" text-anchor="middle" fill="#1d5f8c">作る</text>
+
+    <!-- 右: ジョブと日程 -->
+    <text x="314" y="20" font-weight="700" font-size="13">ジョブ（実際の仕事）と日程</text>
+    <rect x="312" y="30" width="360" height="160" rx="8" fill="#fffdf8" stroke="#9aa5ae"/>
+    <g font-size="11">
+      <text x="322" y="66">主人公</text>
+      <text x="322" y="106">ヒロイン</text>
+      <text x="322" y="146">ライバル</text>
+    </g>
+    <g stroke="#1f2933" stroke-width="0.6">
+      <rect x="380" y="54" width="20" height="18" fill="#b8bde8"/><rect x="400" y="54" width="60" height="18" fill="#a3d98a"/>
+      <rect x="460" y="54" width="50" height="18" fill="#eab3d2"/><rect x="510" y="54" width="12" height="18" fill="#e6a595"/>
+      <rect x="380" y="94" width="20" height="18" fill="#b8bde8"/><rect x="400" y="94" width="60" height="18" fill="#a3d98a"/>
+      <rect x="460" y="94" width="50" height="18" fill="#eab3d2"/><rect x="510" y="94" width="12" height="18" fill="#e6a595"/>
+      <rect x="380" y="134" width="20" height="18" fill="#b8bde8"/><rect x="460" y="134" width="60" height="18" fill="#a3d98a"/>
+      <rect x="520" y="134" width="50" height="18" fill="#eab3d2"/><rect x="570" y="134" width="12" height="18" fill="#e6a595" stroke="#c0392b" stroke-width="2"/>
+    </g>
+    <line x1="560" y1="40" x2="560" y2="168" stroke="#c0392b" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="566" y="48" font-size="10" fill="#c0392b">アルファ版（締切）</text>
+    <text x="430" y="130" font-size="9" fill="#5b6770" text-anchor="middle">モデル担当の手が空くのを待つ</text>
+    <line x1="380" y1="178" x2="660" y2="178" stroke="#5b6770" marker-end="url(#a1)"/>
+    <text x="664" y="182" font-size="10" fill="#5b6770" text-anchor="end" dy="-6">時間</text>
+
+    <!-- 下: チーム -->
+    <text x="12" y="222" font-weight="700" font-size="13">チーム（作業を受け持つ単位）</text>
+    <g font-size="11">
+      <rect x="12" y="234" width="14" height="14" fill="#b8bde8" stroke="#4a4f8a"/><text x="32" y="246">プランナー</text>
+      <rect x="100" y="234" width="14" height="14" fill="#a3d98a" stroke="#4d7a3a"/><text x="120" y="246">キャラクターモデル（ライン数 2）</text>
+      <rect x="300" y="234" width="14" height="14" fill="#eab3d2" stroke="#8a4a6d"/><text x="320" y="246">モーション</text>
+      <rect x="390" y="234" width="14" height="14" fill="#e6a595" stroke="#8a4a3f"/><text x="410" y="246">QA</text>
+    </g>
+    <text x="12" y="276" font-size="11" fill="#5b6770">色は担当チーム。ライン数 ＝ 同時に並行して進められる作業の本数（人数ではない）</text>
+  </g>
+</svg>
+<figcaption>ワークフローを型として作り、そこからジョブを作ると、ツールが日程を組み立てる</figcaption>
+</figure>
+
+<p>図の右側では、キャラクターモデルチームのライン数が 2 なので、3件目の「ライバル」のモデル制作は、ほかの2件が終わるまで着手できず、後ろにずれています。その結果、確認が締切を越えてしまいました（赤枠）。このように、<strong>あなたが作業の流れとチームの条件を登録すれば、日程はツールが組み立てます。</strong></p>
+<h2 id="c1-3">プロジェクト</h2>
+<p>計画全体の単位です。1つのプロジェクトは1つのファイル（拡張子 <code>.pschedule</code>）に保存します。プロジェクトには名前と<strong>開発開始日</strong>があり、ツールは開発開始日より前には作業を置きません。</p>
+<h2 id="c1-4">マイルストーン</h2>
+<p><strong>締切</strong>を表します。「アルファ版」「マスターアップ」のように名前と締切日を持ちます。</p>
+<p>ジョブ（後述）ごとに「どのマイルストーンまでに終えるか」を決めます。同じジョブの中でも、一部のタスクだけ別のマイルストーンに合わせることもできます（この例では、主人公とヒロインの「設定・仕様」だけを「企画承認」までに固める設定にしています）。</p>
+<p>締切に間に合わない作業があっても、ツールは計画の作成を止めません。間に合わない作業を目立つ表示で示し、何日遅れるかを知らせます。</p>
+<h2 id="c1-5">チームとライン数</h2>
+<p><strong>チーム</strong>は、作業を受け持つ単位です。部署でも、個人でも、協力会社でも構いません。すべてのタスクは、いずれかのチームが受け持ちます。</p>
+<p><strong>ライン数</strong>は、そのチームが<strong>同時に並行して進められる作業の本数</strong>です。ツールは、各チームの作業がライン数を超えて重ならないように日程を組みます。ライン数は次の3通りで指定します。</p>
+<table>
+<thead>
+<tr>
+<th>指定</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>指定なし</td>
+<td>上限を設けません（新しく作ったチームの既定）。何本でも同時に進められるものとして日程を組みます</td>
+</tr>
+<tr>
+<td>0</td>
+<td>その期間は作業をしません（途中から加わる、途中で抜けるチームを表せます）</td>
+</tr>
+<tr>
+<td>1以上</td>
+<td>その本数まで同時に進められます</td>
+</tr>
+</tbody>
+</table>
+<p>ライン数は期間の途中で変えられます（<strong>変動点</strong>）。この例の「エフェクト」チームは、別タイトルの仕上げを終えて合流するまで 0、合流した後は 2 にしています。</p>
+<div class="admonition lines-note">
+<p class="admonition-title">ライン数は人数ではありません</p>
+<p>ライン数は「同時にいくつの作業を並行して進められるか」を表します。
+3人のチームでも、3人で1つの作業に取り組むならライン数は 1 です。人数や工数の配分は、このツールでは扱いません。</p>
+</div>
+<p>「指定なし」のまま日程を組むと、各チームが<strong>同時にいくつの作業を抱える計画になるか</strong>が分かります（「プロジェクト分析」の章で確かめ方を説明します）。そこから「これだけの本数は並行できない」というチームにだけ、上限を設定していく使い方もできます。</p>
+<h2 id="c1-6">休業日と営業日</h2>
+<p>土曜・日曜と日本の祝日は、自動的に作業をしない日として扱います。これに加えて、年末年始や夏季休業などの<strong>休業日</strong>を登録できます。休業日は、全チーム共通にも、特定のチームだけにも設定できます。</p>
+<p>作業をする日（休業日を除いた日）を<strong>営業日</strong>と呼びます。このツールの日数は、すべて営業日で数えます。</p>
+<h2 id="c1-7">ワークフローとタスク</h2>
+<p><strong>ワークフロー</strong>は、<strong>作業の流れの型</strong>です。「キャラクター制作」「背景制作」のように、繰り返し現れる仕事の進め方を1回だけ作っておきます。</p>
+<p>ワークフローの中の1つ1つの作業を<strong>タスク</strong>と呼びます。タスクには、既定の担当チームと<strong>日数</strong>を決めます。</p>
+<div class="admonition kikan-note">
+<p class="admonition-title">タスクの日数は「期間」です</p>
+<p>タスクの日数は、<strong>着手してから完了するまでにかかる期間</strong>（営業日）です。「25日」は「着手から25営業日で仕上がる」という意味で、「25人日の作業量」ではありません。作業量（工数）ではなく、「どれくらいの期間で仕上がるか」で決めてください。</p>
+</div>
+<figure>
+<img src="images/ja/workflows_tab.png" alt="ワークフロー設計タブのノードビュー">
+<figcaption>ワークフロー「キャラクター制作」。四角がタスク、矢印が依存です</figcaption>
+</figure>
+
+<h2 id="c1-8">依存</h2>
+<p><strong>依存</strong>は、タスクの前後関係です。「モデル制作が終わったらモーション制作を始める」のように、先に終わるべきタスク（<strong>先行タスク</strong>）と、その後に始めるタスク（<strong>後続タスク</strong>）を矢印でつなぎます。</p>
+<p>1つのタスクが複数の先行タスクを待つこともできます。上の画面では、「組み込み」は「ボイス収録」と「モーション制作」の両方が終わるのを待ちます。</p>
+<p>既定は「先行タスクが終わったら始める」ですが、「先行タスクと同時に始める」ことや、間を何日か空けることもできます（「ワークフロー設計」の節で説明します）。</p>
+<h2 id="c1-9">ジョブ</h2>
+<p><strong>ジョブ</strong>は、ワークフローの型から作る<strong>実際の仕事</strong>です。「キャラクター制作」という型から、「主人公」「ヒロイン」「ライバル」…のようにジョブを作ると、それぞれのジョブが型と同じタスクと依存を持ちます。</p>
+<p>ジョブごとに次のことを決めます。</p>
+<ul>
+<li>どのワークフローから作るか</li>
+<li>どのマイルストーンまでに終えるか（既定マイルストーン）</li>
+<li>優先度（後述）</li>
+<li>タグ（「メイン」「サブ」など、絞り込みに使う自由な目印）</li>
+</ul>
+<p>型のままでは合わない部分は、そのジョブだけ<strong>上書き</strong>できます。例えば「魔王は形態変化があるのでモデル制作を45日にする」「師匠は既存の声素材を使うのでボイス収録をしない」といった調整です。型を変えずに済むので、同じ型のジョブを何件でも作れます。</p>
+<h2 id="c1-10">ジョブ同士の依存</h2>
+<p>別のジョブの作業を待つこともあります。この例では、カットシーン「オープニング」のモーション収録は、キャラクター「主人公」のモデル制作が終わるのを待ちます（登場するキャラクターのモデルが無いと収録できないため）。</p>
+<p>このようなジョブ同士の依存は、ジョブを選んで「このジョブを待つ」と指定するだけで設定できます。どのタスクがどのタスクを待つかは、ワークフローの組み合わせごとに<strong>依存テンプレート</strong>として一度決めておけば、ツールが自動で当てはめます。</p>
+<h2 id="c1-11">優先度</h2>
+<p>複数の作業が同じチームのラインを取り合ったとき、どれを先に進めるかを決める数値です。
+<strong>数値が小さいほど優先</strong>されます。指定しないジョブは、最も後回しになります。</p>
+<h2 id="c1-12">あなたが決めること、ツールが決めること</h2>
+<p>このツールでは、入力と結果がはっきり分かれています。</p>
+<table>
+<thead>
+<tr>
+<th>あなたが決めること</th>
+<th>ツールが決めること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>作業の流れ（ワークフロー・タスク・依存）</td>
+<td>各タスクの開始日と終了日</td>
+</tr>
+<tr>
+<td>各タスクの担当チームと日数（期間）</td>
+<td>チームのラインを超えないような作業の順番</td>
+</tr>
+<tr>
+<td>チームのライン数と休業日</td>
+<td>締切に間に合わない作業と、その遅れの日数</td>
+</tr>
+<tr>
+<td>ジョブ、締切（マイルストーン）、優先度</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>日程を思いどおりにしたいときは、日程そのものではなく<strong>左側の条件を見直します</strong>。条件を変えると、ツールがすぐに日程を組み直します。ただし、「この作業はこの日に始める」と決まっているものは、日付を固定することもできます（<strong>開始固定日</strong>。「ジョブ作成」の節で説明します）。</p></section><section class="chapter"><h1 id="c2-1">起動と初期設定</h1>
+<h2 id="c2-2">起動する</h2>
+<p><img class="inline-icon" src="file:///home/user/ProjectScheduler/assets/icon/app_icon_256.png" alt="アプリのアイコン"> のアイコンの <code>ProjectSchedulerGUI.exe</code> をダブルクリックすると起動します。インストールは不要で、この1ファイルだけで動きます。起動しているあいだは、ウィンドウの左上とタスクバーにも同じアイコンが表示されます。</p>
+<p>起動した直後は、プロジェクトがまだ開かれていません。タブは灰色で操作できず、画面の下に「プロジェクトファイルを新規作成するか、開いてください」と表示されます。</p>
+<figure>
+<img src="images/ja/startup.png" alt="起動直後の画面">
+<figcaption>起動直後の画面</figcaption>
+</figure>
+
+<h2 id="c2-3">プロジェクトファイルの扱い</h2>
+<p>計画は、1つのプロジェクトごとに1つのファイル（拡張子 <code>.pschedule</code>）に保存します。ファイルの操作は、すべて「ファイル」メニューから行います。</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>メニュー</th>
+<th>ショートカット</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>新しく作る</td>
+<td>ファイル → 新規プロジェクト</td>
+<td></td>
+</tr>
+<tr>
+<td>開く</td>
+<td>ファイル → プロジェクトを開く</td>
+<td></td>
+</tr>
+<tr>
+<td>上書き保存する</td>
+<td>ファイル → 保存</td>
+<td>Ctrl+S</td>
+</tr>
+<tr>
+<td>別の名前で保存する</td>
+<td>ファイル → 名前を付けて保存</td>
+<td>Ctrl+Shift+S</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>.pschedule</code> ファイルを画面にドラッグ＆ドロップして開くこともできます。</li>
+<li>新しく作ったプロジェクトは、最初に保存するときに保存先とファイル名を選びます。</li>
+</ul>
+<h3 id="c2-4">保存は自分で行います</h3>
+<p>画面で入力した内容は、<strong>保存するまでファイルには書き込まれません。</strong>
+まだ保存していない変更があると、ウィンドウのタイトルのファイル名の前に <code>*</code> が付きます。保存すると <code>*</code> が消えます。</p>
+<p>保存しないまま別のファイルを開いたり、ツールを終了したりしようとすると、確認のメッセージが出ます。「保存」を押すと保存してから続け、「保存しない」を押すと変更を捨てて続け、「キャンセル」を押すと元の画面に戻ります。</p>
+<h3 id="c2-5">操作は元に戻せます</h3>
+<p>入力や削除の操作は、「編集」メニューの「元に戻す」（Ctrl+Z）で取り消せます。取り消した操作は「やり直す」（Ctrl+Y）で戻せます。操作したときに開いていたタブや選んでいた行も、一緒に元に戻ります。</p>
+<p>いろいろな条件を試してから元に戻せるので、気軽に計画を変えてみてください。</p>
+<h2 id="c2-6">オプション設定</h2>
+<p>「編集」メニューの「オプション」で、ツールの動きを設定できます。ここでの設定はこのパソコンに保存され、プロジェクトファイルには含まれません。</p>
+<figure>
+<img src="images/ja/options_dialog.png" alt="オプション設定の画面" style="max-width:95mm">
+<figcaption>オプション設定</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th>項目</th>
+<th>内容</th>
+<th>既定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>表示言語</td>
+<td>日本語・English・Tiếng Việt・简体中文から選びます。<strong>ツールを起動し直すと切り替わります</strong></td>
+<td>パソコンの言語</td>
+</tr>
+<tr>
+<td>Undoに使うメモリの上限</td>
+<td>元に戻せる操作の履歴に使うメモリの量です。通常は変える必要はありません</td>
+<td>128 MB</td>
+</tr>
+<tr>
+<td>バーをドラッグするときに押すキー</td>
+<td>ガントチャートでタスクの日程をドラッグで動かすときに押しておくキーです（「ガントチャート」の節で説明します）</td>
+<td>Shift</td>
+</tr>
+<tr>
+<td>編集で動いたバーを強調する時間</td>
+<td>ガントチャートで日程を動かしたとき、影響を受けたタスクを目立たせておく時間です</td>
+<td>次の操作まで</td>
+</tr>
+<tr>
+<td>バーに表示する項目</td>
+<td>ガントチャートのバーの中に出す項目です。タスク名・日数・締切までの余裕・開始日〜終了日・チーム名・マイルストーン名から選べます（「ガントチャート」の節で説明します）</td>
+<td>タスク名・日数</td>
+</tr>
+<tr>
+<td>日数・余裕の数え方</td>
+<td>バーに出す日数と締切までの余裕を、営業日（休業日を除く）で数えるか、暦日（休業日を含む）で数えるかです</td>
+<td>営業日</td>
+</tr>
+<tr>
+<td>全面再計画を案内する影響範囲</td>
+<td>確定した計画を変更するときに、どのくらい多くのタスクが動いたら計画全体の組み直しを勧めるかの目安です（「計画の確定と再計画」の章で説明します）</td>
+<td>20%</td>
+</tr>
+</tbody>
+</table>
+<p>「既定値に戻す」を押すと、画面上の値が既定に戻ります。どの場合も「OK」を押すまで保存されません。</p>
+<h2 id="c2-7">バージョンを確かめる</h2>
+<p>「ヘルプ」メニューの「バージョン情報」で、使っているツールのバージョンを確かめられます。このガイドの表紙にある「対象バージョン」と同じかどうかを確かめてください。</p>
+<figure>
+<img src="images/ja/about_box.png" alt="バージョン情報" style="max-width:70mm">
+<figcaption>バージョン情報</figcaption>
+</figure>
+
+<p><code>ProjectSchedulerGUI.exe</code> のファイルのプロパティ（「詳細」タブ）でも、バージョンを確かめられます。</p></section><section class="chapter"><h1 id="c3-1">クイックスタート</h1>
+<p>この章では、小さな計画を一から作りながら、ツールの使い方をつかみます（20分ほど）。</p>
+<p>ゲームのアップデートで、3つのコンテンツ（新キャラクター・新ステージ・新アイテム）を作る計画を立てます。どのコンテンツも「仕様作成 → アート制作 → 確認」の順に進めます。</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>開発開始日</td>
+<td>2026-10-05</td>
+</tr>
+<tr>
+<td>締切</td>
+<td>配信（2026-11-13）</td>
+</tr>
+<tr>
+<td>チーム</td>
+<td>プランナー（同時に1本）、アート（同時に2本）</td>
+</tr>
+<tr>
+<td>作業の流れ</td>
+<td>仕様作成（プランナー・3日）→ アート制作（アート・5日）→ 確認（プランナー・2日）</td>
+</tr>
+<tr>
+<td>仕事</td>
+<td>新キャラクター（優先度1）、新ステージ（優先度2）、新アイテム（優先度3）</td>
+</tr>
+</tbody>
+</table>
+<p>まず「ファイル」→「新規プロジェクト」を選びます。空のプロジェクトが開きます。</p>
+<h2 id="c3-2">手順1: 基本情報を入れる</h2>
+<p>「基本情報設定」タブで、次のように入力します。</p>
+<ol>
+<li><strong>プロジェクト概要</strong>: プロジェクト名に「はじめてのアップデート」と入力し、開発開始日に 2026-10-05 を選びます。</li>
+<li><strong>マイルストーン</strong>: 「＋追加」を押し、開いた画面でマイルストーン名「配信」と締切日 2026-11-13 を入力して「OK」を押します。</li>
+<li><strong>チーム</strong>: 「＋チーム」を押し、開いた画面でチーム名「プランナー」と同時ライン数 1 を入力して「OK」を押します。</li>
+<li>同じように「アート」チームを追加し、ライン数を 2 にします。</li>
+</ol>
+<p>入力欄に入れた内容は、Enter を押すか、ほかの欄へ移ると反映されます。</p>
+<figure>
+<img src="images/ja/tutorial_1_basic_info.png" alt="手順1を終えた基本情報設定タブ">
+<figcaption>手順1を終えたところ</figcaption>
+</figure>
+
+<p>プランナーのライン数を 1 にしたので、プランナーは同時に1つの作業しか進められません。この設定が日程にどう効くかは、手順4で確かめます。</p>
+<h2 id="c3-3">手順2: 作業の流れ（ワークフロー）を作る</h2>
+<p>「ワークフロー設計」タブで、作業の流れの型を作ります。</p>
+<ol>
+<li>左上の「＋追加」を押し、ワークフロー名に「追加コンテンツ制作」と入力します。</li>
+<li>右側の広い領域（ノードビュー）の何もないところを右クリックし、「タスクを追加」を選びます。</li>
+<li>タスク名「仕様作成」、担当チーム「プランナー」、所要日数「3」を入力して「OK」を押します。</li>
+<li>同じように「アート制作」（アート・5日）を追加します。このとき「先行タスク」で「仕様作成」を選びます。</li>
+<li>同じように「確認」（プランナー・2日）を追加し、先行タスクに「アート制作」を選びます。</li>
+</ol>
+<figure>
+<img src="images/ja/tutorial_2_task_dialog.png" alt="タスクを追加する画面" style="max-width:120mm">
+<figcaption>「アート制作」を追加しているところ。先行タスクに「仕様作成」を選んでいます</figcaption>
+</figure>
+
+<div class="admonition kikan-note">
+<p class="admonition-title">所要日数は「期間」です</p>
+<p>所要日数には、そのタスクが<strong>着手してから仕上がるまでの期間</strong>を入れます。作業量（工数。人日などで数えるもの）ではありません。</p>
+</div>
+<figure>
+<img src="images/ja/tutorial_2_workflow.png" alt="手順2を終えたワークフロー設計タブ">
+<figcaption>手順2を終えたところ。3つのタスクが矢印でつながっています</figcaption>
+</figure>
+
+<p>先行タスクは、ノードの右端の丸から次のノードへドラッグしてつなぐこともできます。</p>
+<h2 id="c3-4">手順3: 実際の仕事（ジョブ）を作る</h2>
+<p>「ジョブ作成」タブで、型から実際の仕事を作ります。</p>
+<ol>
+<li>「＋追加」を押します。「新しいジョブ」という行が追加されます。</li>
+<li>ジョブ名を「新キャラクター」に、既定マイルストーンを「配信」に、優先度を「1」にします。ワークフローには、手順2で作った「追加コンテンツ制作」が選ばれています。</li>
+<li>同じように「新ステージ」（優先度2）と「新アイテム」（優先度3）を追加します。</li>
+</ol>
+<figure>
+<img src="images/ja/tutorial_3_jobs.png" alt="手順3を終えたジョブ作成タブ">
+<figcaption>手順3を終えたところ</figcaption>
+</figure>
+
+<p>これで、3つのジョブがそれぞれ「仕様作成 → アート制作 → 確認」のタスクを持ちました。</p>
+<h2 id="c3-5">手順4: ガントチャートで日程を見る</h2>
+<p>「ガントチャート」タブを開きます。上部の「配置」のつまみを左端の「最速」まで動かします（数値が 0% になります）。これで、各タスクができるだけ早く始まる日程が表示されます（「配置」については「日程の決まり方」の章で説明します）。</p>
+<figure>
+<img src="images/ja/tutorial_4_gantt.png" alt="手順4のガントチャート">
+<figcaption>プランナーのライン数が 1 のときの日程</figcaption>
+</figure>
+
+<p>3件の「仕様作成」が同時には始まらず、<strong>優先度の順に1件ずつ</strong>進んでいることに注目してください。プランナーのライン数が 1 なので、同時に1つしか進められないからです。「確認」もプランナーの作業なので、ほかの仕様作成と重ならないように置かれています。</p>
+<h2 id="c3-6">手順5: 条件を変えてみる</h2>
+<p>「基本情報設定」タブに戻り、プランナーのライン数（チーム名の下の、日付が開発開始日の行の「ライン数」）を 2 に変えます。もう一度「ガントチャート」タブを開くと、日程が組み直されています。</p>
+<figure>
+<img src="images/ja/tutorial_5_gantt.png" alt="手順5のガントチャート">
+<figcaption>プランナーのライン数を 2 にしたときの日程</figcaption>
+</figure>
+
+<p>新キャラクターと新ステージの仕様作成が同時に始まり、全体の完了が早まりました。このように、<strong>条件を変えて日程の変化を確かめる</strong>のが、このツールの基本的な使い方です。</p>
+<div class="admonition lines-note">
+<p class="admonition-title">ライン数を増やすことは、人を2倍にすることではありません</p>
+<p>ライン数 2 は「同時に2つの作業を進められる」という意味です。実際にそれができるか（人を増やす、担当を分けるなど）は、チームの実情に合わせて判断してください。</p>
+</div>
+<p>変更を取り消したいときは、Ctrl+Z で元に戻せます。</p>
+<h2 id="c3-7">手順6: 保存する</h2>
+<p>「ファイル」→「保存」（Ctrl+S）を選び、保存先とファイル名を決めて保存します。保存すると、タイトルの <code>*</code> が消えます。</p>
+<p>これで最初の計画ができました。次の章からは、画面の見方と各タブの操作を詳しく説明します。</p></section><section class="chapter"><h1 id="c4-1">画面の見方</h1>
+<p>プロジェクトを開いたときの画面は、上から次の部分でできています。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/gantt_tab.png" alt="メイン画面の各部">
+<span class="pin" style="left:16.7%;top:2.1%">1</span>
+<span class="pin" style="left:6.0%;top:7.4%">2</span>
+<span class="pin" style="left:92.1%;top:7.4%">3</span>
+<span class="pin" style="left:35.3%;top:10.8%">4</span>
+<span class="pin" style="left:8.7%;top:25.2%">5</span>
+<span class="pin" style="left:28.6%;top:98.4%">6</span>
+</div>
+<figcaption>メイン画面（ガントチャートタブを開いたところ）</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>部分</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="pinref">1</span></td>
+<td>メニュー</td>
+<td>ファイルの操作、元に戻す、オプション設定、バージョン情報</td>
+</tr>
+<tr>
+<td><span class="pinref">2</span></td>
+<td>計画の状態帯</td>
+<td>計画が「未確定」「確定済み」「変更案」のどの状態かを示します</td>
+</tr>
+<tr>
+<td><span class="pinref">3</span></td>
+<td>状態帯のボタン</td>
+<td>計画を確定する、変更を確定するなどの操作です（ガントチャートタブを開いているときだけ表示されます）</td>
+</tr>
+<tr>
+<td><span class="pinref">4</span></td>
+<td>タブ</td>
+<td>5つの画面を切り替えます</td>
+</tr>
+<tr>
+<td><span class="pinref">5</span></td>
+<td>タブの中身</td>
+<td>選んだタブの内容です</td>
+</tr>
+<tr>
+<td><span class="pinref">6</span></td>
+<td>ステータスバー</td>
+<td>左に開いているファイル名、右にガントチャートの計算結果（作られたタスクの件数など）を表示します</td>
+</tr>
+</tbody>
+</table>
+<h2 id="c4-2">メニュー</h2>
+<table>
+<thead>
+<tr>
+<th>メニュー</th>
+<th>項目</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ファイル</td>
+<td>新規プロジェクト、プロジェクトを開く、保存、名前を付けて保存、終了</td>
+</tr>
+<tr>
+<td>編集</td>
+<td>元に戻す、やり直す、オプション</td>
+</tr>
+<tr>
+<td>ヘルプ</td>
+<td>バージョン情報</td>
+</tr>
+</tbody>
+</table>
+<p>ファイルの操作、元に戻す／やり直す、バージョン情報は「起動と初期設定」の章で説明します。</p>
+<h2 id="c4-3">計画の状態帯</h2>
+<p>どのタブを開いていても、タブの上に1本の帯が表示されます。帯の色と文字で、計画がいまどの状態にあるかが分かります。</p>
+<table>
+<thead>
+<tr>
+<th>状態</th>
+<th>帯の色</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>未確定</td>
+<td>灰色</td>
+<td>計画を試している段階です。条件を変えると日程が自由に組み直されます</td>
+</tr>
+<tr>
+<td>確定済み</td>
+<td>緑</td>
+<td>関係者と合意した日程が保存されています</td>
+</tr>
+<tr>
+<td>変更案</td>
+<td>橙</td>
+<td>確定した計画に対して、変更を試している最中です</td>
+</tr>
+</tbody>
+</table>
+<p>確定と変更案の使い方は「計画の確定と再計画」の章で説明します。計画を作り始めたばかりのうちは「未確定」のままで構いません。</p>
+<h2 id="c4-4">タブ</h2>
+<p>5つのタブは、<strong>左の3つが入力、右の2つが結果</strong>という並びになっています。左から順に入力していくと、計画が組み上がります。</p>
+<table>
+<thead>
+<tr>
+<th>タブ</th>
+<th>役割</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>基本情報設定</td>
+<td>入力</td>
+<td>プロジェクト名と開発開始日、マイルストーン、チームとライン数、休業日</td>
+</tr>
+<tr>
+<td>ワークフロー設計</td>
+<td>入力</td>
+<td>作業の流れの型（タスクと依存）</td>
+</tr>
+<tr>
+<td>ジョブ作成</td>
+<td>入力</td>
+<td>実際の仕事、優先度、ジョブごとの調整、ジョブ同士の依存</td>
+</tr>
+<tr>
+<td>ガントチャート</td>
+<td>結果</td>
+<td>ツールが組み立てた日程。日程を見ながらタスクを調整することもできます</td>
+</tr>
+<tr>
+<td>プロジェクト分析</td>
+<td>結果</td>
+<td>計画全体の要約（締切に間に合わない件数、チームの混み具合など）</td>
+</tr>
+</tbody>
+</table>
+<p>入力のタブで条件を変えてから結果のタブを開くと、日程は自動で組み直されます。計算しているあいだは、ガントチャートの上部に「スケジューリングを計算中です...」と表示されます。計算中も画面は操作できます。</p>
+<h2 id="c4-5">ステータスバーとタイトル</h2>
+<p>画面の一番下のステータスバーには、開いているファイルの場所が表示されます。ウィンドウのタイトルにはファイル名が表示され、保存していない変更があると先頭に <code>*</code> が付きます。</p></section><section class="chapter"><h1 id="c5-1">タブごとの操作</h1>
+<p>この章では、5つのタブで何ができるかを順に説明します。画面の例には、新作タイトルの制作計画を使います。</p>
+<p>どのタブでも、入力した内容はその場で反映されます（ファイルへの保存は別に行います）。文字や数値の入力欄は、Enter を押すか、ほかの欄へ移ると反映されます（1回の入力が、1回の「元に戻す」になります）。操作を間違えたときは、Ctrl+Z で元に戻せます。</p>
+<h2 id="c5-2">基本情報設定</h2>
+<p>プロジェクト全体に関わる情報をまとめて入力するタブです。上段にプロジェクト概要、下段に左から「マイルストーン」「チーム」「休業日」が並びます。</p>
+<figure>
+<img src="images/ja/basic_info_tab.png" alt="基本情報設定タブ">
+<figcaption>基本情報設定タブ</figcaption>
+</figure>
+
+<h3 id="c5-3">プロジェクト概要</h3>
+<p>プロジェクト名と<strong>開発開始日</strong>を入力します。開発開始日より前には、どの作業も置かれません。</p>
+<h3 id="c5-4">マイルストーン</h3>
+<p>締切を登録します。</p>
+<ul>
+<li>「＋追加」を押すと、名前と締切日を入力する画面が開きます。追加したあとは、表の欄を直接書き換えて直せます。備考はメモ欄で、日程には影響しません。</li>
+<li>「－削除」で選んだ行を削除します。ジョブやタスクで使われているマイルストーンを削除するときは、確認のメッセージが出ます（削除すると、その割り当ては外れます）。割り当てが外れたことで、後のタスクの締切が前のタスクより早くなってしまう場合は、締切を合わせるかどうかの確認が出ます（取り消すと、削除もしません）。</li>
+</ul>
+<h3 id="c5-5">チーム</h3>
+<p>チームと、その<strong>ライン数</strong>（同時に並行して進められる作業の本数）を登録します。チームは、名前の行と、その下に並ぶ「いつから何本か」の行でできています。</p>
+<ul>
+<li>「＋チーム」を押すと、チーム名と、開発開始日からのライン数を入力する画面が開きます。名前は、チーム名の欄を直接書き換えて変えます。</li>
+<li>チーム名のすぐ下の行（日付が開発開始日の行）が、開始時点のライン数です。</li>
+<li>途中でライン数が変わる場合は、チームを選んで「＋変動点」を押し、変わる日と新しいライン数を入力します。例えば「エフェクトチームは2027-02-01から2本」のように登録します。</li>
+<li>「－チーム」で、選んだチームを削除します。タスクで使われているチームは削除できません。</li>
+<li>「－変動点」で、選んだ変動点を削除します。開始時点の行は削除できません。</li>
+</ul>
+<p>ライン数の入れ方は3通りです。</p>
+<table>
+<thead>
+<tr>
+<th>入力</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>指定なし</td>
+<td>上限を設けません（新しく作ったチームの既定）</td>
+</tr>
+<tr>
+<td>0</td>
+<td>その期間は作業しません</td>
+</tr>
+<tr>
+<td>1以上</td>
+<td>その本数まで同時に進めます</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition lines-note">
+<p class="admonition-title">ライン数は人数ではありません</p>
+<p>ライン数は、同時に並行して進められる作業の<strong>本数</strong>です。何人いるかではなく、「このチームは同時にいくつの作業を抱えられるか」で決めてください。</p>
+</div>
+<h3 id="c5-6">休業日</h3>
+<p>土曜・日曜と日本の祝日は、登録しなくても自動で休みとして扱います。それ以外の休み（年末年始、夏季休業、特定のチームだけの休みなど）をここに登録します。</p>
+<ul>
+<li>「＋追加」を押すと、日付と対象チームを選ぶ画面が開きます。同じ日付・同じ対象の休業日は、重ねて登録できません。</li>
+<li>「対象チーム」で、全チーム共通か、特定のチームだけの休みかを選びます（あとから表で変えることもできます）。</li>
+<li>「－削除」で選んだ行を削除します。</li>
+</ul>
+<h2 id="c5-7">ワークフロー設計</h2>
+<p>作業の流れの型（ワークフロー）を作るタブです。左側にワークフローの一覧、右側に選んだワークフローの中身が表示されます。</p>
+<h3 id="c5-8">ワークフローの一覧</h3>
+<ul>
+<li>「＋追加」で新しいワークフローを作ります（名前を入力する画面が開きます）。</li>
+<li>「複製」で、選んだワークフローをタスクや依存ごとコピーします。似た流れの型を作るときに便利です。</li>
+<li>名前をダブルクリックすると、名前を変えられます。</li>
+<li>ドラッグで一覧の並び順を変えられます。</li>
+<li>「－削除」で削除します。ジョブで使われているワークフローは削除できません。</li>
+</ul>
+<h3 id="c5-9">ノードビュー</h3>
+<p>タスクを四角（ノード）、依存を矢印で表す画面です。</p>
+<figure>
+<img src="images/ja/workflows_tab.png" alt="ワークフロー設計タブのノードビュー">
+<figcaption>ノードビュー（ワークフロー「キャラクター制作」）</figcaption>
+</figure>
+
+<p><strong>タスクの操作</strong></p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>やり方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>追加する</td>
+<td>何もないところを右クリック →「タスクを追加」。タスク名・担当チーム・所要日数・先行タスクを入力します。担当チームの選択肢の末尾の「＋ 新しいチームを追加...」から、その場でチームも作れます</td>
+</tr>
+<tr>
+<td>選ぶ</td>
+<td>ノードをクリック（Ctrl または Shift を押しながらで追加・外す）</td>
+</tr>
+<tr>
+<td>変える</td>
+<td>ノードをダブルクリック（または右クリック →「編集」）</td>
+</tr>
+<tr>
+<td>削除する</td>
+<td>ノードを選んで Delete キー（または右クリック →「削除」）。矢印・ピンクの枠も含めて、複数をまとめて選んで削除できます</td>
+</tr>
+</tbody>
+</table>
+<p>タスクを削除すると、その前後の依存は自動でつなぎ直されます。例えば「A → B → C」の B を削除すると「A → C」になります。</p>
+<div class="admonition kikan-note">
+<p class="admonition-title">所要日数は「期間」です</p>
+<p>所要日数は、そのタスクが着手してから仕上がるまでの<strong>期間</strong>（営業日）です。工数（人日）ではありません。</p>
+</div>
+<p><strong>依存の操作</strong></p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>やり方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>つなぐ</td>
+<td>ノード右端の丸から、次のタスクのノードへドラッグします。タスクの編集画面で「先行タスク」を選んでもつなげます</td>
+</tr>
+<tr>
+<td>種類・間隔を変える</td>
+<td>矢印をダブルクリックします</td>
+</tr>
+<tr>
+<td>削除する</td>
+<td>矢印を選んで Delete キー</td>
+</tr>
+</tbody>
+</table>
+<p>依存が輪になる（A → B → A のように、いつまでも始められない）つなぎ方をしようとすると、エラーになってつながりません。</p>
+<p>矢印をダブルクリックすると、依存の種類と間隔を変えられます。</p>
+<table>
+<thead>
+<tr>
+<th>設定</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>完了 → 開始（既定）</td>
+<td>先行タスクが終わってから、後続タスクを始めます</td>
+</tr>
+<tr>
+<td>開始 → 開始</td>
+<td>先行タスクが始まったら、後続タスクも始められます</td>
+</tr>
+<tr>
+<td>ラグ</td>
+<td>間に空ける営業日数です。マイナスにすると、その日数だけ早く始められます</td>
+</tr>
+</tbody>
+</table>
+<p>既定以外の設定をした矢印には、「FS+2」「SS+1」のような印が付きます（FS は完了 → 開始、SS は開始 → 開始、数字はラグです）。</p>
+<p><strong>そのほか</strong></p>
+<ul>
+<li>上部の「最短◯日」は、依存だけで決まる最短の期間です。チームの混み具合は考えていないので、実際の日程はこれより長くなることがあります。</li>
+<li><code>A</code> キーで全体を表示し、<code>F</code> キーで選んだノードに合わせて拡大します。マウスホイールでも拡大・縮小でき、何もないところをドラッグすると表示が動きます。</li>
+<li>ノードはドラッグで動かせますが、見やすくするための一時的なものです。タスクを追加・変更すると、自動で並べ直されます。</li>
+</ul>
+<h3 id="c5-10">テーブルビュー</h3>
+<p>同じ内容を表で見られます。上流のタスクほど上に並びます。「＋追加」「編集」「－削除」は、ノードビューと同じ画面で行います（表の行をダブルクリックしても編集できます）。</p>
+<figure>
+<img src="images/ja/workflows_table.png" alt="ワークフロー設計タブのテーブルビュー">
+<figcaption>テーブルビュー</figcaption>
+</figure>
+
+<h3 id="c5-11">依存テンプレート</h3>
+<p>別のワークフローの作業を待つ関係を、<strong>ワークフローの組み合わせごとに</strong>決めておく機能です。</p>
+<p>例えば「カットシーン制作」の「モーション収録」は、登場するキャラクターの「モデル制作」が終わるまで始められません。このルールを依存テンプレートとして一度登録しておけば、ジョブ作成タブで「オープニング（カットシーン）は主人公（キャラクター）を待つ」と指定するだけで、「主人公のモデル制作 → オープニングのモーション収録」という依存が自動で作られます。</p>
+<figure>
+<img src="images/ja/workflows_cutscene.png" alt="依存テンプレートが表示されたノードビュー">
+<figcaption>「カットシーン制作」の依存テンプレート（上段のピンクの枠）</figcaption>
+</figure>
+
+<ul>
+<li>ノードビューの何もないところを右クリック →「依存テンプレートを追加」で登録します。テーブルビューの下の表からも登録できます。</li>
+<li>登録では、「このワークフローのどのタスク」が「どのワークフローのどのタスク」を待つかを選びます。</li>
+<li>ノードビューでは、ピンクの破線の枠と点線の矢印で表示されます。</li>
+<li>ワークフロー同士が輪になって待ち合う登録はできません。</li>
+</ul>
+<h2 id="c5-12">ジョブ作成</h2>
+<p>実際の仕事（ジョブ）を作り、ジョブごとの調整やジョブ同士の依存を設定するタブです。左側にジョブの一覧、右側に選んだジョブの「タスク上書き」と「依存先ジョブ」が表示されます。</p>
+<figure>
+<img src="images/ja/jobs_opening.png" alt="ジョブ作成タブ">
+<figcaption>ジョブ作成タブ（「オープニング」を選んだところ）</figcaption>
+</figure>
+
+<h3 id="c5-13">ジョブの一覧</h3>
+<ul>
+<li>「＋追加」でジョブを追加します。</li>
+<li>「複製」で、選んだジョブを、タスク上書きや依存先ジョブごとコピーします。</li>
+<li>「－削除」で削除します。ほかのジョブから待たれているジョブを削除するときは、確認のメッセージが出ます。</li>
+<li>列の見出しをクリックすると、その列で並べ替えます。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>列</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ジョブ名</td>
+<td>欄に直接入力します</td>
+</tr>
+<tr>
+<td>ワークフロー</td>
+<td>どの型から作るかを選びます</td>
+</tr>
+<tr>
+<td>既定マイルストーン</td>
+<td>このジョブをどの締切までに終えるかを選びます。変えた結果、後のタスクの締切が前のタスクより早くなってしまう場合は、締切を合わせるかどうかの確認が出ます</td>
+</tr>
+<tr>
+<td>優先度</td>
+<td>数値が小さいほど優先されます。0 にすると「（未指定）」になり、最も後回しになります</td>
+</tr>
+<tr>
+<td>タグ</td>
+<td>絞り込みに使う自由な目印です。複数付けるときはカンマで区切ります（例: メイン, 体験版）</td>
+</tr>
+</tbody>
+</table>
+<h3 id="c5-14">絞り込み</h3>
+<p>上部の「絞り込み」を開くと、ワークフロー・マイルストーン・タグで、一覧に出すジョブを絞り込めます。チェックを外した項目のジョブが一覧から隠れるだけで、データは消えません。</p>
+<h3 id="c5-15">タスク上書き</h3>
+<p>選んだジョブの各タスクを、このジョブだけ型から変えたいときに使います。変えていない項目には、「既定（10日）」「（既定: プランナー）」のように型の値が表示されます。</p>
+<table>
+<thead>
+<tr>
+<th>列</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>有効</td>
+<td>チェックを外すと、このジョブではそのタスクを行いません。前後の依存は自動でつなぎ直されます</td>
+</tr>
+<tr>
+<td>日数</td>
+<td>このジョブだけ日数を変えます</td>
+</tr>
+<tr>
+<td>マイルストーン</td>
+<td>このタスクだけ別の締切に合わせます</td>
+</tr>
+<tr>
+<td>チーム</td>
+<td>このタスクだけ別のチームが受け持ちます</td>
+</tr>
+<tr>
+<td>開始固定日</td>
+<td>このタスクを始める日を固定します（下記）</td>
+</tr>
+<tr>
+<td>状態</td>
+<td>未着手・進行中・完了を記録します（下記）</td>
+</tr>
+<tr>
+<td>タグ</td>
+<td>このタスクだけに付ける目印です</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition kikan-note">
+<p class="admonition-title">日数の上書きも「期間」です</p>
+<p>日数を変えるときも、「このジョブではどれくらいの期間で仕上がるか」で決めてください。担当する人を増やしたから日数を半分にする、という考え方はしません。</p>
+</div>
+<p><strong>マイルストーン</strong>は、先行タスクより早い締切は選べません。また、先行タスクの締切を遅らせると、後続タスクの締切も自動で合わせて遅くなります（そのときはメッセージで知らせます）。</p>
+<p><strong>開始固定日</strong>は、「この日に始めると決まっている」タスクに使います。例えば、外部の収録スタジオの予約日や、実際に作業を始めた日です。依存やライン数と矛盾する日付でも入力できます。矛盾はガントチャートで知らせます（オレンジの破線の枠）。土日・祝日・休業日を入力すると、次の稼働日に直してメッセージで知らせます。
+Delete キーで固定を外せます。</p>
+<p><strong>状態</strong>は、実際の進み具合を記録する欄です。日付から自動で判断されることはありません。状態を変えても、それだけで日程は変わりません（そのときの日程が実績として記録されます。詳しくは「計画の確定と再計画」の章で説明します）。進行中・完了のタスクでは、日程に効かない欄は入力できません（進行中は開始固定日、完了は開始固定日・日数・チーム）。また、進行中・完了のタスクは無効にできません。行わないことにしたときは、先に状態を未着手に戻してください。反対に、無効のタスクは進行中・完了にできません（先に有効にしてください）。記録した状態は、プロジェクト分析タブで集計されます。</p>
+<h3 id="c5-16">依存先ジョブ</h3>
+<p>選んだジョブが、ほかのどのジョブを待つかを設定します。</p>
+<ul>
+<li>「＋依存先ジョブ」で、待つジョブを選びます。複数まとめて選べます。</li>
+<li>依存テンプレートが登録されていれば、どのタスクがどのタスクを待つか（<strong>タスク対応</strong>）が自動で作られます。ジョブ名の下に並びます。上の画面では、オープニングが主人公と始まりの村を待ち、「モデル制作 → モーション収録」「背景モデル → 編集・仕上げ」のタスク対応が自動で作られています。</li>
+<li>自動で作られたタスク対応が不要なときは、「有効」のチェックを外します。</li>
+<li>テンプレートで表せない例外的な依存は、「＋タスク対応」で個別に追加します（種別が「手動」になります）。</li>
+<li>「－依存先ジョブ」で、待つジョブを外します。自動で作られたタスク対応も一緒に外れます。</li>
+</ul>
+<p>ジョブ同士の依存が輪になっていると、ガントチャートでエラーとして知らせます。</p>
+<h2 id="c5-17">ガントチャート</h2>
+<p>ツールが組み立てた日程を表示するタブです。タブを開くたびに、最新の入力で日程が組み直されます。</p>
+<figure>
+<img src="images/ja/gantt_tab.png" alt="ガントチャートタブ">
+<figcaption>ガントチャートタブ</figcaption>
+</figure>
+
+<h3 id="c5-18">見方</h3>
+<p>左端にジョブが並び、各タスクが横長の四角（<strong>バー</strong>）で表示されます。バーの左端が開始日、右端が終了日、色が担当チームです。バーの中には、タスク名と日数（営業日）が表示されます。オプション設定の「バーに表示する項目」で、締切までの余裕・開始日〜終了日・チーム名・マイルストーン名も出せます。タスク名以外の項目は、バーに入りきるときだけ表示されます。縮小してバーが小さくなると、タスク名だけになり、さらに小さいと何も表示されません。名前の左の小さな色は、どのワークフローのジョブかを表します。
+1つのジョブの中で段が分かれている部分は、同時に進むタスクです。</p>
+<p>バーの見た目は、タスクの状況によって変わります。次の図は、見た目の違いが分かるように、状況ごとにジョブを分けて並べた例です（ジョブ名が状況を表しています）。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/gantt_legend.png" alt="バーの見た目の例">
+<span class="pin" style="left:1.7%;top:28.4%">1</span>
+<span class="pin" style="left:54.6%;top:51.6%">2</span>
+<span class="pin" style="left:30.2%;top:45.8%">3</span>
+<span class="pin" style="left:30.2%;top:49.8%">4</span>
+<span class="pin" style="left:28.8%;top:56.6%">5</span>
+<span class="pin" style="left:33.6%;top:60.6%">6</span>
+</div>
+<figcaption>バーの見た目の例</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>見た目</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="pinref">1</span></td>
+<td>赤字の文</td>
+<td>締切に間に合わないタスクや、固定どおりに置けないタスクがあるときだけ、その件数と内容が出ます（作られたタスクの件数は、画面下部の右端に出ます）</td>
+</tr>
+<tr>
+<td><span class="pinref">2</span></td>
+<td>赤い縦の破線</td>
+<td>マイルストーンの締切（上に名前）</td>
+</tr>
+<tr>
+<td><span class="pinref">3</span></td>
+<td>黒い細枠のバー</td>
+<td>通常のタスク</td>
+</tr>
+<tr>
+<td><span class="pinref">4</span></td>
+<td><strong>赤い太枠</strong>のバー</td>
+<td>締切（マイルストーン）に間に合わないタスク</td>
+</tr>
+<tr>
+<td><span class="pinref">5</span></td>
+<td><strong>オレンジの破線の枠</strong>のバー</td>
+<td>開始固定日が依存やライン数と矛盾しているタスク。固定した日のまま置かれますが、先行タスクが終わる前に始まる、チームのライン数を超える、といった無理があることを示します</td>
+</tr>
+<tr>
+<td><span class="pinref">6</span></td>
+<td>左上に<strong>赤いピン</strong>が付いたバー</td>
+<td>開始固定日が設定されているタスク</td>
+</tr>
+</tbody>
+</table>
+<p>バーにマウスを乗せると、そのタスクの日程や締切からの遅れなどが表示されます。</p>
+<h3 id="c5-19">見た目の一覧</h3>
+<p>ガントチャートに出てくるバーと線の見た目を、すべてまとめます。編集しているときや、計画を確定しているときにだけ出る見た目もあります。詳しくは右の列の説明を参照してください。</p>
+<p><strong>いつでも出る表示</strong></p>
+<div class="swatches">
+<table>
+<thead>
+<tr>
+<th>見た目</th>
+<th>意味</th>
+<th>詳しくは</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_normal.png" alt=""></span><br>黒い細枠</td>
+<td>通常のタスク。色は担当チーム</td>
+<td></td>
+</tr>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_overrun.png" alt=""></span><br>赤い太枠</td>
+<td>締切（マイルストーン）に間に合わないタスク</td>
+<td>「日程の決まり方」の章の「締切に間に合わないとき」</td>
+</tr>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_pin_conflict.png" alt=""></span><br>オレンジの破線の枠</td>
+<td>開始固定日が依存やライン数と矛盾しているタスク</td>
+<td>「日程の決まり方」の章の「開始固定日が矛盾しているとき」</td>
+</tr>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_pinned.png" alt=""></span><br>左上の赤いピン</td>
+<td>開始固定日が設定されているタスク</td>
+<td>この章のジョブ作成の「タスク上書き」</td>
+</tr>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_done.png" alt=""></span><br>右端の灰色の区画に ✔</td>
+<td>完了と記録したタスク（バーが短いときは記号の無い灰色の帯）</td>
+<td>この章のジョブ作成の「状態」</td>
+</tr>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_in_progress.png" alt=""></span><br>右端の灰色の区画に ▶</td>
+<td>進行中と記録したタスク（同上）。「今日」の線をまたいでいるのに ▶ が無いタスクは、まだ着手していません</td>
+<td>同上</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>編集しているときの表示</strong></p>
+<div class="swatches">
+<table>
+<thead>
+<tr>
+<th>見た目</th>
+<th>意味</th>
+<th>詳しくは</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_selected.png" alt=""></span><br>青い枠</td>
+<td>選んでいるタスク</td>
+<td>この章の「タスクを調整する」</td>
+</tr>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_drag_shadow.png" alt=""></span><br>青い破線の半透明の影</td>
+<td>ドラッグしているあいだ、動かす先を示す影</td>
+<td>同上</td>
+</tr>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_moved.png" alt=""></span><br>黄色の枠</td>
+<td>直前の編集の影響で日程が動いたタスク（次にチャートをクリックすると消えます）</td>
+<td>同上</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>計画を確定しているときの表示</strong></p>
+<div class="swatches">
+<table>
+<thead>
+<tr>
+<th>見た目</th>
+<th>意味</th>
+<th>詳しくは</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_unconfirmed.png" alt=""></span><br>斜線（下端に担当チームの色）</td>
+<td>まだ確定していないタスク（確定の後に追加したタスクなど）</td>
+<td>「計画の確定と再計画」の章の「変更案の見え方」</td>
+</tr>
+<tr>
+<td><span class="swatch"><img src="images/ja/swatch_baseline.png" alt=""></span><br>バーの下の灰色の線</td>
+<td>変更案で動いたタスクの、確定していた位置</td>
+<td>同上</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p><strong>縦の線</strong></p>
+<table>
+<thead>
+<tr>
+<th>見た目</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>赤い縦の破線</td>
+<td>マイルストーンの締切（上に名前）</td>
+</tr>
+<tr>
+<td>黒い縦の破線</td>
+<td>プロジェクトの開始（開発開始日）</td>
+</tr>
+<tr>
+<td>青い縦線</td>
+<td>今日（表示している期間の中にあるときだけ）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>背景の色</strong>（横に拡大して、日ごとの区切り線が出ているときだけ）</p>
+<table>
+<thead>
+<tr>
+<th>見た目</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>薄い水色の縦の帯</td>
+<td>土曜日</td>
+</tr>
+<tr>
+<td>薄い赤の縦の帯</td>
+<td>日曜日・祝日・全チーム共通の休業日（チームだけの休業日には帯を付けず、日付の数字だけを赤にします）</td>
+</tr>
+</tbody>
+</table>
+<p>入力が足りない（チームが無い、ジョブが無いなど）ときや、依存が輪になっているときは、日程を組めない理由が上部に赤字で表示されます。</p>
+<h3 id="c5-20">表示の操作</h3>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>やり方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>拡大・縮小</td>
+<td>Ctrl を押しながらマウスホイール。マウスのある位置を中心に拡大・縮小します。上部の「表示」の「全体」「月単位」「週単位」「日単位」「今日」のボタンでも、拡大の程度を切り替えられます</td>
+</tr>
+<tr>
+<td>表示位置を動かす</td>
+<td>マウスの中ボタンを押したままドラッグ。ふつうのホイールで縦に、ホイールを横に倒す（タッチパッドなら横に払う）と横に動きます</td>
+</tr>
+<tr>
+<td>全体を表示</td>
+<td><code>A</code> キー（または「全体」ボタン）</td>
+</tr>
+<tr>
+<td>選んだタスクに合わせて拡大</td>
+<td><code>F</code> キー</td>
+</tr>
+</tbody>
+</table>
+<p>拡大した位置は、絞り込みや編集、ほかのタブへの行き来をしても、そのまま保たれます。全体を見直したいときは <code>A</code> キーを押します。</p>
+<p>上部の日付の見出しは、横の拡大に合わせて細かくなります。</p>
+<table>
+<thead>
+<tr>
+<th>拡大の程度</th>
+<th>日付の見出し</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全体を表示したとき</td>
+<td>上の段に年、下の段に週の初め（月曜日）の「月/日」（大きく縮小したときは、月の初めの週の月の数字だけ）</td>
+</tr>
+<tr>
+<td>少し拡大したとき</td>
+<td>日ごとの細い区切り線と、土曜日・休日の背景の帯が加わります</td>
+</tr>
+<tr>
+<td>さらに拡大したとき</td>
+<td>下の段に日ごとの日付の数字が出ます（土曜日は青、日曜日・祝日・休業日は赤）。上の段は「2026年12月」のような年と月になり、月の変わり目に区切り線が入ります</td>
+</tr>
+</tbody>
+</table>
+<figure>
+<img src="images/ja/gantt_days.png" alt="拡大したときの日付の見出しと背景の帯">
+<figcaption>拡大したときの日付の見出しと背景の帯（年末年始）</figcaption>
+</figure>
+
+<h3 id="c5-21">絞り込み</h3>
+<p>上部の「絞り込み」を開くと、表示するジョブを絞り込めます。</p>
+<ul>
+<li>ワークフロー・チーム・タグで絞り込めます。</li>
+<li>「ジョブ名で絞り込み」に文字を入れると、名前にその文字を含むジョブだけを表示します。</li>
+<li>「間に合わないジョブのみ表示」をオンにすると、締切に間に合わないタスクを持つジョブだけを表示します。</li>
+</ul>
+<p>絞り込みは表示を変えるだけで、日程は変わりません。絞り込んでいる間は、「絞り込み」の見出しと画面下部に、表示しているタスクの件数が出ます（「絞り込み」を閉じていても分かります）。</p>
+<h3 id="c5-22">並び</h3>
+<p>上部の「並び」で、ジョブを並べる順番を選べます。</p>
+<table>
+<thead>
+<tr>
+<th>項目</th>
+<th>選べるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分類</td>
+<td>「全体」: すべてのジョブをまとめて並べます。「ワークフロー別」: ワークフロー設計タブの一覧の順にワークフローごとにまとめ、その中で並べます。「依存のつながり」: 依存でつながったジョブをまとめ、待たれるジョブのすぐ下に、それを待つジョブを並べます</td>
+</tr>
+<tr>
+<td>並べ方</td>
+<td>「開始日順」「終了日順」「マイルストーン順」「優先度順」</td>
+</tr>
+<tr>
+<td>▲ / ▼</td>
+<td>昇順と降順を切り替えます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>開始日順</strong>はジョブの最初のタスクが始まる日、<strong>終了日順</strong>は最後のタスクが終わる日で並べます。</li>
+<li><strong>マイルストーン順</strong>は締切の早い順で、同じ締切の中は終わる日の早い順です。締切の無いジョブは最後に並びます。</li>
+<li><strong>優先度順</strong>は優先度の高い順で、同じ優先度の中は始まる日の早い順です。優先度を入れていないジョブは、いちばん低い優先度として扱います。</li>
+<li>同じ日付・同じ値のジョブは、ジョブを作った順に並びます。</li>
+<li><strong>依存のつながり</strong>では、別のジョブのタスクを待つジョブ（ジョブ作成タブの「依存先ジョブ」や、ワークフロー設計タブの依存テンプレートで設定したもの）が、待たれるジョブのすぐ下に並びます。複数のジョブを待つジョブは、待つジョブのうち最後に並んだものの下に置かれます。つながりの無いジョブは、並べ方の順にその間に並びます。</li>
+</ul>
+<p>タスクを調整したり元に戻したりして日程が変わっても、<strong>ジョブの並びはそのまま</strong>です。調整したジョブが別の場所へ移って見失わないようにするためです。そのため、調整を続けるうちに、選んだ順番どおりでなくなることがあります。そのときは「並べ直す」ボタンが青い枠で目立つので、押すと選んだ順番に並べ直します。</p>
+<p>選んだ並び方は、次にツールを開いたときも引き継がれます。</p>
+<h3 id="c5-23">依存の矢印</h3>
+<p>上部の「依存の矢印」で、別のジョブのタスクを待つ関係（ジョブ間の依存）を矢印で表示できます。</p>
+<table>
+<thead>
+<tr>
+<th>選べるもの</th>
+<th>表示</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>表示しない</td>
+<td>矢印を出しません</td>
+</tr>
+<tr>
+<td>選択中のみ（最初の設定）</td>
+<td>選んでいるタスクにつながる依存だけを出します。待つ側・待たれる側のどちらを選んでも出ます</td>
+</tr>
+<tr>
+<td>すべて</td>
+<td>すべてのジョブ間の依存を出します</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>矢印は、待たれるタスクの終わりから、待つタスクの始まりへ向かいます。</li>
+<li>選んでいるタスクにつながる矢印は青、それ以外は灰色です。</li>
+<li>待つタスクが、待たれるタスクの終わりより前に始まっている（依存が守られていない）ときは、矢印が<strong>赤</strong>になります。開始固定日で依存より前に固定したときに起きます。</li>
+<li>相手のタスクが絞り込みで隠れているときは、短い線と白い丸で「外に依存がある」ことを示します。丸にマウスを乗せると、相手のジョブ名とタスク名が表示されます。</li>
+<li>同じジョブの中のタスク同士の依存は表示しません。</li>
+</ul>
+<p>選んだ表示は、次にツールを開いたときも引き継がれます。</p>
+<h3 id="c5-24">配置</h3>
+<p>上部の「配置」で、タスクを「最速」（できるだけ早く）から「ギリギリ」（締切に近く）までのどこに置くかを調整します。詳しくは「日程の決まり方」の章で説明します。</p>
+<h3 id="c5-25">タスクを調整する</h3>
+<p>ガントチャートを見ながら、タスクの開始日や日数を変えられます。変えた内容は、ジョブ作成タブの「タスク上書き」に書き込まれ、日程が組み直されます。</p>
+<p><strong>1. タスクを選ぶ</strong></p>
+<p>バーをクリックすると選ばれ、青い枠で囲まれます。
+Ctrl を押しながらクリックすると追加で選べます（Shift を押しながらクリックしても追加できます）。何もないところからドラッグすると範囲で選べ、左端のジョブ名をクリックするとそのジョブのタスクをすべて選べます（Ctrl を押しながらジョブ名をクリックすると追加で選べ、もう一度押すと外れます）。
+<code>Ctrl+A</code> ですべてのタスクを選び、<code>Esc</code> で選択を外します。</p>
+<p><strong>2. ドラッグで動かす</strong></p>
+<p><strong>Shift を押しながら</strong>バーをドラッグします（押すキーはオプションで変えられます。Shift を押していないと動きません）。</p>
+<ul>
+<li>バーの中ほどをつかんで左右に動かすと、<strong>開始日</strong>が変わります。選んでいるタスクがすべて同じ営業日数だけ動き、開始固定日として記録されます。</li>
+<li>バーの右端をつかんで伸び縮みさせると、<strong>日数</strong>が変わります。
+  Shift を押しながら右端にマウスを乗せると、カーソルが <strong>↔</strong> に変わります。</li>
+<li>Shift を押しながらバーに乗せると、動かせるバーではカーソルが手の形に変わります。</li>
+<li><strong>進行中・完了のタスクは動かせません</strong>（カーソルが禁止の印になります）。記録した実績の日程を、うっかり動かさないためです。実際の日付と違うときは、右の編集欄で実績の日付を直してください。</li>
+</ul>
+<p>ドラッグしているあいだは、動かした先に半透明の影が表示されます。ボタンを離すと、その位置で日程が組み直されます。ボタンを離す前に <code>Esc</code> キーを押すと、動かすのを取りやめます。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/gantt_drag.png" alt="バーをドラッグしているところ">
+<span class="pin" style="left:42.9%;top:32.2%">1</span>
+<span class="pin" style="left:78.1%;top:32.2%">2</span>
+</div>
+<figcaption>「新キャラクター」の確認を Shift ＋ドラッグで後ろへ動かしているところ</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="pinref">1</span></td>
+<td>選んでいるバー（青い枠）。ボタンを離すまで、元の位置に残ります</td>
+</tr>
+<tr>
+<td><span class="pinref">2</span></td>
+<td>動かした先の影（青い破線の枠）。離すとこの位置から始まるように固定されます</td>
+</tr>
+</tbody>
+</table>
+<p><strong>3. 動いたタスクを確かめる</strong></p>
+<p>1本のタスクを動かすと、同じチームのラインが空いたり埋まったりして、ほかのタスクの日程も動くことがあります。そのときは、画面下部に「他に◯件のタスクが動きました。」と表示され、動いたタスクのバーが<strong>黄色の枠</strong>で目立つようになります（次にチャートをクリックすると消えます。消えるまでの時間はオプションで変えられます）。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/gantt_after_edit.png" alt="動かした後のガントチャート">
+<span class="pin" style="left:59.6%;top:37.8%">1</span>
+<span class="pin" style="left:27.7%;top:45.8%">2</span>
+<span class="pin" style="left:28.8%;top:94.7%">3</span>
+</div>
+<figcaption>動かした後。新キャラクターの確認を後ろにずらしたので、その間プランナーの手が空き、新アイテムが前に詰まりました</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="pinref">1</span></td>
+<td>動かしたタスク。開始日が固定され、ピンが付きました</td>
+</tr>
+<tr>
+<td><span class="pinref">2</span></td>
+<td>その影響で動いたタスク（黄色の枠）</td>
+</tr>
+<tr>
+<td><span class="pinref">3</span></td>
+<td>動いたタスクの件数（画面下部）</td>
+</tr>
+</tbody>
+</table>
+<p>思ったとおりにならなかったときは、Ctrl+Z で元に戻せます。</p>
+<p><strong>4. 右の編集欄で入力する</strong></p>
+<p>バーを選ぶと、画面右の欄に、そのタスクの編集項目が出ます。バーをダブルクリック（または右クリック →「編集」）すると、この欄の入力へ移ります（欄をたたんでいるときは、広げます）。開始固定日・日数・チーム・マイルストーン・状態・有効・タグを入力できます。「今の開始日で固定」を押すと、いま計算されている開始日でそのタスクを固定します。進行中・完了のタスクでは、<strong>実績の開始日</strong>（完了なら<strong>実績の終了日</strong>も）を入力できます。実際に作業した日なので、休業日でもそのまま記録します。</p>
+<figure>
+<img src="images/ja/gantt_editor.png" alt="右の編集欄" style="max-width:85mm">
+<figcaption>右の編集欄（1つのタスクを選んでいるとき）</figcaption>
+</figure>
+
+<p>右の欄は、ガントチャートで別のバーを選ぶと、その内容に切り替わります。何も選んでいないときは、計画の概要（タスクの件数など）とチームの色の凡例が出ます。欄の右上の「»」でたたみ、左の境目をドラッグして幅を変えられます。たたんだ状態と幅は、次にツールを開いたときも引き継がれます。複数のタスクを選んでいるときは、開始日を「◯営業日ずらす」、チームや状態をまとめて変える、といった操作ができます。</p>
+<p><strong>右クリックのメニュー</strong>からも、開始日の固定・解除、日数の増減（今の日数から「+3」「−2」のように営業日で増やす・減らす）と既定の日数に戻す、状態、チームの変更、タスクを無効にする、といった操作ができます。メニューのいちばん上に、どのタスク（複数なら「選択中の◯件のタスク」）に効くかが表示され、状態・チームには今の値に印が付きます。無効にしたタスクはガントチャートに表示されなくなります。有効に戻すときは、ジョブ作成タブのタスク上書きで「有効」にチェックを入れます。</p>
+<div class="admonition kikan-note">
+<p class="admonition-title">バーの長さは「期間」です</p>
+<p>バーの右端を伸ばすことは、そのタスクの<strong>期間を延ばす</strong>ことです。作業量（工数）を増やすという意味ではありません。</p>
+</div>
+<h2 id="c5-26">プロジェクト分析</h2>
+<p>ガントチャートタブと同じ日程を、数字とグラフで要約するタブです。このタブで入力するものはありません。</p>
+<figure>
+<img src="images/ja/analysis_tab.png" alt="プロジェクト分析タブ">
+<figcaption>プロジェクト分析タブ（マイルストーン）</figcaption>
+</figure>
+
+<h3 id="c5-27">上段の6つの数字</h3>
+<table>
+<thead>
+<tr>
+<th>項目</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>規模</td>
+<td>ジョブとタスクの件数</td>
+</tr>
+<tr>
+<td>計画期間</td>
+<td>最初のタスクの開始から最後のタスクの終了まで。最後のマイルストーンまでの余裕も表示します</td>
+</tr>
+<tr>
+<td>タスクの状態</td>
+<td>ジョブ作成タブで記録した状態（完了・進行中・未着手）の件数</td>
+</tr>
+<tr>
+<td>同時タスク数のピーク</td>
+<td>全チームで同時に進むタスクが最も多いときの本数と、その時期</td>
+</tr>
+<tr>
+<td>締切に間に合わないタスク</td>
+<td>件数、対象のジョブの数、最大の遅れ日数（0件でなければ赤字）</td>
+</tr>
+<tr>
+<td>開始固定日の違反</td>
+<td>開始固定日どおりに置けないタスクの件数</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition lines-note">
+<p class="admonition-title">数えているのは件数と本数です</p>
+<p>このタブの数字は、タスクの<strong>件数</strong>と、同時に進むタスクの<strong>本数</strong>です。工数（人日）や人数は集計しません。</p>
+</div>
+<h3 id="c5-28">マイルストーン</h3>
+<p>マイルストーンごとの状況を表にします。</p>
+<table>
+<thead>
+<tr>
+<th>列</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>進捗</td>
+<td>そのマイルストーンまでに割り当てられたタスクが、全体の何％にあたるか（累計）。計画上の割合で、作業の完了とは関係ありません</td>
+</tr>
+<tr>
+<td>締切日</td>
+<td>マイルストーンの締切</td>
+</tr>
+<tr>
+<td>最終終了日</td>
+<td>そのマイルストーンのタスクが最も遅く終わる日</td>
+</tr>
+<tr>
+<td>スラック</td>
+<td>締切までの余裕の日数。マイナス（赤字）は締切を過ぎていることを表します</td>
+</tr>
+<tr>
+<td>超過</td>
+<td>締切に間に合わないタスクの件数</td>
+</tr>
+<tr>
+<td>ジョブ・タスク</td>
+<td>対象のジョブとタスクの件数</td>
+</tr>
+<tr>
+<td>完了・進行中・未着手</td>
+<td>記録した状態ごとのタスクの件数</td>
+</tr>
+</tbody>
+</table>
+<p>「内訳」で「チーム別」「ワークフロー別」を選ぶと、1つのチームやワークフローに絞った数字に切り替わります。</p>
+<h3 id="c5-29">チーム</h3>
+<p>チームごとの混み具合を見ます。</p>
+<figure>
+<img src="images/ja/analysis_team.png" alt="プロジェクト分析タブのチーム">
+<figcaption>チームごとの同時タスク数の推移</figcaption>
+</figure>
+
+<p>グラフは、各チームが同時に抱えるタスクの本数を週ごとに積み上げたものです。表の行を選ぶと、そのチームだけのグラフに切り替わります。</p>
+<table>
+<thead>
+<tr>
+<th>列</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ピーク・ピーク時期</td>
+<td>同時に抱えるタスクが最も多いときの本数と時期</td>
+</tr>
+<tr>
+<td>上限に張り付いた日数</td>
+<td>ライン数いっぱいまで作業を抱えていた日数（ライン数が「指定なし」のチームは空欄）</td>
+</tr>
+<tr>
+<td>タスク件数</td>
+<td>そのチームが受け持つタスクの件数</td>
+</tr>
+<tr>
+<td>押し出された件数</td>
+<td>ライン数が足りずに、本来置けた日より後ろにずれたタスクの件数</td>
+</tr>
+<tr>
+<td>超過件数</td>
+<td>締切に間に合わないタスクの件数</td>
+</tr>
+</tbody>
+</table>
+<p>「上限に張り付いた日数」や「押し出された件数」が多いチームは、計画のボトルネックになっている可能性があります。ライン数を「指定なし」にしておくと、そのチームが<strong>何本並行できれば計画どおりに進むか</strong>を、ピークの本数から読み取れます。</p>
+<h3 id="c5-30">ワークフロー</h3>
+<p>ワークフローごとに、ジョブの件数、1つのジョブにかかる期間（中央値）、締切に間に合わないタスクの件数を表示します。グラフには、その時期に進んでいるタスクの件数をワークフローごとに積み上げて表示します。</p></section><section class="chapter"><h1 id="c6-1">計画の確定と再計画</h1>
+<p>「このツールの狙い・目的」で紹介したとおり、このツールは
+<strong>計画を作る → 合意する → 進める → 振り返って見直す</strong> というサイクルで使うことを想定しています。この章では、そのための機能（確定・変更案・全面再計画）を説明します。</p>
+<p>確定の機能は、使わなくても構いません。確定しない間は、条件を変えるたびに日程が自由に組み直されます。関係者と合意した計画を、あとで勝手に変わらないように残しておきたくなったら、この章の機能を使います。</p>
+<h2 id="c6-2">3つの状態</h2>
+<p>計画は、いつも次の3つの状態のどれかにあります。いまの状態は、画面上部の<strong>状態帯</strong>の色と文字で分かります。</p>
+<table>
+<thead>
+<tr>
+<th>状態</th>
+<th>状態帯</th>
+<th>ガントチャートに映るもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>未確定</td>
+<td>灰色「未確定」</td>
+<td>入力から毎回組み立てた日程。条件を変えるとすぐに組み直されます</td>
+</tr>
+<tr>
+<td>確定済み</td>
+<td>緑「確定済み」</td>
+<td>合意して保存した日程</td>
+</tr>
+<tr>
+<td>変更案</td>
+<td>橙「変更案」</td>
+<td>確定した日程に、確定後の変更を当てはめた日程（まだ合意していない案）</td>
+</tr>
+</tbody>
+</table>
+<p>状態帯はどのタブにも表示されます。確定や変更の操作ボタンは、<strong>ガントチャートタブを開いているときだけ</strong>状態帯に表示されます。</p>
+<h2 id="c6-3">計画を確定する</h2>
+<p>関係者と計画について合意できたら、その日程を確定します。</p>
+<ol>
+<li>「ガントチャート」タブを開きます。</li>
+<li>状態帯の「確定する」を押します。</li>
+</ol>
+<p>状態帯が緑になり、確定した日付が表示されます。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/plan_confirmed.png" alt="確定した後の画面">
+<span class="pin" style="left:7.1%;top:7.4%">1</span>
+<span class="pin" style="left:82.8%;top:7.4%">2</span>
+</div>
+<figcaption>計画を確定した後</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="pinref">1</span></td>
+<td>確定済みであることと、確定した日付</td>
+</tr>
+<tr>
+<td><span class="pinref">2</span></td>
+<td>確定済みのときの操作（全面再計画、未確定に戻す）</td>
+</tr>
+</tbody>
+</table>
+<p>確定した日程は、ファイルに保存されます。ファイルを開き直しても、あとから条件を変えても、確定した日程が黙って変わることはありません。</p>
+<h2 id="c6-4">確定した後に計画を変える（変更案）</h2>
+<p>確定した後も、これまでどおり自由に入力を変えられます。ただし、日程に関わる変更をすると、それは<strong>変更案</strong>として扱われ、状態帯が橙になります。変更案は、あなたが「変更を確定」するまで、確定した日程を書き換えません。</p>
+<p>変更案になる操作には、次のようなものがあります。どのタブで変えても同じです。</p>
+<ul>
+<li>タスクの日数・チーム・有効／無効・開始固定日を変える（ガントチャートでバーを動かす場合も含みます）</li>
+<li>ジョブを追加する、ワークフローを変える</li>
+<li>ライン数や休業日を変える</li>
+</ul>
+<p>一方、タスクの<strong>状態</strong>（未着手・進行中・完了）を記録しても、変更案にはなりません。状態を変えても、バーはその場から動きません。</p>
+<h3 id="c6-5">変更案の見え方</h3>
+<p>次の画面は、確定した後に「魔王の組み込みを10日から15日に延ばす」「ジョブ『村人』を追加する」という2つの変更をしたところです。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/plan_draft.png" alt="変更案の画面">
+<span class="pin" style="left:39.9%;top:7.4%">1</span>
+<span class="pin" style="left:59.3%;top:7.4%">2</span>
+</div>
+<figcaption>変更案の画面</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="pinref">1</span></td>
+<td>変更案の中身。「変更」は確定済みのタスクへの変更の件数、「未確定のタスク」は確定の後に増えたタスクの件数、「影響」は確定した日程から動いたタスクの数と、最も大きなずれです</td>
+</tr>
+<tr>
+<td><span class="pinref">2</span></td>
+<td>変更案のときの操作（下記）</td>
+</tr>
+</tbody>
+</table>
+<p>ガントチャートでは、変更の影響がバーの見た目で分かります。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/plan_draft_changed.png" alt="動いたタスクと確定していた位置">
+<span class="pin" style="left:56.5%;top:64.8%">1</span>
+<span class="pin" style="left:46.8%;top:66.2%">2</span>
+</div>
+<figcaption>確定から動いたタスク（拡大）</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="pinref">1</span></td>
+<td>組み込みが5日延びたので、後ろの確認も後ろにずれました</td>
+</tr>
+<tr>
+<td><span class="pinref">2</span></td>
+<td>バーの下の<strong>灰色の線</strong>は、確定していた位置です</td>
+</tr>
+</tbody>
+</table>
+<figure>
+<img src="images/ja/plan_draft_new.png" alt="未確定のタスク">
+<figcaption>確定の後に追加した「村人」のタスクは、斜線のバーで表示されます（下端の色は担当チーム）</figcaption>
+</figure>
+
+<p>ジョブ作成タブでも、どこが変わったかを確かめられます。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/plan_draft_jobs.png" alt="変更案のときのジョブ作成タブ">
+<span class="pin" style="left:39.9%;top:7.4%">1</span>
+<span class="pin" style="left:67.8%;top:27.3%">2</span>
+<span class="pin" style="left:49.1%;top:37.7%">3</span>
+<span class="pin" style="left:49.1%;top:33.2%">4</span>
+</div>
+<figcaption>変更案のときのジョブ作成タブ（「魔王」を選んだところ）</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="pinref">1</span></td>
+<td>状態帯はどのタブにも表示されます（操作ボタンはガントチャートタブだけ）</td>
+</tr>
+<tr>
+<td><span class="pinref">2</span></td>
+<td>「確定日程」列。確定した開始〜終了・日数・チームです。確定から変えた値は<strong>赤字</strong>になり、マウスを乗せると確定の値と今の値が表示されます</td>
+</tr>
+<tr>
+<td><span class="pinref">3</span></td>
+<td>「村人」の「確定」列は「未確定」。確定の後に追加したジョブです</td>
+</tr>
+<tr>
+<td><span class="pinref">4</span></td>
+<td>「魔王」の「確定」列は「変更 1」。確定済みのタスクに変更があるジョブです</td>
+</tr>
+</tbody>
+</table>
+<p>「確定」列の見出しをクリックすると、変更のあるジョブ・未確定のジョブが上に集まります。上部の「絞り込み」でも、確定状態でジョブを絞り込めます。</p>
+<h3 id="c6-6">変更案を確定する・やめる</h3>
+<p>変更案のときは、状態帯に次のボタンが表示されます。</p>
+<table>
+<thead>
+<tr>
+<th>ボタン</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>変更を確定</td>
+<td>変更案の日程を、新しい確定の日程にします</td>
+</tr>
+<tr>
+<td>選択した変更を確定</td>
+<td>ガントチャートで選んだタスクの変更だけを確定します。その変更の影響で動いた後ろのタスク（押し下げたほかのジョブのタスクも含みます）も一緒に確定します。選ばなかった変更は変更案に残ります</td>
+</tr>
+<tr>
+<td>変更を破棄</td>
+<td>変更案をやめて、最後に確定した時点の計画に戻します（「選択した変更を確定」で確定した分は残ります）。確定の後に記録したタスクの状態（進行中・完了）と実績は、そのまま残ります。状態も戻したいときは、確認のメッセージで「進行中・完了にした状態と実績も、確定した時点に戻す」にチェックを付けます</td>
+</tr>
+<tr>
+<td>全面再計画</td>
+<td>計画全体を組み直します（下記）</td>
+</tr>
+<tr>
+<td>未確定に戻す</td>
+<td>確定をやめます（下記）</td>
+</tr>
+</tbody>
+</table>
+<p>「変更を破棄」と「未確定に戻す」は、実行する前に確認のメッセージが出ます。どの操作も Ctrl+Z で元に戻せます。</p>
+<p>変更案のあいだは、プロジェクト分析タブも変更案の日程を集計します。</p>
+<h2 id="c6-7">進み具合を反映する</h2>
+<p>計画を進め始めたら、定例のミーティングなどで、各タスクの状態（未着手・進行中・完了）を記録します。状態は、ジョブ作成タブのタスク上書き、またはガントチャートの右の編集欄や右クリックで変えられます。状態を記録しても、バーはその場から動きません。進行中・完了にした時点の日程が、そのタスクの<strong>実績</strong>として記録されます。確定していない計画や、確定の後に追加したタスクでも記録されます。</p>
+<ul>
+<li><strong>進行中</strong>のタスクは、実績の開始日から始まります。遅れているときは日数を延ばせます（後ろのタスクも合わせて動きます）。</li>
+<li><strong>完了</strong>のタスクは、実績の開始日から終了日のまま置かれます。休業日を後から追加しても、ワークフローの日数を後から直しても伸び縮みしません。</li>
+<li>進行中・完了のタスクは、ガントチャートのドラッグでは動かせません（うっかり実績を動かさないためです）。</li>
+<li>進行中・完了のタスクでは、日程に効かない項目は入力できません（進行中は開始固定日、完了は開始固定日・日数・チーム）。</li>
+</ul>
+<p>実際の日付が予定とずれたときは、ガントチャートの右の編集欄で<strong>実績の開始日</strong>（完了なら<strong>実績の終了日</strong>も）を直します。休業日に作業した場合も、その日付のまま記録できます。確定済みの計画では、実績が確定した日程と違うタスクは変更案になるので、後ろのタスクへの影響を確かめてから「変更を確定」します。</p>
+<p>状態を未着手に戻すと、実績は消え、計画の値（日数・開始固定日など）で置き直されます。</p>
+<h2 id="c6-8">全面再計画</h2>
+<p>変更案では、変更したタスクとその後ろのタスクだけを置き直し、<strong>ほかの確定済みのタスクはできるだけ動かしません</strong>。変更したタスクが延びたり後ろへ動いたりして、同じチームで後ろに控えているタスクと重なるときは、その後ろのタスクを重なる分だけ<strong>押し下げます</strong>（押し下げたタスクの後ろのタスクも一緒にずれます）。どのタスクも、確定した日より前には動きません。開始固定日を設定したタスク、ドラッグで動かしたタスク、進行中・完了のタスクは押し下げません。その手前に入りきらないタスクは、その後ろへ回ります。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/plan_draft_large_zoom.png" alt="日数を延ばした変更案">
+<span class="pin" style="left:58.7%;top:64.8%">1</span>
+<span class="pin" style="left:53.8%;top:68.9%">2</span>
+</div>
+<figcaption>魔王のモーション制作を25日から30日に延ばした変更案（拡大）</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="pinref">1</span></td>
+<td>延ばしたモーション制作はその場で延び、後ろの組み込み・確認がずれました。同じモーションチームで後ろに控えていた、ほかのジョブのモーション制作なども、重なる分だけ後ろへずれます</td>
+</tr>
+<tr>
+<td><span class="pinref">2</span></td>
+<td>確定していた位置（灰色の線）</td>
+</tr>
+</tbody>
+</table>
+<p>変更案は確定した日程をなるべく保ったまま変更を当てはめるので、次のようなときは<strong>全面再計画</strong>で計画全体を組み直すと、よりよい計画になります。</p>
+<ul>
+<li>タスクが早く終わった、日数を減らした、ライン数を増やしたなどで、空きができたとき（変更案では、タスクを確定した日より前へは動かしません）</li>
+<li>変更が重なって、押し下げられたタスクが増えたとき</li>
+</ul>
+<p>変更案で動いたタスクが全体の一定の割合（オプションで設定。既定は20%）を超えると、状態帯に全面再計画を勧める表示が出ます。</p>
+<h3 id="c6-9">全面再計画のしかた</h3>
+<ol>
+<li>ガントチャートタブで、状態帯の「全面再計画」を押します。</li>
+<li>「新しい計画が始まる日（基準日）」を選びます。初めは今日の日付が入っています。</li>
+<li>「全面再計画」を押します。</li>
+</ol>
+<figure>
+<img src="images/ja/plan_replan_dialog.png" alt="全面再計画の画面" style="max-width:120mm">
+<figcaption>全面再計画の画面</figcaption>
+</figure>
+
+<p>全面再計画では、次のように組み直します。</p>
+<ul>
+<li><strong>未着手のタスク</strong>を、基準日以降に全体として組み直します。</li>
+<li><strong>進行中・完了のタスク</strong>は動かしません。</li>
+<li>基準日を今日より後にした場合、今日から基準日の前日までに始まる予定の未着手タスクは、今の確定のまま残します（予定どおり着手する前提です）。</li>
+<li>基準日に今日より前の日付を選ぶと、警告が表示されます。</li>
+</ul>
+<p>組み直した結果は、すぐには確定されず、<strong>変更案として表示されます</strong>。状態帯の先頭に「全面再計画（基準日 から）」と表示されます。</p>
+<figure>
+<img src="images/ja/plan_replanned.png" alt="全面再計画の後の画面">
+<figcaption>全面再計画の後。未着手のタスクを、基準日（11/02）以降に全体として組み直しました</figcaption>
+</figure>
+
+<p>結果を確かめて、よければ「変更を確定」で新しい計画として確定します。やめる場合は「変更を破棄」を押すと、全面再計画の前の確定に戻ります。全面再計画を確定した後は、状態帯に「11/02 から新計画（11/02 再計画）」のように、基準日と実行した日が表示されます。</p>
+<h2 id="c6-10">未確定に戻す</h2>
+<p>確定をやめて、確定する前と同じように自由に日程を組み直せる状態に戻します。プロジェクト全体が対象です。</p>
+<table>
+<thead>
+<tr>
+<th>消えるもの</th>
+<th>残るもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>確定日程、変更案（ドラッグで動かした位置を含む）</td>
+<td>進行中・完了のタスクの実績（実際に進めた事実なので、実績の日程のまま置かれます）、ジョブ・タスクの設定、開始固定日</td>
+</tr>
+</tbody>
+</table></section><section class="chapter"><h1 id="c7-1">日程の決まり方</h1>
+<p>ツールがどんな決まりで日程を組み立てるかを説明します。思ったとおりの日程にならないときは、この章の決まりに照らして、どの条件を変えればよいかを考えてください。</p>
+<h2 id="c7-2">基本の決まり</h2>
+<p>ツールは、次の決まりをすべて守るように、各タスクの開始日と終了日を決めます。</p>
+<table>
+<thead>
+<tr>
+<th>決まり</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>開発開始日</td>
+<td>開発開始日より前には、どのタスクも置きません</td>
+</tr>
+<tr>
+<td>依存</td>
+<td>先行タスクが終わってから、後続タスクを始めます（依存の種類やラグを設定していれば、それに従います）</td>
+</tr>
+<tr>
+<td>ライン数</td>
+<td>各チームが同時に進めるタスクの数は、そのチームのライン数を超えません</td>
+</tr>
+<tr>
+<td>休み</td>
+<td>土日・祝日・休業日には作業しません</td>
+</tr>
+<tr>
+<td>開始固定日</td>
+<td>開始固定日を設定したタスクは、ほかの決まりより優先して、その日に始めます（下記）</td>
+</tr>
+<tr>
+<td>確定した日程</td>
+<td>計画を確定しているときは、確定した日程を守ります（「計画の確定と再計画」の章）</td>
+</tr>
+</tbody>
+</table>
+<p>同じ入力からは、いつ計算しても同じ日程が組み立てられます。ファイルを開き直しただけで日程が変わることはありません。</p>
+<h2 id="c7-3">日数は営業日で数えます</h2>
+<p>タスクの日数は、作業をする日（<strong>営業日</strong>）だけで数えます。土日・祝日・休業日は数えません。チームだけの休業日は、そのチームのタスクにだけ効きます。</p>
+<p>そのため、ガントチャートのバーは、休みをまたぐと日数より長く見えます。例えば、下の「配置」の節の 100% の図では、3日の「仕様作成」が土日をまたいでいるため、バーは5日分の長さです。また、「仕様作成」と「アート制作」の間の1日の空きは、祝日（11/3 文化の日）です。</p>
+<div class="admonition kikan-note">
+<p class="admonition-title">日数は営業日で数える「期間」です</p>
+<p>「5日」は「着手から5営業日で仕上がる」という意味です。作業量（工数）ではありません。</p>
+</div>
+<h2 id="c7-4">作業がぶつかったとき（優先度）</h2>
+<p>同じチームのタスクが同じ時期に重なり、ライン数を超えてしまうときは、<strong>優先度の高いジョブのタスクが先に</strong>その時期を取ります。優先度の低いジョブのタスクは、ラインが空くまで後ろにずれます。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/tutorial_4_gantt.png" alt="優先度の順に進む仕様作成">
+<span class="pin" style="left:28.2%;top:37.8%">1</span>
+<span class="pin" style="left:30.2%;top:41.8%">2</span>
+<span class="pin" style="left:40.4%;top:45.8%">3</span>
+</div>
+<figcaption>プランナーのライン数が 1 のとき（「クイックスタート」の手順4）</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><span class="pinref">1</span></td>
+<td>優先度1「新キャラクター」の仕様作成が最初に進みます</td>
+</tr>
+<tr>
+<td><span class="pinref">2</span></td>
+<td>優先度2「新ステージ」の仕様作成は、1が終わってから始まります</td>
+</tr>
+<tr>
+<td><span class="pinref">3</span></td>
+<td>優先度3「新アイテム」の仕様作成は、プランナーの手が空くまで待ちます（新キャラクターと新ステージの確認もプランナーの作業です）</td>
+</tr>
+</tbody>
+</table>
+<p>優先度の数値が同じジョブどうしでは、どちらが先になるかをツールが決めます。先にしたいジョブがあるときは、優先度に差を付けてください。</p>
+<h2 id="c7-5">配置</h2>
+<p>ガントチャートタブの上部にある<strong>配置</strong>で、タスクを「いつ始めるか」の基準を決めます。</p>
+<ul>
+<li><strong>最速（0%）</strong>: 始められるようになったら、すぐに始めます。</li>
+<li><strong>ギリギリ（100%）</strong>: 締切に間に合う範囲で、できるだけ遅く始めます。</li>
+<li>その間の値: 最速とギリギリの間の、その割合の位置を基準にします。既定は 70% です。</li>
+</ul>
+<p>同じ計画を 0%・70%・100% で表示すると、次のようになります。</p>
+<figure>
+<img src="images/ja/placement_0.png" alt="配置 0%">
+<figcaption>最速（0%）: どのジョブも、開発開始日からすぐに始まります</figcaption>
+</figure>
+
+<figure>
+<img src="images/ja/placement_70.png" alt="配置 70%">
+<figcaption>70%: 締切寄りに置かれます。ジョブごとに少しずつ位置をずらし、同じ時期に作業が集中しないようにしています</figcaption>
+</figure>
+
+<figure>
+<img src="images/ja/placement_100.png" alt="配置 100%">
+<figcaption>ギリギリ（100%）: どのジョブも、締切にちょうど間に合うように置かれます</figcaption>
+</figure>
+
+<p>どの値でも、<strong>締切に間に合う置き方があれば、必ず間に合うように置きます</strong>。基準の位置でチームの手が空いていなければ、間に合う範囲で前後の空いている時期を探します。</p>
+<p>使い分けの例:</p>
+<ul>
+<li><strong>最速</strong>: 全体がいちばん早くていつ終わるか、締切までにどれだけ余裕があるかを見たいとき。</li>
+<li><strong>70%前後</strong>: 作業が特定の時期に偏らないように、期間全体に広げて置きたいとき。</li>
+<li><strong>ギリギリ</strong>: 各タスクを、遅くともいつまでに始めなければならないかを見たいとき。</li>
+</ul>
+<p>「配置」の値はプロジェクトファイルに保存されます。</p>
+<h2 id="c7-6">締切に間に合わないとき</h2>
+<p>ライン数が足りない、依存の流れが長すぎる、などの理由で締切に間に合う置き方が無いタスクは、
+<strong>できるだけ早い日程に置いたうえで</strong>、赤い太枠で表示し、何日遅れるかを知らせます。</p>
+<p>間に合わせるには、次のような条件の見直しを検討します。</p>
+<table>
+<thead>
+<tr>
+<th>見直すこと</th>
+<th>効き方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>優先度</td>
+<td>間に合わせたいジョブの優先度を上げると、そのジョブが先に時期を取ります（代わりにほかのジョブが後ろにずれることがあります）</td>
+</tr>
+<tr>
+<td>ライン数</td>
+<td>混み合っているチームのライン数を増やすと、同時に進められる作業が増えます</td>
+</tr>
+<tr>
+<td>日数</td>
+<td>タスクの期間を見直します</td>
+</tr>
+<tr>
+<td>依存</td>
+<td>本当に待つ必要がある依存かを見直します。「開始 → 開始」やマイナスのラグで、前の作業と重ねて始められることもあります</td>
+</tr>
+<tr>
+<td>締切</td>
+<td>マイルストーンの締切や、ジョブ・タスクがどの締切に属するかを見直します</td>
+</tr>
+</tbody>
+</table>
+<p>プロジェクト分析タブの「チーム」で、どのチームが混み合っているか（上限に張り付いた日数、押し出された件数）を確かめると、見直す場所の見当がつきます。</p>
+<h2 id="c7-7">開始固定日が矛盾しているとき</h2>
+<p>開始固定日を設定したタスクは、ほかのタスクより先に、固定した日を確保します。固定した日が次のような無理のある日付でも、<strong>固定した日のまま置き</strong>、オレンジの破線の枠で知らせます。</p>
+<ul>
+<li>先行タスクが終わる前の日付に固定した</li>
+<li>同じ時期に固定したタスクが重なり、チームのライン数を超えた</li>
+</ul>
+<p>上部の赤字とバーにマウスを乗せたときの説明で、どう矛盾しているか（例えば「依存タスクの着手可能日より2日早い」）が分かります。固定した日付が本当に正しいか、先行タスクの日程を早められないか、ライン数が足りているかを見直してください。</p></section><section class="chapter"><h1 id="c8-1">活用例</h1>
+<p>このツールは、計画の規模や、タスクをどこまで細かく分けるか（<strong>粒度</strong>）を問いません。この章では、ゲーム開発を題材に、使い方の異なる2つの例を紹介します。</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>A. 新作タイトルの制作</th>
+<th>B. アップデートの制作</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>規模</td>
+<td>大きい（1年以上、多くのチーム）</td>
+<td>小さい（数週間、少人数）</td>
+</tr>
+<tr>
+<td>粒度</td>
+<td>粗い（1タスク＝数週間〜数か月）</td>
+<td>細かい（1タスク＝数日）</td>
+</tr>
+<tr>
+<td>主な目的</td>
+<td>全体の見通しを立て、関係者と合意する</td>
+<td>進み具合を反映しながら、見通しを更新する</td>
+</tr>
+</tbody>
+</table>
+<h2 id="c8-2">A. 新作タイトルの制作（大きな計画を粗い粒度で）</h2>
+<p>発売までの1年以上にわたる制作を、キャラクター・背景・カットシーンといった制作物ごとに計画します。細かい作業まで並べるのではなく、<strong>工程のまとまり</strong>をタスクにして、全体の見通しを立てることに使います。</p>
+<h3 id="c8-3">1. 作業の流れを型にする</h3>
+<p>「キャラクター制作」「背景制作」「カットシーン制作」のように、制作物の種類ごとにワークフローを作ります。タスクは「モデル制作」「モーション制作」のような工程の単位にし、日数は数週間〜数か月の粒度で見積もります。</p>
+<div class="admonition kikan-note">
+<p class="admonition-title">粗く分けても、日数は「期間」です</p>
+<p>「モデル制作 30日」は、そのキャラクターのモデルが<strong>着手から30営業日で仕上がる</strong>という意味です。粒度を粗くしても、作業量（工数）を見積もっているわけではありません。</p>
+</div>
+<figure>
+<img src="images/ja/workflows_tab.png" alt="キャラクター制作のワークフロー">
+<figcaption>工程の単位で作ったワークフロー「キャラクター制作」</figcaption>
+</figure>
+
+<h3 id="c8-4">2. 制作物をジョブとして並べる</h3>
+<p>主人公・ヒロイン・魔王…、始まりの村・王都…のように、制作物ごとにジョブを作り、それぞれをどのマイルストーン（アルファ版・ベータ版など）までに仕上げるかと、優先度を決めます。似た制作物は「複製」を使うと早く作れます。カットシーンが登場キャラクターのモデルを待つ、といった制作物どうしの待ち合わせは、依存テンプレートと依存先ジョブで設定します。</p>
+<h3 id="c8-5">3. どのチームが、いつ、どれだけ混み合うかを見る</h3>
+<p>プロジェクト分析タブの「チーム」で、各チームが同時に抱える作業の本数を週ごとに確かめます。</p>
+<figure>
+<img src="images/ja/analysis_team.png" alt="チームごとの同時タスク数">
+<figcaption>チームごとの同時タスク数の推移</figcaption>
+</figure>
+
+<p>計画の初めは、チームのライン数を「<strong>指定なし</strong>」にしておくのがおすすめです。すると、グラフのピークから「この計画どおりに進めるには、各チームが同時に何本の作業を進められる必要があるか」が読み取れます。そのうえで、実際にはそこまで並行できないチームにだけ、ライン数の上限を設定します。</p>
+<div class="admonition lines-note">
+<p class="admonition-title">ピークの本数は人数ではありません</p>
+<p>ピークが「4本」でも、4人必要という意味ではありません。同時に4つの作業を並行して進められる体制が要る、という意味です。実際に何人でどう分担するかは、チームの実情に合わせて判断してください。</p>
+</div>
+<h3 id="c8-6">4. 締切に間に合わない作業を見直す</h3>
+<p>ライン数の上限を入れると、締切に間に合わない作業が出てくることがあります。ガントチャートで赤い太枠のタスクを探し、優先度・ライン数・日数・締切のどれを見直すかを検討します（見直し方は「日程の決まり方」の章）。</p>
+<figure>
+<img src="images/ja/gantt_tab.png" alt="新作タイトルのガントチャート">
+<figcaption>新作タイトルのガントチャート。体験版のためにアルファ版へ前倒しした「魔王城」が間に合っていません</figcaption>
+</figure>
+
+<p>例えば、この計画では「魔王城」をアルファ版に間に合わせようとして間に合っていません。「魔王城」の優先度を上げるか、背景モデルチームのライン数を増やせるか、体験版に入れる範囲を見直すか、といった選択肢を、関係者と一緒に比べられます。条件を変えるたびに日程がすぐに組み直されるので、その場で試しながら話し合えます。</p>
+<h3 id="c8-7">5. 合意したら確定し、節目ごとに見直す</h3>
+<p>関係者と合意できたら、計画を確定します。その後は、アルファ版・ベータ版といったマイルストーンの節目や、月に一度などの区切りで計画を振り返ります。変更が広い範囲に及ぶときは全面再計画で組み直し、改めて合意してから確定します（「計画の確定と再計画」の章）。</p>
+<h2 id="c8-8">B. アップデートの制作（小さな計画を細かい粒度で）</h2>
+<p>配信中のゲームの冬のアップデートで、新キャラクター・新ステージなど数件の追加コンテンツを、数週間で制作する計画です。タスクを数日単位に細かく分け、<strong>実際の進み具合を反映しながら、配信までの見通しを更新する</strong>ことに使います。</p>
+<h3 id="c8-9">1. 数日単位で計画を立てて確定する</h3>
+<p>「仕様作成 3日 → アート制作 8日 → 実装 5日 → 調整 3日 → テスト 4日」のように、数日単位のタスクで作業の流れを作ります。各コンテンツをジョブにし、配信日などの締切を決めて日程を組み立て、チームで合意したら確定します。</p>
+<figure>
+<div class="annotated">
+<img src="images/ja/update_plan_gantt.png" alt="アップデートの計画">
+<span class="pin" style="left:29.6%;top:55.3%">1</span>
+</div>
+<figcaption>確定したアップデートの計画</figcaption>
+</figure>
+
+<p><span class="pinref">1</span> の「イベントクエスト」の仕様作成は、担当プランナーが別の案件を終えてから着手する日が決まっているので、開始固定日を設定しています。</p>
+<h3 id="c8-10">2. 定例のミーティングで状態を記録する</h3>
+<p>週に一度などの定例のミーティングで、各タスクの状態（未着手・進行中・完了）を記録します。状態を記録しても、確定した日程はそのままです。</p>
+<figure>
+<img src="images/ja/update_plan_jobs.png" alt="状態を記録したジョブ作成タブ">
+<figcaption>新キャラクターの状態。仕様作成とデータ作成が完了、アート制作が進行中です</figcaption>
+</figure>
+
+<p>記録した状態は、プロジェクト分析タブの「タスクの状態」や、マイルストーンごとの完了・進行中・未着手の件数で確かめられます。</p>
+<figure>
+<img src="images/ja/update_plan_analysis.png" alt="状態の集計">
+<figcaption>プロジェクト分析タブ。完了3件、進行中2件です</figcaption>
+</figure>
+
+<h3 id="c8-11">3. ずれたら実際に合わせて、見通しを更新する</h3>
+<p>実際に作業を始めた日が予定とずれたタスクは、ガントチャートでバーを動かして、実際の開始日に合わせます。日数の見込みが変わったタスクは、日数を変えます。これらは変更案になるので、後ろのタスクや配信日への影響を確かめられます。</p>
+<ul>
+<li>影響が小さければ、「変更を確定」して新しい見通しとして共有します。</li>
+<li>配信日に間に合わなくなりそうなら、優先度や作業の範囲を見直して、変更案の段階で手を打ちます。</li>
+</ul>
+<p>このように、確定した計画と実際の進み具合を並べて見ながら、配信までの見通しを定期的に更新していきます。</p></section><section class="chapter"><h1 id="c9-1">困ったとき</h1>
+<p>よくある症状と、その対処をまとめます。操作を間違えたときは、まず Ctrl+Z（元に戻す）を試してください。</p>
+<h2 id="c9-2">日程を組めない</h2>
+<h3 id="c9-3">ガントチャートに「スケジューリングできません」と表示される</h3>
+<p>計画に必要な入力が足りていません。表示された項目を入力してください。ガントチャートを表示するには、次のものがそれぞれ1件以上必要です。</p>
+<table>
+<thead>
+<tr>
+<th>必要なもの</th>
+<th>入力する場所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>プロジェクト名、開発開始日</td>
+<td>基本情報設定タブ</td>
+</tr>
+<tr>
+<td>チーム、マイルストーン</td>
+<td>基本情報設定タブ</td>
+</tr>
+<tr>
+<td>タスクを持つワークフロー</td>
+<td>ワークフロー設計タブ</td>
+</tr>
+<tr>
+<td>ジョブ</td>
+<td>ジョブ作成タブ</td>
+</tr>
+</tbody>
+</table>
+<h3 id="c9-4">「循環依存が検出されました」と表示される</h3>
+<p>タスクどうしが、輪になって互いを待っています（A が B を待ち、B が A を待つ、など）。このままでは、どのタスクも始められません。メッセージには、輪になっているタスクが「オープニング / 絵コンテ」のように「ジョブ名 / タスク名」で表示されます。</p>
+<p>ワークフローの中の依存は、輪になるつなぎ方をしようとした時点で止められるので、原因はたいていジョブどうしの依存です。表示されたジョブをジョブ作成タブで選び、「依存先ジョブ」で互いに待ち合っているところを確かめて、不要な方を外してください。</p>
+<h3 id="c9-5">「配置できる日程が見つかりません」と表示される</h3>
+<p>タスクを置ける日がありません。例えば、担当チームのライン数が 0 のまま最後まで変わらない、休業日が続いていて作業できる日が無い、といった場合です。メッセージには、置けなかったタスク（「ジョブ名 / タスク名」）と担当チームが表示されます。そのチームのライン数（変動点を含む）、休業日、タスクの日数を見直してください。</p>
+<h2 id="c9-6">日程が思ったとおりにならない</h2>
+<h3 id="c9-7">タスクが思ったより遅く始まる</h3>
+<p>「配置」が既定の 70% になっていると、タスクは締切寄りに置かれます。もっと早く始める日程を見たいときは、ガントチャートタブの上部の「配置」を「最速」寄りに調整してください（「日程の決まり方」の章の「配置」）。</p>
+<p>ほかに、次のような理由も考えられます。</p>
+<ul>
+<li>先行タスクがまだ終わっていない（依存）</li>
+<li>担当チームのラインが、ほかのタスクで埋まっている（ライン数）</li>
+<li>優先度の高いジョブが先にその時期を取っている（優先度）</li>
+</ul>
+<h3 id="c9-8">優先度を上げたのに早くならない</h3>
+<p>優先度が効くのは、<strong>同じチームのタスクがぶつかったとき</strong>だけです。先行タスクを待っている、別のチームの作業を待っている、といった理由で遅れているタスクは、優先度を上げても早くなりません。ガントチャートで、そのタスクの前にある作業を確かめてください。</p>
+<h3 id="c9-9">ライン数を増やしたのに日程が変わらない</h3>
+<p>そのチームが混み合っていない、または、遅れの原因が別のところ（依存や、別のチーム）にある可能性があります。プロジェクト分析タブの「チーム」で、どのチームが「上限に張り付いた日数」や「押し出された件数」が多いかを確かめてください。</p>
+<h3 id="c9-10">バーの長さが日数より長い</h3>
+<p>日数は営業日で数えるので、土日・祝日・休業日をまたぐと、バーは日数より長く表示されます。これは正常です（「日程の決まり方」の章の「日数は営業日で数えます」）。</p>
+<h3 id="c9-11">締切に間に合わない</h3>
+<p>「日程の決まり方」の章の「締切に間に合わないとき」を参照してください。</p>
+<h3 id="c9-12">条件を変えたのに、ガントチャートの日程が変わらない</h3>
+<p>計画を確定している場合、変更は<strong>変更案</strong>として表示されます。状態帯が橙になっていれば、変更は反映されています。確定の日程として反映するには「変更を確定」を押します（「計画の確定と再計画」の章）。</p>
+<p>また、絞り込みで対象のジョブが隠れていないかも確かめてください。</p>
+<h2 id="c9-13">表示されない・見当たらない</h2>
+<h3 id="c9-14">タスクやジョブがガントチャートに表示されない</h3>
+<ul>
+<li><strong>絞り込み</strong>で隠れていないかを確かめてください。ガントチャートタブ上部の「絞り込み」を開き、各行の「すべて表示」を押し、「ジョブ名で絞り込み」を空にして、「間に合わないジョブのみ表示」をオフにします。</li>
+<li>タスクを<strong>無効</strong>にしていないかを確かめてください。無効にしたタスクはガントチャートに表示されません。ジョブ作成タブのタスク上書きで、「有効」にチェックを入れると元に戻ります。</li>
+</ul>
+<h3 id="c9-15">「確定する」などのボタンが見当たらない</h3>
+<p>計画の確定や変更の操作ボタンは、<strong>ガントチャートタブを開いているときだけ</strong>状態帯に表示されます。</p>
+<h3 id="c9-16">「選択した変更を確定」が押せない</h3>
+<p>ガントチャートで、確定していない変更があるタスクを選んでから押してください。選んだタスクに変更が無いときは押せません。</p>
+<h3 id="c9-17">「確定していない計画は全面再計画できません」と表示される</h3>
+<p>全面再計画は、一度確定した計画を組み直す機能です。まだ確定していない計画は、条件を変えるだけで日程が組み直されます。</p>
+<h2 id="c9-18">追加・削除できない</h2>
+<h3 id="c9-19">チームを削除できない</h3>
+<p>タスクの担当になっているチームは削除できません。ワークフロー設計タブやジョブ作成タブで、そのチームを担当にしているタスクを別のチームに変えてから削除してください。</p>
+<h3 id="c9-20">ワークフローを削除できない</h3>
+<p>ジョブで使われているワークフローは削除できません。そのワークフローを使うジョブを削除するか、別のワークフローに変えてから削除してください。</p>
+<h3 id="c9-21">変動点の行を削除できない</h3>
+<p>チームのすぐ下の行（開発開始日の行）は、開始時点のライン数なので削除できません。値を変えることはできます。</p>
+<h3 id="c9-22">自動で作られたタスク対応を削除できない</h3>
+<p>依存テンプレートから自動で作られたタスク対応は、個別には削除できません。不要なときは「有効」のチェックを外してください。依存そのものが不要なら、「－依存先ジョブ」でジョブどうしの依存を外します。</p>
+<h3 id="c9-23">「既に使用されています」と表示される</h3>
+<p>チーム・マイルストーン・ワークフロー・ジョブの名前は、それぞれ重ならないようにする必要があります。タスクの名前は、同じワークフローの中で重ならないようにします。別の名前にしてください。</p>
+<h3 id="c9-24">依存をつなげない</h3>
+<ul>
+<li>輪になるつなぎ方（A → B → A など）はできません。</li>
+<li>同じ依存を二重につなぐことはできません。</li>
+<li>依存テンプレートも、ワークフロー同士が輪になって待ち合う登録はできません。</li>
+</ul>
+<h2 id="c9-25">ファイルと設定</h2>
+<h3 id="c9-26">保存したはずの変更が残っていない</h3>
+<p>入力した内容は、<strong>保存するまでファイルに書き込まれません</strong>。タイトルのファイル名の前に <code>*</code> が付いているときは、保存していない変更があります。Ctrl+S で保存してください。</p>
+<h3 id="c9-27">保存できない</h3>
+<p>保存先のフォルダに書き込めるか（権限）、ディスクの空きが足りているかを確かめてください。保存に失敗しても、それまでに保存してあったファイルの内容は失われません。「名前を付けて保存」で、別の場所に保存することもできます。</p>
+<h3 id="c9-28">元に戻す（Ctrl+Z）で戻せない</h3>
+<ul>
+<li>別のプロジェクトファイルを開いたり、新しく作ったりすると、それまでの操作の履歴は消えます。</li>
+<li>操作の履歴が多くなると、古いものから消えます。消えるまでの量は、オプション設定の「Undoに使うメモリの上限」で変えられます。</li>
+</ul>
+<h3 id="c9-29">表示言語が切り替わらない</h3>
+<p>表示言語は、オプション設定で選んだ後、<strong>ツールを起動し直すと</strong>切り替わります。</p></section><section class="chapter"><h1 id="c10-1">付録</h1>
+<h2 id="c10-2">A. 元に戻す・やり直す</h2>
+<p>入力・削除・並べ替え・ガントチャートでの調整・計画の確定など、画面での編集はすべて元に戻せます。</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>メニュー</th>
+<th>ショートカット</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>元に戻す</td>
+<td>編集 → 元に戻す</td>
+<td>Ctrl+Z</td>
+</tr>
+<tr>
+<td>やり直す（元に戻した操作をもう一度行う）</td>
+<td>編集 → やり直す</td>
+<td>Ctrl+Y</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>1回の操作は、まとめて1回で元に戻ります（複数のタスクをまとめて削除した場合なども1回）。</li>
+<li>元に戻すと、その操作をしたときに開いていたタブや、選んでいた行・タスクも一緒に戻ります。</li>
+<li>別のプロジェクトファイルを開いたり、新しく作ったりすると、それまでの履歴は消えます。</li>
+<li>履歴が多くなると、古いものから消えます。履歴に使うメモリの量は、オプション設定の「Undoに使うメモリの上限」で変えられます。</li>
+<li>オプション設定の変更は、プロジェクトの内容ではないので、元に戻す対象になりません。</li>
+</ul>
+<h2 id="c10-3">B. 操作の一覧</h2>
+<h3 id="c10-4">キーボード</h3>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>キー</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>上書き保存</td>
+<td>Ctrl+S</td>
+</tr>
+<tr>
+<td>名前を付けて保存</td>
+<td>Ctrl+Shift+S</td>
+</tr>
+<tr>
+<td>元に戻す</td>
+<td>Ctrl+Z</td>
+</tr>
+<tr>
+<td>やり直す</td>
+<td>Ctrl+Y</td>
+</tr>
+</tbody>
+</table>
+<h3 id="c10-5">ワークフロー設計（ノードビュー）</h3>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>やり方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>タスクを追加する</td>
+<td>何もないところを右クリック →「タスクを追加」</td>
+</tr>
+<tr>
+<td>依存テンプレートを追加する</td>
+<td>何もないところを右クリック →「依存テンプレートを追加」</td>
+</tr>
+<tr>
+<td>タスク・依存テンプレートを変える</td>
+<td>ダブルクリック（または右クリック →「編集」）</td>
+</tr>
+<tr>
+<td>依存をつなぐ</td>
+<td>ノード右端の丸から、次のノードへドラッグ</td>
+</tr>
+<tr>
+<td>依存の種類・ラグを変える</td>
+<td>矢印をダブルクリック</td>
+</tr>
+<tr>
+<td>選んだものを削除する</td>
+<td>Delete キー（または右クリック →「削除」）</td>
+</tr>
+<tr>
+<td>選ぶ</td>
+<td>クリック（Ctrl または Shift を押しながらで追加・外す）</td>
+</tr>
+<tr>
+<td>拡大・縮小</td>
+<td>マウスホイール</td>
+</tr>
+<tr>
+<td>表示位置を動かす</td>
+<td>何もないところをドラッグ</td>
+</tr>
+<tr>
+<td>全体を表示</td>
+<td><code>A</code> キー</td>
+</tr>
+<tr>
+<td>選んだノードに合わせて拡大</td>
+<td><code>F</code> キー</td>
+</tr>
+</tbody>
+</table>
+<h3 id="c10-6">ガントチャート</h3>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>やり方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>タスクを選ぶ</td>
+<td>クリック（Ctrl または Shift を押しながらで追加）</td>
+</tr>
+<tr>
+<td>範囲で選ぶ</td>
+<td>何もないところからドラッグ</td>
+</tr>
+<tr>
+<td>ジョブのタスクをすべて選ぶ</td>
+<td>左端のジョブ名をクリック（Ctrl を押しながらで追加・外す）</td>
+</tr>
+<tr>
+<td>すべてのタスクを選ぶ</td>
+<td><code>Ctrl+A</code></td>
+</tr>
+<tr>
+<td>選択を外す</td>
+<td><code>Esc</code> キー</td>
+</tr>
+<tr>
+<td>開始日を動かす</td>
+<td>Shift を押しながらバーをドラッグ（キーはオプションで変えられます。離す前に <code>Esc</code> で取りやめ）</td>
+</tr>
+<tr>
+<td>日数を変える</td>
+<td>Shift を押しながらバーの右端をドラッグ</td>
+</tr>
+<tr>
+<td>右の編集欄で編集する</td>
+<td>バーをダブルクリック（または右クリック →「編集」）。バーを選ぶだけでも、右の欄に編集項目が出ます</td>
+</tr>
+<tr>
+<td>開始日の固定・解除、状態、チーム、無効にする</td>
+<td>右クリック</td>
+</tr>
+<tr>
+<td>拡大・縮小</td>
+<td>Ctrl を押しながらマウスホイール（マウスのある位置が中心）。上部の「表示」のボタンでも切り替えられます</td>
+</tr>
+<tr>
+<td>表示位置を動かす</td>
+<td>マウスの中ボタンを押したままドラッグ（ふつうのホイールで縦、横に倒すと横に動きます）</td>
+</tr>
+<tr>
+<td>全体を表示</td>
+<td><code>A</code> キー</td>
+</tr>
+<tr>
+<td>選んだタスクに合わせて拡大</td>
+<td><code>F</code> キー</td>
+</tr>
+</tbody>
+</table>
+<h3 id="c10-7">表の入力欄</h3>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>やり方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>開始固定日を外す</td>
+<td>開始固定日の欄で Delete キー</td>
+</tr>
+<tr>
+<td>名前を変える（ワークフロー）</td>
+<td>一覧の名前をダブルクリック</td>
+</tr>
+<tr>
+<td>名前を変える（チーム・マイルストーン・ジョブなど）</td>
+<td>表の名前の欄に直接入力</td>
+</tr>
+<tr>
+<td>並べ替える（ジョブの一覧など）</td>
+<td>列の見出しをクリック（もう一度押すと逆順）</td>
+</tr>
+</tbody>
+</table>
+<h2 id="c10-8">C. 用語集</h2>
+<p>このガイドに出てくる言葉の意味をまとめます。</p>
+<h3 id="c10-9">計画の組み立て</h3>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>プロジェクト</td>
+<td>計画全体の単位。1つのプロジェクトを1つのファイル（<code>.pschedule</code>）に保存します</td>
+</tr>
+<tr>
+<td>開発開始日</td>
+<td>プロジェクトの開始日。これより前には作業を置きません</td>
+</tr>
+<tr>
+<td>マイルストーン</td>
+<td>締切。名前と締切日を持ちます</td>
+</tr>
+<tr>
+<td>チーム</td>
+<td>作業を受け持つ単位。部署・個人・協力会社など、自由に決められます</td>
+</tr>
+<tr>
+<td>ライン数</td>
+<td>チームが同時に並行して進められる作業の本数。人数ではありません</td>
+</tr>
+<tr>
+<td>変動点</td>
+<td>チームのライン数が途中で変わる日</td>
+</tr>
+<tr>
+<td>休業日</td>
+<td>作業をしない日。土日・祝日は登録しなくても休みとして扱います</td>
+</tr>
+<tr>
+<td>営業日</td>
+<td>作業をする日。日数は営業日で数えます</td>
+</tr>
+<tr>
+<td>ワークフロー</td>
+<td>作業の流れの型。繰り返し現れる仕事の進め方を1回だけ作っておきます</td>
+</tr>
+<tr>
+<td>タスク</td>
+<td>ワークフローの中の1つの作業。担当チームと日数（期間）を持ちます</td>
+</tr>
+<tr>
+<td>日数（所要日数）</td>
+<td>タスクが着手してから仕上がるまでの期間（営業日）。工数ではありません</td>
+</tr>
+<tr>
+<td>依存</td>
+<td>タスクの前後関係。先に終わるべきタスクが<strong>先行タスク</strong>、その後に始めるタスクが<strong>後続タスク</strong>です</td>
+</tr>
+<tr>
+<td>ラグ</td>
+<td>依存の間に空ける営業日数。マイナスにすると、その分だけ早く始められます</td>
+</tr>
+<tr>
+<td>依存テンプレート</td>
+<td>ワークフローの組み合わせごとに決めておく、「どのタスクがどのタスクを待つか」のルール</td>
+</tr>
+<tr>
+<td>ジョブ</td>
+<td>ワークフローの型から作る実際の仕事</td>
+</tr>
+<tr>
+<td>優先度</td>
+<td>作業がぶつかったときの順番。数値が小さいほど先になります</td>
+</tr>
+<tr>
+<td>タグ</td>
+<td>ジョブやタスクに付ける自由な目印。絞り込みに使います</td>
+</tr>
+<tr>
+<td>タスク上書き</td>
+<td>ジョブごとに、型から日数・チーム・締切などを変える設定</td>
+</tr>
+<tr>
+<td>有効・無効</td>
+<td>そのジョブでタスクを行うかどうか。無効にしたタスクは日程に入りません</td>
+</tr>
+<tr>
+<td>開始固定日</td>
+<td>始める日が決まっているタスクの開始日。ほかの決まりより優先してその日に置きます</td>
+</tr>
+<tr>
+<td>状態</td>
+<td>タスクの進み具合の記録（未着手・進行中・完了）</td>
+</tr>
+<tr>
+<td>依存先ジョブ</td>
+<td>そのジョブが待つ、ほかのジョブ</td>
+</tr>
+<tr>
+<td>タスク対応</td>
+<td>依存先ジョブのどのタスクを、このジョブのどのタスクが待つかの組み合わせ</td>
+</tr>
+</tbody>
+</table>
+<h3 id="c10-10">日程と計画の状態</h3>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>期間</td>
+<td>着手から完了までにかかる日数。このツールが扱う日数は、すべて期間です</td>
+</tr>
+<tr>
+<td>工数</td>
+<td>作業にかかる手間の量（人日などで数えるもの）。このツールでは扱いません</td>
+</tr>
+<tr>
+<td>ガントチャート</td>
+<td>日程を横長の四角（バー）で表した図</td>
+</tr>
+<tr>
+<td>配置</td>
+<td>タスクを「最速」から「ギリギリ」までのどこを基準に置くかの設定</td>
+</tr>
+<tr>
+<td>締切超過</td>
+<td>タスクがマイルストーンの締切に間に合わないこと</td>
+</tr>
+<tr>
+<td>状態帯</td>
+<td>画面上部の帯。計画が未確定・確定済み・変更案のどれかを示します</td>
+</tr>
+<tr>
+<td>確定</td>
+<td>合意した日程を保存すること。確定した日程は、変更を確定するまで変わりません</td>
+</tr>
+<tr>
+<td>変更案</td>
+<td>確定の後に、日程に関わる変更を当てはめた、まだ合意していない日程</td>
+</tr>
+<tr>
+<td>全面再計画</td>
+<td>未着手のタスクを、基準日以降に全体として組み直すこと</td>
+</tr>
+<tr>
+<td>基準日</td>
+<td>全面再計画で、新しい計画が始まる日</td>
+</tr>
+<tr>
+<td>未確定に戻す</td>
+<td>確定をやめて、確定する前と同じように日程を組み直せる状態に戻すこと</td>
+</tr>
+</tbody>
+</table></section>
+</body></html>

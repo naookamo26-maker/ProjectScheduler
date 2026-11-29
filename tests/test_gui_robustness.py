@@ -365,18 +365,3 @@ def test_date_inputs_cannot_go_past_the_supported_limit(qapp, window):
     dialog = ReplanDialog(window.db)
     assert dialog.date_edit.maximumDate().toString("yyyy-MM-dd") == limit
     dialog.deleteLater()
-
-
-# -- ファイルメニュー -------------------------------------------------------------------------
-
-
-def test_generate_gantt_reports_unexpected_errors(qapp, window, tmp_path):
-    """回帰テスト: 「ガントチャートを生成」は SchedulingError しか捕まえておらず、想定外の
-    例外（扱えない日付での OverflowError 等）では何も表示されずに終わっていた。"""
-    with patch("gui.main.validate_for_generation", return_value=[]), \
-            patch.object(window, "_ask_output_dir", return_value=str(tmp_path)), \
-            patch("gui.main.generate_gantt", side_effect=OverflowError("boom")), \
-            patch("gui.main.QMessageBox.critical") as critical:
-        window.on_generate_gantt()
-    assert critical.call_count == 1
-    assert "boom" in critical.call_args[0][2]

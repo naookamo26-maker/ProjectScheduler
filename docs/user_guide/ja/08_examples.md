@@ -88,7 +88,7 @@
 <figure>
 <div class="annotated">
 <img src="images/update_plan_gantt.png" alt="アップデートの計画">
-<span class="pin" style="left:26.8%;top:67%">1</span>
+<span class="pin" style="left:29.6%;top:55.3%">1</span>
 </div>
 <figcaption>確定したアップデートの計画</figcaption>
 </figure>

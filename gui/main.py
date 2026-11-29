@@ -19,8 +19,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
-    QSizePolicy,
-    QSpacerItem,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -30,14 +28,7 @@ from app_version import APP_VERSION
 from gui.app_settings import AppSettings
 from i18n import N_, current_language, set_language, tr
 from gui.db import ProjectDatabase
-from gui.gantt_generator import (
-    PLAN_OUTPUT_CONFIRMED,
-    PLAN_OUTPUT_DRAFT,
-    generate_gantt,
-    validate_for_generation,
-)
 from gui.plan_actions import confirmed_rows_from_result
-from gui.plan_confirmation import DRAFT, PlanState
 from gui.options_dialog import OptionsDialog
 from gui.plan_band import PlanStatusBand
 from gui.schedule_cache import ScheduleCache
@@ -48,7 +39,6 @@ from gui.tab_jobs import JobsTab
 from gui.tab_workflows import WorkflowsTab
 from gui.undo_manager import UndoManager
 from gui.widgets_common import ElidedLabel
-from project_scheduler import SchedulingError
 
 FILE_FILTER = "Project Scheduler Files (*.pschedule);;All Files (*)"
 DEFAULT_SUFFIX = "pschedule"
@@ -256,7 +246,6 @@ class MainWindow(QMainWindow):
 
         self.tabs.setEnabled(True)
         self._plan_band_timer.start()
-        self.generate_action.setEnabled(True)
         self.save_action.setEnabled(True)
         self.save_as_action.setEnabled(True)
 
@@ -305,13 +294,6 @@ class MainWindow(QMainWindow):
         self.save_as_action.triggered.connect(self.on_save_as)
         self.save_as_action.setEnabled(False)
         file_menu.addAction(self.save_as_action)
-
-        file_menu.addSeparator()
-
-        self.generate_action = QAction(tr("ガントチャートを生成(&G)..."), self)
-        self.generate_action.triggered.connect(self.on_generate_gantt)
-        self.generate_action.setEnabled(False)
-        file_menu.addAction(self.generate_action)
 
         file_menu.addSeparator()
 
@@ -464,90 +446,6 @@ class MainWindow(QMainWindow):
         if reply == QMessageBox.Discard:
             return True
         return False
-
-    def on_generate_gantt(self):
-        if self.db is None:
-            return
-        errors = validate_for_generation(self.db)
-        if errors:
-            QMessageBox.warning(
-                self, tr("生成できません"),
-                tr("以下を解決してから再度お試しください:\n\n- ") + "\n- ".join(errors),
-            )
-            return
-
-        plan_output = PLAN_OUTPUT_DRAFT
-        if PlanState(self.db).status == DRAFT:
-            # 変更案の最中だけ、どちらの日程を出力するかを選ぶ（§8-9）
-            plan_output = self._ask_plan_output()
-            if plan_output is None:
-                return
-
-        default_dir = str(Path(self.db.path).resolve().parent) if self.db.path else str(Path.home())
-        out_dir = self._ask_output_dir(default_dir)
-        if not out_dir:
-            return
-
-        html_path = str(Path(out_dir) / "schedule_gantt.html")
-        try:
-            result_df = generate_gantt(
-                self.db, plotly_output_path=html_path, plan_output=plan_output, verbose=False,
-            )
-        except SchedulingError as e:
-            QMessageBox.critical(self, tr("生成に失敗しました"), str(e))
-            return
-        except Exception as e:  # noqa: BLE001 - 想定外でも黙って失敗させない
-            # スロット内の例外はQtが握りつぶすため、捕まえないと何も表示されずに
-            # 終わってしまう（ガントチャートタブは同じ場合に「予期しないエラー」を出す）。
-            QMessageBox.critical(self, tr("生成に失敗しました"), tr("予期しないエラー: {e}", e=e))
-            return
-
-        message = tr("ガントチャートを書き出しました:\n\n{html_path}", html_path=html_path)
-        overruns = result_df[result_df["Deadline_Overrun_Days"] > 0]
-        if not overruns.empty:
-            # 締切超過は例外ではなく結果として返るため、ここで明示しないと
-            # 「生成完了」だけを見て見過ごされてしまう。
-            worst = int(overruns["Deadline_Overrun_Days"].max())
-            message += tr(
-                "\n\n※ マイルストーンの締切に間に合わないタスクが{n}件あります（最大{worst}日超過）。"
-                "該当タスクはチャート上で赤く太い枠線で表示しています。",
-                n=len(overruns), worst=worst,
-            )
-        broken = result_df[result_df["Constraint_Violation"] != ""]
-        if not broken.empty:
-            # 開始固定日の矛盾も締切超過と同じく結果として返る（例外にしない）。
-            message += tr(
-                "\n\n※ 開始固定日どおりに配置できないタスクが{n}件あります（例: {task} — {violation}）。",
-                n=len(broken), task=broken.iloc[0]["Task_Name"],
-                violation=broken.iloc[0]["Constraint_Violation"],
-            )
-        QMessageBox.information(self, tr("生成完了"), message)
-
-    def _ask_plan_output(self):
-        """変更案の最中にHTMLを出力するとき、確定した日程と変更案のどちらを出すかを
-        尋ねる（キャンセルなら None。テストで差し替える）。"""
-        box = QMessageBox(QMessageBox.Question, tr("ガントチャートを生成"),
-                          tr("どちらの日程を出力しますか？"), parent=self)
-        box.setInformativeText(tr("出力したファイルの見出しに、どちらの日程かを書き添えます。"))
-        draft = box.addButton(tr("変更案"), QMessageBox.AcceptRole)
-        confirmed = box.addButton(tr("確定した日程"), QMessageBox.AcceptRole)
-        box.addButton(tr("キャンセル"), QMessageBox.RejectRole)
-        box.setDefaultButton(draft)
-        # QMessageBox は幅が狭く、説明文が途中で折り返されるので広げる
-        layout = box.layout()
-        layout.addItem(QSpacerItem(440, 0, QSizePolicy.Minimum, QSizePolicy.Expanding),
-                       layout.rowCount(), 0, 1, layout.columnCount())
-        box.exec()
-        clicked = box.clickedButton()
-        if clicked is draft:
-            return PLAN_OUTPUT_DRAFT
-        if clicked is confirmed:
-            return PLAN_OUTPUT_CONFIRMED
-        return None
-
-    def _ask_output_dir(self, default_dir):
-        """出力先フォルダを選ばせる（テストで差し替える）。"""
-        return QFileDialog.getExistingDirectory(self, tr("ガントチャートの出力先フォルダ"), default_dir)
 
     def _open_database(self, db):
         # 旧DBを閉じるのは、旧タブを差し替え終えた後にする。タブの差し替えでは

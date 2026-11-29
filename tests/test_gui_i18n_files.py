@@ -6,7 +6,7 @@
 FS／SS 等）を保存しているので、表示言語に依存しないはず。ここでは各言語で
 画面から既定の名前でジョブを足し、その言語の名前でデータを作り、計画を確定して
 保存したファイルを、他のすべての言語で開き直して、確定の状態・計算・編集・Undo・
-保存・HTML出力が通ることを確かめる。
+保存が通ることを確かめる。
 """
 
 import contextlib
@@ -90,7 +90,6 @@ def _create_in(language, path, qapp):
 
 @pytest.mark.parametrize("created_in", LANGUAGES)
 def test_files_created_in_one_language_work_in_every_language(qapp_i18n, tmp_path, created_in):
-    from gui.gantt_generator import generate_gantt
     from gui.plan_confirmation import CONFIRMED, DRAFT
 
     path = tmp_path / f"{created_in}.pschedule"
@@ -119,11 +118,6 @@ def test_files_created_in_one_language_work_in_every_language(qapp_i18n, tmp_pat
             # 状態（進捗）は値で保存されているので、どの言語で開いても「完了」
             done = [r for r in db.list_all_job_task_overrides() if r["status"] == "done"]
             assert len(done) == 1
-            # HTML はその表示言語で出力できる
-            html = tmp_path / f"{created_in}_{opened_in}.html"
-            with contextlib.redirect_stdout(io.StringIO()):
-                generate_gantt(db, plotly_output_path=str(html), verbose=False)
-            assert team_name in html.read_text(encoding="utf-8")
             # 別の言語で開いたまま保存しても壊れない
             db.save()
         finally:

@@ -1,0 +1,958 @@
+// ガントチャートの描画（Canvas）。試作（prototype/webview_jobs/web/gantt.js）を土台にした部品で、
+// Preact には依存しない。タスクは列ごとの配列で受け取り、見えている行・期間だけを描く
+// （16230タスクでも1回の描画は数ミリ秒）。
+//
+//   const g = createGantt(host, { onSelect, onMove, onResize, onBodyPressed, onContextMenu, getModifier })
+//   g.load(payload)            // webapp/gantt.py の gantt_view の payload
+//   g.setRows([ジョブの番号…]) // 表示するジョブと、その並び
+//   g.select(i) / g.setSelection([i…]) / g.fit() / g.setZoom(px/日) / g.setArrows("none"|"selected"|"all")
+//
+// 編集は、この部品が決めた結果（動かす営業日数・新しい終了日）を onMove / onResize で知らせるだけで、
+// 書き込みは呼び出し側（webapp/gantt.py の gantt_move / gantt_resize）が行う。
+//
+// 色は CSS 変数（style.css の --g-*）から読む。ライト／ダークの切り替えで読み直す。
+import { tr } from "./i18n.js";
+
+const NAME_W = 230;   // 左のジョブ名の列
+const HEAD_H = 58;    // 上の日付・マイルストーンの帯
+const LANE = 22, BAR = 16, PAD = 5;
+const DAY = 86400000;
+const FONT = "'Segoe UI', 'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP', sans-serif";
+const MIN_PPD = 0.15, MAX_PPD = 60;
+const EMPTY = new Set();
+
+export function createGantt(host, {
+  onSelect = () => {}, onMove = () => {}, onResize = () => {}, onBodyPressed = () => {}, onContextMenu = () => {}, onOpen = () => {}, getModifier = () => "shift",
+} = {}) {
+  host.innerHTML = '<div class="gscroll"><div class="gspacer"></div></div><canvas class="gcanvas"></canvas><div class="gtip" hidden></div>';
+  const sc = host.querySelector(".gscroll");
+  const spacer = host.querySelector(".gspacer");
+  const cv = host.querySelector(".gcanvas");
+  const tip = host.querySelector(".gtip");
+  const ctx = cv.getContext("2d");
+
+  let G = null;       // 読み込んだデータ（列ごとの配列と、ジョブごとの集計）
+  let C = {};         // 色
+  let cw = 0, ch = 0, dpr = 1;
+  const view = {
+    d0: 0, d1: 0, ppd: 3, rows: [], rowTop: new Float64Array(1), jobRow: null, contentH: 0,
+    selection: new Set(), primary: -1, hover: -1, arrows: "selected", focusTeams: new Set(), pan: null,
+    drag: null, band: null, highlight: new Set(), modDown: false,
+    label: { name: true, days: true, slack: false, period: false, team: false, milestone: false, dayCount: "work" },
+  };
+  let raf = 0;
+  const textCache = new Map();
+
+  // ---- 色 -------------------------------------------------------------------------------
+  function readColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (n) => cs.getPropertyValue(n).trim();
+    C = {
+      surface: v("--surface"), surface2: v("--surface-2"), border: v("--border"), text: v("--text"),
+      muted: v("--text-muted"), accent: v("--accent"), danger: v("--danger"),
+      rowAlt: v("--g-row-alt"), weekend: v("--g-weekend"), grid: v("--g-grid"), gridStrong: v("--g-grid-strong"),
+      ms: v("--g-milestone"), today: v("--g-today"), barText: v("--g-bar-text"), arrow: v("--g-arrow"),
+      rowSel: v("--g-row-sel"),
+    };
+  }
+
+  // ---- 日付 -----------------------------------------------------------------------------
+  let origin = 0;
+  const dateOf = (d) => new Date(origin + d * DAY);
+  const iso = (d) => dateOf(d).toISOString().slice(0, 10);
+
+  // ---- データ ---------------------------------------------------------------------------
+  function load(data) {
+    const t = data.tasks;
+    const n = t.s.length;
+    origin = Date.parse(`${data.origin}T00:00:00Z`);
+    const g = {
+      data, n,
+      S: Int32Array.from(t.s), E: Int32Array.from(t.e), ES: Int32Array.from(t.es), T: Int16Array.from(t.t),
+      J: Int32Array.from(t.j), O: Int32Array.from(t.o), ST: Int8Array.from(t.st), P: Int8Array.from(t.p),
+      M: Int16Array.from(t.m), V: Int8Array.from(t.v),
+      // 確定した日程（計画が確定済み／変更案のときだけ。-1000000 は確定行が無い＝未確定のタスク）
+      CS: data.plan_on && t.cs ? Int32Array.from(t.cs) : null, CE: data.plan_on && t.ce ? Int32Array.from(t.ce) : null,
+      byJob: Array.from({ length: data.jobs.length }, () => []),
+      lane: new Int16Array(n), keyIndex: new Map(), holidays: new Set(data.holidays),
+      teamHolidays: new Map(Object.entries(data.team_holidays || {}).map(([k, v]) => [Number(k), new Set(v)])),
+    };
+    for (let i = 0; i < n; i++) g.byJob[g.J[i]].push(i);
+    for (let i = 0; i < n; i++) g.keyIndex.set(`${data.jobs[g.J[i]].key}|${t.k[i]}`, i);
+    const nj = data.jobs.length;
+    g.jobLanes = new Int16Array(nj); g.jobStart = new Int32Array(nj); g.jobEnd = new Int32Array(nj);
+    g.jobLate = new Int32Array(nj); // 絞り込みに関わらない、ジョブ全体の事実（締切を何日過ぎるか）
+    g.vis = new Uint8Array(n).fill(1);
+    let d0 = 0; let d1 = 0;
+    for (let j = 0; j < nj; j++) {
+      g.byJob[j].sort((a, b) => g.S[a] - g.S[b] || g.E[a] - g.E[b]);
+      let late = 0;
+      for (const i of g.byJob[j]) { late = Math.max(late, g.O[i]); d0 = Math.min(d0, g.S[i]); d1 = Math.max(d1, g.E[i]); }
+      g.jobLate[j] = late;
+    }
+    for (const m of data.milestones) d1 = Math.max(d1, m.day);
+    view.d0 = d0 - 14; view.d1 = d1 + 30;
+    // 依存（前→後）
+    g.preds = Array.from({ length: n }, () => []);
+    g.succs = Array.from({ length: n }, () => []);
+    // ドラッグ中の注意書き用の先行タスク（確実に言えるものだけ）
+    g.hintPreds = Array.from({ length: n }, () => []);
+    const hs = data.hints || [];
+    for (let k = 0; k < hs.length; k += 3) g.hintPreds[hs[k]].push([hs[k + 1], hs[k + 2] === 1]);
+    const ed = data.edges;
+    for (let k = 0; k < ed.length; k += 3) {
+      g.succs[ed[k]].push([ed[k + 1], ed[k + 2]]); g.preds[ed[k + 1]].push([ed[k], ed[k + 2]]);
+    }
+    G = g;
+    textCache.clear();
+    view.selection = new Set(); view.primary = -1; view.hover = -1; view.drag = null; view.band = null;
+    resizeSpacer();
+  }
+
+  // 表示するジョブ（ジョブの番号の並び）と、表示するタスク（mask: タスクごとに 0/1。省略ならすべて）を決め、
+  // 行の位置を計算する。ジョブの中で重なるタスクは、表示するものだけで段を分ける
+  // （開始順に、空いている最初の段へ）。表示するタスクが無いジョブの行は作らない。
+  function setRows(jobs, mask = null) {
+    if (!G) return;
+    if (mask) G.vis = mask; else G.vis.fill(1);
+    const rows = [];
+    for (const j of jobs) {
+      const ends = []; let mn = 1e9; let mx = -1e9; let any = false;
+      for (const i of G.byJob[j]) {
+        if (!G.vis[i]) continue;
+        any = true;
+        let l = ends.findIndex((e) => e <= G.S[i]);
+        if (l < 0) { l = ends.length; ends.push(0); }
+        ends[l] = G.E[i]; G.lane[i] = l; mn = Math.min(mn, G.S[i]); mx = Math.max(mx, G.E[i]);
+      }
+      if (!any) continue;
+      G.jobLanes[j] = Math.max(1, ends.length); G.jobStart[j] = mn; G.jobEnd[j] = mx;
+      rows.push(j);
+    }
+    view.rows = rows;
+    view.rowTop = new Float64Array(rows.length + 1);
+    view.jobRow = new Int32Array(G.data.jobs.length).fill(-1);
+    let y = 0;
+    rows.forEach((j, r) => { view.rowTop[r] = y; view.jobRow[j] = r; y += G.jobLanes[j] * LANE + PAD * 2; });
+    view.rowTop[rows.length] = y;
+    view.contentH = y;
+    for (const i of [...view.selection]) if (!G.vis[i]) view.selection.delete(i);
+    if (!view.selection.has(view.primary)) view.primary = view.selection.size ? [...view.selection][0] : -1;
+    resizeSpacer();
+    schedule();
+  }
+
+  function resizeSpacer() {
+    spacer.style.width = `${NAME_W + (view.d1 - view.d0) * view.ppd}px`;
+    spacer.style.height = `${HEAD_H + view.contentH + 12}px`;
+  }
+
+  function rowAt(yc) {
+    let lo = 0; let hi = view.rows.length - 1;
+    if (hi < 0) return -1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (view.rowTop[mid] <= yc) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
+
+  // ---- 描画 -----------------------------------------------------------------------------
+  function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); }
+
+  function fitText(s, w) {
+    const key = `${s}|${w >> 3}`;
+    let r = textCache.get(key);
+    if (r !== undefined) return r;
+    if (ctx.measureText(s).width <= w) r = s;
+    else {
+      let lo = 0; let hi = s.length;
+      while (lo < hi) { const m = (lo + hi + 1) >> 1; if (ctx.measureText(`${s.slice(0, m)}…`).width <= w) lo = m; else hi = m - 1; }
+      r = lo ? `${s.slice(0, lo)}…` : "";
+    }
+    if (textCache.size > 20000) textCache.clear();
+    textCache.set(key, r);
+    return r;
+  }
+
+  // 日の種類: 日曜・祝日・全チーム共通の休業日は "off"（赤）、土曜は "sat"（青）、それ以外は null。祝日の土曜は赤を優先
+  const BAND_SAT = "rgba(66, 133, 244, .10)";
+  const BAND_OFF = "rgba(220, 53, 69, .10)";
+  const dayKind = (d) => { const w = dateOf(d).getUTCDay(); return w === 0 || G.holidays.has(d) ? "off" : w === 6 ? "sat" : null; };
+  const isOffDay = (d) => { const w = dateOf(d).getUTCDay(); return w === 0 || w === 6 || G.holidays.has(d); };
+
+  function draw() {
+    if (!G || cw === 0) return;
+    const W = cw; const H = ch; const sx = sc.scrollLeft; const sy = sc.scrollTop; const ppd = view.ppd;
+    const X = (d) => NAME_W + (d - view.d0) * ppd - sx;
+    const vd0 = Math.floor(view.d0 + sx / ppd) - 1; const vd1 = Math.ceil(view.d0 + (sx + W - NAME_W) / ppd) + 1;
+    const { jobs, teams, milestones } = G.data;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = C.surface; ctx.fillRect(0, 0, W, H);
+
+    const r0 = Math.max(0, rowAt(sy)); const yTop = (r) => HEAD_H + view.rowTop[r] - sy;
+    let r1 = r0; while (r1 < view.rows.length && yTop(r1) < H) r1++;
+    const selJobs = new Set([...view.selection].map((i) => G.J[i]));
+
+    // 本体（日付の帯とジョブ名の列の内側）
+    ctx.save(); ctx.beginPath(); ctx.rect(NAME_W, HEAD_H, W - NAME_W, H - HEAD_H); ctx.clip();
+    for (let r = r0; r < r1; r++) {
+      const h = view.rowTop[r + 1] - view.rowTop[r];
+      if (selJobs.has(view.rows[r])) { ctx.fillStyle = C.rowSel; ctx.fillRect(NAME_W, yTop(r), W, h); }
+      else if (r % 2) { ctx.fillStyle = C.rowAlt; ctx.fillRect(NAME_W, yTop(r), W, h); }
+    }
+    if (ppd >= 5) { // 土曜は薄い水色、日曜・祝日・全チーム共通の休業日は薄い赤の帯（日の区切り線から少し内側に）
+      const inset = Math.min(3, ppd * 0.15);
+      for (let d = vd0; d <= vd1; d++) {
+        const kind = dayKind(d); if (!kind) continue;
+        ctx.fillStyle = kind === "sat" ? BAND_SAT : BAND_OFF;
+        ctx.fillRect(X(d) + inset, HEAD_H, ppd - 2 * inset, H);
+      }
+    }
+    ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath();
+    for (let d = vd0; d <= vd1; d++) { // 月の区切り（拡大したら月曜日も）
+      const dt = dateOf(d);
+      if (dt.getUTCDate() === 1 || (ppd >= 10 && dt.getUTCDay() === 1)) {
+        const x = Math.round(X(d)) + 0.5; ctx.moveTo(x, HEAD_H); ctx.lineTo(x, H);
+      }
+    }
+    ctx.stroke();
+
+    // バー
+    const focus = view.focusTeams.size > 0;
+    ctx.font = `11.5px ${FONT}`; ctx.textBaseline = "middle";
+    const names = G.data.names; const nameCol = G.data.tasks.n;
+    for (let r = r0; r < r1; r++) {
+      const j = view.rows[r]; const base = yTop(r) + PAD + (LANE - BAR) / 2;
+      for (const i of G.byJob[j]) {
+        if (!G.vis[i]) continue;
+        const x1 = X(G.S[i]); const x2 = X(G.E[i]);
+        if (x2 < NAME_W || x1 > W) continue;
+        const y = base + G.lane[i] * LANE; const w = Math.max(2, x2 - x1 - 1);
+        ctx.globalAlpha = (focus && !view.focusTeams.has(G.T[i])) ? 0.15 : (G.ST[i] === 2 ? 0.5 : 1);
+        ctx.fillStyle = teams[G.T[i]].color;
+        ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, 3); ctx.fill();
+        // 締切超過は赤い太枠、固定どおりに置けないものは橙の破線の枠（どちらも内側に白い枠を入れて、塗りと同系色でも埋もれないようにする）。
+        // 強調のないバーの黒い枠線は、小さい（幅か高さが5px未満の）ときは描かない（全体表示で塗りが真っ黒にならないように）
+        if (G.O[i] > 0) {
+          ctx.strokeStyle = C.danger; ctx.lineWidth = 2.4; ctx.stroke();
+          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, 2); ctx.stroke(); ctx.restore();
+        } else if (G.V[i]) {
+          ctx.save(); ctx.strokeStyle = "#e67e22"; ctx.lineWidth = 2.2; ctx.setLineDash([4, 2.5]); ctx.stroke(); ctx.restore();
+          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, 2); ctx.stroke(); ctx.restore();
+        } else if (w >= 5 && BAR >= 5) { ctx.strokeStyle = "rgba(0,0,0,.22)"; ctx.lineWidth = 1; ctx.stroke(); }
+        if (G.CS) drawPlanMark(i, x1, y, w, X);
+        // 状態（進行中・完了）は、バーの右端の灰色の区画に白い記号。小さいバーでは細い帯だけ
+        let textRight = x1 + w;
+        if (G.ST[i] > 0 && w >= 6 && BAR >= 6) {
+          const wide = w >= 32 && BAR >= 10; const bw = wide ? 16 : 4;
+          ctx.fillStyle = "#6e6e6e"; ctx.fillRect(x1 + w - bw, y, bw, BAR); textRight -= bw;
+          if (wide) {
+            ctx.fillStyle = "#fff"; ctx.font = `600 10px ${FONT}`; ctx.textAlign = "center";
+            ctx.fillText(G.ST[i] === 2 ? "✔" : "▶", x1 + w - bw / 2, y + BAR / 2 + 0.5);
+            ctx.textAlign = "left"; ctx.font = `11.5px ${FONT}`;
+          }
+        }
+        // 開始日を固定したタスクは、左上に小さなピン（赤い丸の頭と針）。小さいバーは左端の赤い帯
+        let textLeft = x1 + 5;
+        if (G.P[i]) {
+          if (w >= 12 && BAR >= 12) {
+            ctx.fillStyle = "#d1453b"; ctx.strokeStyle = "#d1453b"; ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.arc(x1 + 5, y + 4.5, 2.6, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(x1 + 5, y + 6); ctx.lineTo(x1 + 5, y + 10); ctx.stroke();
+            textLeft = x1 + 11;
+          } else if (w >= 6) { ctx.fillStyle = "#d1453b"; ctx.fillRect(x1, y, 3, BAR); }
+        }
+        if (w > 26) drawBarLabel(i, textLeft, textRight, y);
+        if (view.highlight.has(i)) { // 編集で動いたタスク（編集したもの以外）の黄色の内枠
+          ctx.strokeStyle = "#f5c400"; ctx.lineWidth = 2; ctx.globalAlpha = 1;
+          ctx.beginPath(); ctx.roundRect(x1 + 1.5, y + 1.5, Math.max(1, w - 3), BAR - 3, 2); ctx.stroke();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // マイルストーン・今日
+    ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = C.ms; ctx.beginPath();
+    for (const m of milestones) {
+      if (m.key === "PROJECT_START") continue;
+      const x = Math.round(X(m.day)) + 0.5; ctx.moveTo(x, HEAD_H); ctx.lineTo(x, H);
+    }
+    ctx.stroke();
+    // プロジェクトの開始（開発開始日）は、黒い縦の破線
+    const start = milestones.find((m) => m.key === "PROJECT_START");
+    if (start) {
+      const x = Math.round(X(start.day)) + 0.5;
+      ctx.strokeStyle = C.text; ctx.beginPath(); ctx.moveTo(x, HEAD_H); ctx.lineTo(x, H); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    if (G.data.today > view.d0 && G.data.today < view.d1) {
+      const x = Math.round(X(G.data.today)) + 0.5;
+      ctx.strokeStyle = C.today; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, HEAD_H); ctx.lineTo(x, H); ctx.stroke();
+    }
+
+    drawArrows(X, yTop);
+    for (const i of view.selection) outline(i, C.accent, 2.5, X, yTop);
+    if (view.hover >= 0 && !view.selection.has(view.hover)) outline(view.hover, C.muted, 1.2, X, yTop);
+    drawDrag(X, yTop);
+    if (view.band) { // 範囲選択の四角
+      const b = view.band; ctx.fillStyle = C.rowSel; ctx.strokeStyle = C.accent; ctx.lineWidth = 1;
+      const x = Math.min(b.x0, b.x1); const y = Math.min(b.y0, b.y1); const w = Math.abs(b.x1 - b.x0); const h = Math.abs(b.y1 - b.y0);
+      ctx.fillRect(x, y, w, h); ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+    }
+    ctx.restore();
+
+    drawHeader(W, X, vd0, vd1);
+    drawNames(H, r0, r1, yTop);
+    ctx.fillStyle = C.surface2; ctx.fillRect(0, 0, NAME_W, HEAD_H);
+    ctx.fillStyle = C.muted; ctx.font = `600 12px ${FONT}`; ctx.textBaseline = "middle";
+    ctx.fillText(tr("ジョブ"), 12, HEAD_H - 14);
+    ctx.strokeStyle = C.border; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, HEAD_H - 0.5); ctx.lineTo(W, HEAD_H - 0.5); ctx.moveTo(NAME_W - 0.5, 0); ctx.lineTo(NAME_W - 0.5, H); ctx.stroke();
+  }
+
+  function barY(i, yTop) {
+    const r = view.jobRow[G.J[i]];
+    return r < 0 || !G.vis[i] ? null : yTop(r) + PAD + (LANE - BAR) / 2 + G.lane[i] * LANE;
+  }
+
+  function outline(i, color, lw, X, yTop) {
+    const y = barY(i, yTop);
+    if (y == null) return;
+    ctx.strokeStyle = color; ctx.lineWidth = lw;
+    ctx.beginPath(); ctx.roundRect(X(G.S[i]) - 1, y - 1, Math.max(4, X(G.E[i]) - X(G.S[i]) + 1), BAR + 2, 4); ctx.stroke();
+  }
+
+  // 依存の矢印（ジョブをまたぐ依存だけ）。前のタスクの右端から出て、後のタスクの左端へ入る。
+  // 左に横から入る余地が無いときは、後のタスクの上端（後のタスクが上にあれば下端）へ縦に入る。
+  function drawArrows(X, yTop) {
+    if (view.arrows === "none") return;
+    const ed = G.data.edges;
+    view.hiddenEnds = [];
+    // 相手が絞り込みで隠れているとき: 見えているバーの横から出る短い L 字の破線と白い丸（丸にマウスを乗せると相手を出す）
+    const stub = (shown, hidden, outgoing, violated, active) => {
+      const y0 = barY(shown, yTop); if (y0 == null) return;
+      const x = outgoing ? X(G.E[shown]) - 1 : X(G.S[shown]); const y = y0 + BAR / 2; const dir = outgoing ? 1 : -1;
+      if (x < NAME_W - 30 || x > cw + 30) return;
+      const ex = x + dir * 14; const ey = y0 - 3; // バーのすぐ上の隙間で止める
+      ctx.lineWidth = violated ? 2.2 : (active ? 1.8 : 1);
+      ctx.strokeStyle = violated ? C.danger : (active ? C.today : C.arrow); ctx.globalAlpha = (violated || active) ? 1 : 0.6;
+      ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, y); ctx.lineTo(ex, ey); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(ex, ey, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.globalAlpha = 1;
+      view.hiddenEnds.push({ x: ex, y: ey, task: hidden });
+    };
+    const draw = (a, b, violated, active) => {
+      const ya0 = barY(a, yTop); const yb0 = barY(b, yTop);
+      if (ya0 == null && yb0 == null) return;
+      if (yb0 == null) return stub(a, b, true, violated, active);
+      if (ya0 == null) return stub(b, a, false, violated, active);
+      const xa = X(G.E[a]) - 1; const xb = X(G.S[b]); const ya = ya0 + BAR / 2; const yb = yb0 + BAR / 2;
+      if (Math.max(xa, xb) < NAME_W || Math.min(xa, xb) > cw) return;
+      ctx.lineWidth = violated ? 2.2 : (active ? 1.8 : 1);
+      ctx.strokeStyle = violated ? C.danger : (active ? C.today : C.arrow);
+      ctx.fillStyle = ctx.strokeStyle; ctx.globalAlpha = (violated || active) ? 1 : 0.5;
+      ctx.beginPath(); ctx.moveTo(xa, ya);
+      if (xb - xa >= 14) { // 横から入る（折れるのは2回）
+        const mx = xa + Math.min(12, (xb - xa) / 2);
+        ctx.lineTo(mx, ya); ctx.lineTo(mx, yb); ctx.lineTo(xb - 6, yb); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(xb, yb); ctx.lineTo(xb - 6, yb - 3.5); ctx.lineTo(xb - 6, yb + 3.5); ctx.fill();
+      } else { // 縦から入る（折れるのは1回）
+        const down = yb > ya; const ex = Math.max(xb + 6, xa + 6); const ey = down ? yb0 : yb0 + BAR;
+        ctx.lineTo(ex, ya); ctx.lineTo(ex, ey + (down ? -6 : 6)); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex - 3.5, ey + (down ? -6 : 6)); ctx.lineTo(ex + 3.5, ey + (down ? -6 : 6)); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    };
+    if (view.arrows === "all") {
+      for (let k = 0; k < ed.length; k += 3) {
+        const a = ed[k]; const b = ed[k + 1];
+        draw(a, b, ed[k + 2] === 1, view.selection.has(a) || view.selection.has(b));
+      }
+    } else {
+      for (const i of view.selection) {
+        for (const [p, v] of G.preds[i]) draw(p, i, v === 1, true);
+        for (const [s, v] of G.succs[i]) draw(i, s, v === 1, true);
+      }
+    }
+  }
+
+  function drawHeader(W, X, vd0, vd1) {
+    G.teamShown = new Set(); // 表示中のタスクのチーム（休業日の赤字に使う）
+    for (let i = 0; i < G.vis.length; i++) if (G.vis[i]) G.teamShown.add(G.T[i]);
+    const ppd = view.ppd;
+    ctx.save(); ctx.beginPath(); ctx.rect(NAME_W, 0, W - NAME_W, HEAD_H); ctx.clip();
+    ctx.fillStyle = C.surface2; ctx.fillRect(NAME_W, 0, W, HEAD_H);
+    ctx.textBaseline = "middle";
+    const font = (w, s) => `${w} ${s}px ${FONT}`;
+    // 1段目: マイルストーン（重なるときは後ろを省く）
+    let lastEnd = -1e9;
+    ctx.font = font(600, 11.5);
+    for (const m of G.data.milestones) {
+      const x = X(m.day);
+      if (x < NAME_W - 300 || x > W + 10) continue;
+      const label = m.key === "PROJECT_START" ? tr("プロジェクト開始") : m.name; const tw = ctx.measureText(label).width;
+      let lx = x - tw / 2;
+      if (x >= NAME_W && lx < NAME_W + 4) lx = NAME_W + 4;
+      if (lx < lastEnd + 8) continue;
+      ctx.fillStyle = m.key === "PROJECT_START" ? C.muted : C.ms; ctx.fillText(label, lx, 11); lastEnd = lx + tw;
+    }
+    // 2段目: 年（日付ラベルが出ている間は年月）。3段目: 日（出ていない間は週の目盛り「MM/DD」、狭いときは月初めの月の数字だけ）
+    const dayMode = ppd >= 16; // 日付ラベルを出す大きさ
+    const dLeft = view.d0 + sc.scrollLeft / ppd; const dRight = dLeft + (W - NAME_W) / ppd;
+    const dayIdx = (y, m, dd) => (Date.UTC(y, m, dd) - origin) / DAY;
+    const textColor = (d) => { const k = dayKind(d); return k === "off" || teamOffToday(d) ? "#d1453b" : k === "sat" ? "#2f6fdb" : C.text; };
+    ctx.strokeStyle = C.gridStrong; ctx.lineWidth = 1; ctx.fillStyle = C.text; ctx.font = font(600, 12);
+    // 区切り線は常に引く。ラベルは、見えている部分の中央（年・月の幅がラベルより狭ければ出さない）
+    const segment = (startD, endD, label) => {
+      const xs = X(startD); const xe = X(endD);
+      if (xs > NAME_W && xs < W) { ctx.beginPath(); ctx.moveTo(Math.round(xs) + 0.5, 22); ctx.lineTo(Math.round(xs) + 0.5, HEAD_H); ctx.stroke(); }
+      const vs = Math.max(xs, NAME_W); const ve = Math.min(xe, W); const tw = ctx.measureText(label).width;
+      if (xe - xs < tw + 8 || ve - vs < tw + 4) return;
+      const lx = Math.max(vs + 2, Math.min((vs + ve) / 2 - tw / 2, ve - tw - 2));
+      ctx.fillStyle = C.text; ctx.fillText(label, lx, 30);
+    };
+    const first = dateOf(Math.floor(dLeft)); const last = dateOf(Math.ceil(dRight));
+    if (dayMode) {
+      for (let y = first.getUTCFullYear(), m = first.getUTCMonth(); y < last.getUTCFullYear() || (y === last.getUTCFullYear() && m <= last.getUTCMonth());) {
+        const ny = m === 11 ? y + 1 : y; const nm = (m + 1) % 12;
+        segment(dayIdx(y, m, 1), dayIdx(ny, nm, 1), tr("{year}年{month}月", { year: y, month: String(m + 1).padStart(2, "0") }));
+        y = ny; m = nm;
+      }
+      ctx.font = font(400, 11);
+      for (let d = vd0; d <= vd1; d++) { // 日の中央に、日の数字だけ（土曜は青・日曜／祝日／休業日は赤）
+        const label = String(dateOf(d).getUTCDate()); const tw = ctx.measureText(label).width;
+        ctx.fillStyle = textColor(d); ctx.fillText(label, X(d) + ppd / 2 - tw / 2, 47);
+      }
+    } else {
+      for (let y = first.getUTCFullYear(); y <= last.getUTCFullYear(); y++) segment(dayIdx(y, 0, 1), dayIdx(y + 1, 0, 1), tr("{year}年", { year: y }));
+      ctx.font = font(400, 11);
+      const tick = (x) => { ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, 38); ctx.lineTo(Math.round(x) + 0.5, HEAD_H); ctx.stroke(); };
+      const put = (x, label, color) => { // 軸の左端でも見出しの範囲に収める
+        const tw = ctx.measureText(label).width; if (x + 3 + tw < NAME_W || x > W) return;
+        ctx.fillStyle = color; ctx.fillText(label, Math.max(x + 3, NAME_W + 3), 47);
+      };
+      if (ppd * 7 >= 40) { // 週の目盛り（月曜）
+        for (let d = vd0; d <= vd1; d++) if (dateOf(d).getUTCDay() === 1) { const x = X(d); tick(x); put(x, mmdd(d), textColor(d)); }
+      } else if (ppd * 28 >= 16) { // 縮小したら、月が変わった直後の週の目盛りだけ。ラベルは月の数字だけ
+        for (let d = vd0; d <= vd1; d++) {
+          const dt = dateOf(d);
+          if (dt.getUTCDay() === 1 && dt.getUTCDate() <= 7) { const x = X(d); tick(x); put(x, String(dt.getUTCMonth() + 1), C.muted); }
+        }
+      }
+    }
+    const tx = X(G.data.today);
+    if (tx > NAME_W && tx < W) { // 今日の印
+      ctx.fillStyle = C.today; ctx.beginPath(); ctx.moveTo(tx - 5, HEAD_H - 6); ctx.lineTo(tx + 5, HEAD_H - 6); ctx.lineTo(tx, HEAD_H); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 表示中のタスクのチームのどれかが休みの日か（別のチームの休業日は、表示に無関係なので数えない）
+  function teamOffToday(d) {
+    for (const [team, days] of G.teamHolidays) if (days.has(d) && G.teamShown && G.teamShown.has(team)) return true;
+    return false;
+  }
+
+  function drawNames(H, r0, r1, yTop) {
+    const { jobs, workflows } = G.data;
+    ctx.save(); ctx.beginPath(); ctx.rect(0, HEAD_H, NAME_W, H - HEAD_H); ctx.clip();
+    ctx.fillStyle = C.surface; ctx.fillRect(0, HEAD_H, NAME_W, H);
+    const selJobs = new Set([...view.selection].map((i) => G.J[i]));
+    for (let r = r0; r < r1; r++) {
+      const j = view.rows[r]; const y = yTop(r); const h = view.rowTop[r + 1] - view.rowTop[r];
+      if (selJobs.has(j)) { ctx.fillStyle = C.rowSel; ctx.fillRect(0, y, NAME_W, h); }
+      else if (r % 2) { ctx.fillStyle = C.rowAlt; ctx.fillRect(0, y, NAME_W, h); }
+      ctx.fillStyle = workflows[jobs[j].wf].color; ctx.fillRect(0, y + 1, 4, h - 2); // ワークフローの色
+      const cy = y + Math.min(h, LANE + PAD * 2) / 2;
+      let right = NAME_W - 8;
+      if (G.jobLate[j]) { // 締切を何日過ぎるか
+        ctx.font = `600 10.5px ${FONT}`;
+        const s = `+${G.jobLate[j]}`; const tw = ctx.measureText(s).width;
+        ctx.fillStyle = C.danger; ctx.fillText(s, right - tw, cy); right -= tw + 6;
+      }
+      ctx.font = `${selJobs.has(j) ? "700" : "600"} 12px ${FONT}`;
+      ctx.fillStyle = C.text; ctx.fillText(fitText(jobs[j].name, right - 14), 12, cy);
+    }
+    ctx.restore();
+  }
+
+  // ---- 当たり判定・ツールチップ ----------------------------------------------------------------
+  function hit(px, py) {
+    if (!G || px < NAME_W || py < HEAD_H) return null;
+    const yc = py - HEAD_H + sc.scrollTop; const r = rowAt(yc);
+    if (r < 0 || yc >= view.rowTop[view.rows.length]) return null;
+    const j = view.rows[r];
+    const lane = Math.floor((yc - view.rowTop[r] - PAD) / LANE);
+    const X = (d) => NAME_W + (d - view.d0) * view.ppd - sc.scrollLeft;
+    for (const i of G.byJob[j]) {
+      if (!G.vis[i] || G.lane[i] !== lane) continue;
+      const x1 = X(G.S[i]); const x2 = X(G.E[i]);
+      if (px >= x1 - 2 && px <= Math.max(x2, x1 + 4) + 1) return { i };
+    }
+    return { row: r, job: j };
+  }
+
+  // 計画の確定との差: 未確定のバーは斜線、確定の位置と違うバーは、確定の位置に細い線を引く
+  const NO_CONFIRMED = -1000000;
+  function drawPlanMark(i, x1, y, w, X) {
+    const cs = G.CS[i];
+    if (cs === NO_CONFIRMED) {
+      ctx.save(); ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, 3); ctx.clip();
+      ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 1.5; ctx.beginPath();
+      for (let k = -BAR; k < w; k += 6) { ctx.moveTo(x1 + k, y + BAR); ctx.lineTo(x1 + k + BAR, y); }
+      ctx.stroke(); ctx.restore();
+    } else if (cs !== G.S[i] || G.CE[i] !== G.E[i]) {
+      const bx1 = X(cs); const bx2 = X(G.CE[i]);
+      ctx.strokeStyle = C.muted; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(bx1, y + BAR + 2.5); ctx.lineTo(Math.max(bx1 + 2, bx2 - 1), y + BAR + 2.5); ctx.stroke();
+    }
+  }
+
+  // バーの中の文言（gui/gantt_view.py の BarLabelInfo・compose_bar_label と同じ規則）:
+  // タスク名が最優先。名前が1行に収まるときだけ、項目を前から順に、丸ごと収まるものを添える
+  function extraTexts(i) {
+    const o = view.label; const calendar = o.dayCount === "calendar"; const out = [];
+    const count = (s, e) => (calendar ? Math.max(0, e - s) : countWork(s, e, G.T[i]));
+    if (o.days) { const n = count(G.S[i], G.E[i]); out.push(calendar ? tr("{days}日", { days: n }) : tr("{days}営業日", { days: n })); }
+    if (o.slack) {
+      if (G.O[i] > 0) out.push(tr("超過{days}日", { days: G.O[i] }));
+      else if (G.M[i] >= 0) {
+        const n = count(G.E[i], G.data.milestones[G.M[i]].day);
+        out.push(calendar ? tr("余裕{days}日", { days: n }) : tr("余裕{days}営業日", { days: n }));
+      }
+    }
+    if (o.period) {
+      const last = G.E[i] - 1;
+      out.push(last <= G.S[i] ? mmdd(G.S[i]) : tr("{start:%m/%d}〜{end:%m/%d}", { start: mmdd(G.S[i]), end: mmdd(last) }));
+    }
+    if (o.team) out.push(G.data.teams[G.T[i]].name);
+    if (o.milestone && G.M[i] >= 0) out.push(G.data.milestones[G.M[i]].name);
+    return out;
+  }
+
+  function drawBarLabel(i, textLeft, textRight, y) {
+    const o = view.label; const left = Math.max(textLeft, NAME_W + 5); const avail = textRight - left - 4;
+    const name = o.name ? G.data.names[G.data.tasks.n[i]] : "";
+    const extras = (o.days || o.slack || o.period || o.team || o.milestone) ? extraTexts(i) : [];
+    if (!name && !extras.length) return;
+    const SEP = " · ";
+    const fitExtras = (prefix, width) => {
+      let text = null;
+      for (const e of extras) {
+        const cand = (text ? text + SEP : prefix) + e;
+        if (ctx.measureText(cand).width > width) break;
+        text = cand;
+      }
+      return text;
+    };
+    ctx.fillStyle = C.barText;
+    const spare = avail - 10;
+    if (!name) { const s = fitExtras("", spare); if (s) ctx.fillText(s, left, y + BAR / 2 + 0.5); return; }
+    if (ctx.measureText(name).width > avail) { const s = fitText(name, avail); if (s) ctx.fillText(s, left, y + BAR / 2 + 0.5); return; }
+    if (extras.length) {
+      if (BAR >= 28) { // 縦に2行ぶんの余裕があるときは、2行目に添える
+        const second = fitExtras("", spare);
+        if (second) { ctx.fillText(name, left, y + BAR / 2 - 7); ctx.fillText(second, left, y + BAR / 2 + 7); return; }
+      } else {
+        const joined = fitExtras(name + SEP, spare);
+        if (joined) { ctx.fillText(joined, left, y + BAR / 2 + 0.5); return; }
+      }
+    }
+    ctx.fillText(name, left, y + BAR / 2 + 0.5);
+  }
+
+  function tooltipText(i) {
+    const { jobs, teams, workflows, milestones, names } = G.data;
+    const job = jobs[G.J[i]];
+    let text = tr("{job} / {task}\nワークフロー: {workflow}\nチーム: {team}\n{start} 〜 {end}", {
+      job: job.name, task: names[G.data.tasks.n[i]], workflow: workflows[job.wf].name, team: teams[G.T[i]].name,
+      start: iso(G.S[i]), end: iso(G.E[i] - 1),
+    });
+    if (G.O[i] > 0) text += tr("\n⚠ マイルストーンの締切を{overrun_days}日超過", { overrun_days: G.O[i] });
+    if (G.M[i] >= 0 && G.O[i] === 0) { /* 締切に間に合っているときは、締切は出さない（今のガントと同じ） */ }
+    if (G.P[i]) text += tr("\n📍 開始固定日: {date:%Y-%m-%d}", { date: iso(G.S[i]) });
+    if (G.ST[i] === 2) text += tr("\n✔ 完了"); else if (G.ST[i] === 1) text += tr("\n▶ 進行中");
+    if (G.CS) {
+      const cs = G.CS[i];
+      const rg = (s, e) => ({ start: mmdd(s), end: mmdd(Math.max(s, e - 1)) });
+      if (cs === NO_CONFIRMED) text += tr("\n未確定");
+      else {
+        text += tr("\n確定: {start:%m/%d}〜{end:%m/%d}", rg(cs, G.CE[i]));
+        if (cs !== G.S[i] || G.CE[i] !== G.E[i]) text += tr(" → 変更案: {start:%m/%d}〜{end:%m/%d}", rg(G.S[i], G.E[i]));
+      }
+    }
+    return text;
+  }
+
+  function placeTip(px, py) {
+    const r = sc.getBoundingClientRect(); const tw = tip.offsetWidth; const th = tip.offsetHeight;
+    tip.style.left = `${Math.min(px + 14, r.width - tw - 8)}px`;
+    tip.style.top = `${py + 18 + th > r.height ? py - th - 10 : py + 18}px`;
+  }
+
+  function showTip(i, px, py) {
+    tip.textContent = tooltipText(i);
+    if (G.ST[i] > 0 && modifierDown(lastEvent)) tip.textContent += `\n${tr("進行中・完了のタスクは動かせません（状態を未着手に戻すと動かせます）")}`;
+    tip.hidden = false;
+    placeTip(px, py);
+  }
+
+  // ---- 選択・ズーム --------------------------------------------------------------------------
+  function setSelection(list, { reveal = false, notify = true } = {}) {
+    view.selection = new Set(list.filter((i) => i >= 0 && G && G.vis[i]));
+    if (!view.selection.has(view.primary)) view.primary = view.selection.size ? [...view.selection][0] : -1;
+    if (reveal && view.primary >= 0) revealTask(view.primary);
+    if (notify) onSelect([...view.selection]);
+    schedule();
+  }
+  const select = (i, opts) => setSelection(i >= 0 ? [i] : [], opts);
+
+  function toggleSelect(i) {
+    const next = new Set(view.selection);
+    if (next.has(i)) next.delete(i); else { next.add(i); view.primary = i; }
+    setSelection([...next]);
+  }
+
+  function revealTask(i) {
+    const r = view.jobRow[G.J[i]];
+    if (r < 0) return;
+    const yc = HEAD_H + view.rowTop[r];
+    if (yc < sc.scrollTop + HEAD_H || yc > sc.scrollTop + ch - 40) sc.scrollTop = yc - HEAD_H - ch / 3;
+    const x = NAME_W + (G.S[i] - view.d0) * view.ppd;
+    if (x < sc.scrollLeft + NAME_W || x > sc.scrollLeft + cw - 80) sc.scrollLeft = x - NAME_W - (cw - NAME_W) / 4;
+  }
+
+  // 基準（その位置の日付が動かない点）は、指定が無ければ選択中のタスクの左端、無ければ見えている左端
+  function defaultAnchor() {
+    if (view.primary >= 0) {
+      const x = NAME_W + (G.S[view.primary] - view.d0) * view.ppd - sc.scrollLeft;
+      if (x >= NAME_W && x < cw) return x;
+    }
+    return NAME_W + 8;
+  }
+
+  function setZoom(ppd, anchorX) {
+    if (!G) { view.ppd = ppd; return; }
+    if (anchorX === undefined) anchorX = defaultAnchor();
+    ppd = Math.min(MAX_PPD, Math.max(MIN_PPD, ppd));
+    const day = view.d0 + (anchorX - NAME_W + sc.scrollLeft) / view.ppd;
+    view.ppd = ppd;
+    resizeSpacer();
+    sc.scrollLeft = NAME_W + (day - view.d0) * ppd - anchorX;
+    schedule();
+  }
+
+  function fit() {
+    if (!G) return;
+    setZoom((cw - NAME_W - 16) / (view.d1 - view.d0));
+    sc.scrollLeft = 0; sc.scrollTop = 0;
+  }
+
+  function zoomToSelection() {
+    if (view.primary < 0) return;
+    const i = view.primary; const span = Math.max(1, G.E[i] - G.S[i]);
+    setZoom(Math.min(34, (cw - NAME_W) / (span * 4)));
+    revealTask(i);
+    sc.scrollLeft = NAME_W + (G.S[i] - view.d0) * view.ppd - NAME_W - (cw - NAME_W) / 3;
+  }
+
+  function goToday() {
+    if (G) { sc.scrollLeft = NAME_W + (G.data.today - view.d0) * view.ppd - NAME_W - (cw - NAME_W) / 3; schedule(); }
+  }
+
+  // ---- 営業日（ドラッグ中の見込み。そのチームの休業日・土日・祝日・全チーム共通の休業日を飛ばして数える）-----------
+  const isWork = (d, team) => !isOffDay(d) && !(G.teamHolidays.get(team) || EMPTY).has(d);
+  function snapWork(d, team) { while (!isWork(d, team)) d++; return d; }
+  function shiftWork(d, n, team) {
+    d = snapWork(d, team);
+    const step = n < 0 ? -1 : 1;
+    for (let k = Math.abs(n); k > 0;) { d += step; if (isWork(d, team)) k--; }
+    return d;
+  }
+  function diffWork(a, b, team) {
+    a = snapWork(a, team); b = snapWork(b, team);
+    let n = 0; const step = b >= a ? 1 : -1;
+    for (let d = a; d !== b; d += step) if (isWork(d + (step > 0 ? 1 : 0), team)) n += step;
+    return n;
+  }
+  function countWork(s, e, team) { let n = 0; for (let d = s; d < e; d++) if (isWork(d, team)) n++; return n; }
+  const mmdd = (d) => iso(d).slice(5).replace("-", "/");
+
+  // ---- ドラッグ（Shift／Alt を押しながら。移動と期間の伸縮） ---------------------------------------
+  function modifierDown(e) { return getModifier() === "alt" ? e.altKey : e.shiftKey; }
+
+  function dragPlan(px) {
+    const d = view.drag; const i = d.i;
+    const dd = Math.round((px - d.x0) / view.ppd);
+    if (d.mode === "move") {
+      const n = diffWork(G.S[i], G.S[i] + dd, G.T[i]); // 掴んだバーのチームの営業日で数える
+      return { n, text: movingText(n) };
+    }
+    const ne = Math.max(G.S[i] + 1, G.E[i] + dd);
+    const days = Math.max(1, countWork(G.S[i], ne, G.T[i]));
+    return { ne, days, text: tr("{days}営業日（{date} まで）", { days, date: mmdd(ne - 1) }) };
+  }
+
+  // 先行タスクの完了（SS なら開始）より前に置こうとしているときだけ出す注意書き。拒否はしない
+  function predecessorWarning(i, newStart) {
+    for (const [p, ss] of G.hintPreds[i]) {
+      if (newStart < (ss ? G.S[p] : G.E[p])) {
+        const task = G.data.names[G.data.tasks.n[p]];
+        return "\n⚠ " + (ss ? tr("先行タスク「{task}」の開始より前です", { task }) : tr("先行タスク「{task}」の完了より前です", { task }));
+      }
+    }
+    return "";
+  }
+
+  function movingText(n) {
+    const sign = n >= 0 ? `+${n}` : `${n}`;
+    const targets = d_movable();
+    const skipped = view.selection.size - targets.length;
+    const note = skipped ? `\n${tr("進行中・完了の{n}件は動かしません", { n: skipped })}` : "";
+    if (targets.length > 1) return tr("{n}件を {shift}営業日", { n: targets.length, shift: sign }) + note;
+    const i = targets[0];
+    const ns = shiftWork(G.S[i], n, G.T[i]);
+    return `${mmdd(G.S[i])} → ${mmdd(ns)} (${tr("{shift}営業日", { shift: sign })})${note}${predecessorWarning(i, ns)}`;
+  }
+
+  // 動かせるタスク（選択中の、進行中・完了でないもの）
+  function d_movable() { return [...view.selection].filter((i) => G.ST[i] === 0); }
+
+  function drawDrag(X, yTop) {
+    const d = view.drag;
+    if (!d || !d.moved || d.blocked) return;
+    const plan = dragPlan(d.px);
+    ctx.setLineDash([4, 3]); ctx.lineWidth = 2; ctx.strokeStyle = C.accent;
+    const shadows = d.mode === "move" ? d_movable().map((i) => [i, shiftWork(G.S[i], plan.n, G.T[i])]) : [[d.i, G.S[d.i]]];
+    for (const [i, ns] of shadows) {
+      const y = barY(i, yTop); if (y == null) continue;
+      const len = d.mode === "move" ? G.E[i] - G.S[i] : plan.ne - G.S[i];
+      ctx.globalAlpha = 0.5; ctx.fillStyle = G.data.teams[G.T[i]].color;
+      ctx.beginPath(); ctx.roundRect(X(ns), y, Math.max(2, len * view.ppd - 1), BAR, 3); ctx.fill(); ctx.globalAlpha = 1;
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  // ---- マウス・ホイール ----------------------------------------------------------------------
+  const local = (e) => { const r = sc.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const nearEnd = (i, px) => { const x2 = NAME_W + (G.E[i] - view.d0) * view.ppd - sc.scrollLeft; return Math.abs(px - x2) <= 6 && x2 - (NAME_W + (G.S[i] - view.d0) * view.ppd - sc.scrollLeft) > 12; };
+
+  function cursorFor(h, e, px) {
+    if (!h || h.i === undefined) return "default";
+    if (!modifierDown(e)) return "pointer";
+    if (G.ST[h.i] > 0) return "not-allowed";
+    return nearEnd(h.i, px) ? "ew-resize" : "grab";
+  }
+
+  let lastEvent = { shiftKey: false, altKey: false };
+  sc.addEventListener("mousemove", (e) => {
+    lastEvent = e;
+    const [px, py] = local(e);
+    if (view.pan) { sc.scrollLeft = view.pan.sl - (e.clientX - view.pan.x); sc.scrollTop = view.pan.st - (e.clientY - view.pan.y); return; }
+    if (view.drag) {
+      const d = view.drag; d.px = px;
+      if (!d.moved && Math.abs(px - d.x0) > 3) { // 押したまま少し動かした時点で始まる
+        d.moved = true;
+        if (!view.selection.has(d.i)) setSelection([d.i]);
+      }
+      if (d.moved) {
+        tip.textContent = d.blocked ? tr("進行中・完了のタスクは動かせません（状態を未着手に戻すと動かせます）") : dragPlan(px).text;
+        tip.hidden = false; placeTip(px, py); schedule();
+      }
+      return;
+    }
+    if (view.band) { view.band.x1 = px; view.band.y1 = py; schedule(); return; }
+    if (!G || px > sc.clientWidth || py > sc.clientHeight) return;
+    const end = (view.hiddenEnds || []).find((p) => Math.hypot(p.x - px, p.y - py) <= 6);
+    if (end) { // 絞り込みで隠れている相手の白い丸
+      const job = G.data.jobs[G.J[end.task]].name; const task = G.data.names[G.data.tasks.n[end.task]];
+      tip.textContent = tr("{job} / {task}（絞り込みで非表示）", { job, task }); tip.hidden = false; placeTip(px, py);
+      sc.style.cursor = "default"; if (view.hover >= 0) { view.hover = -1; schedule(); } return;
+    }
+    const h = hit(px, py);
+    const i = h && h.i !== undefined ? h.i : -1;
+    sc.style.cursor = cursorFor(h, e, px);
+    if (i !== view.hover) { view.hover = i; schedule(); }
+    if (i >= 0) showTip(i, px, py); else tip.hidden = true;
+  });
+  sc.addEventListener("mouseleave", () => { if (!view.drag) tip.hidden = true; if (view.hover >= 0) { view.hover = -1; schedule(); } });
+  // ダブルクリック: バーの上なら、そのタスクの編集（右の欄）を開く
+  sc.addEventListener("dblclick", (e) => {
+    if (!G) return;
+    const [px, py] = local(e);
+    const h = hit(px, py);
+    if (h && h.i !== undefined) onOpen(h.i);
+  });
+  sc.addEventListener("mousedown", (e) => {
+    if (!G) return;
+    const [px, py] = local(e);
+    if (px > sc.clientWidth || py > sc.clientHeight) return; // スクロールバーの上
+    if (e.button === 1) { // 中ボタンで移動
+      view.pan = { x: e.clientX, y: e.clientY, sl: sc.scrollLeft, st: sc.scrollTop }; sc.classList.add("panning"); e.preventDefault(); return;
+    }
+    if (e.button !== 0) return;
+    onBodyPressed();
+    const h = hit(px, py);
+    if (h && h.i !== undefined) {
+      if (modifierDown(e)) { // 掴む（動かさずに離せば、選択に加える）
+        view.drag = { i: h.i, mode: G.ST[h.i] === 0 && nearEnd(h.i, px) ? "resize" : "move", x0: px, px, moved: false, blocked: G.ST[h.i] > 0 };
+        if (view.drag.mode === "resize" && view.selection.size > 1 && view.selection.has(h.i)) view.drag.mode = "resize";
+      } else if (e.ctrlKey || e.metaKey) toggleSelect(h.i);
+      else setSelection([h.i]);
+    } else if (px >= NAME_W && py >= HEAD_H) {
+      view.band = { x0: px, y0: py, x1: px, y1: py, ctrl: e.ctrlKey || e.metaKey };
+    } else if (px < NAME_W && py >= HEAD_H) { // ジョブ名: そのジョブの全タスク（Ctrl で追加。すべて選ばれていれば外す）
+      const r = rowAt(py - HEAD_H + sc.scrollTop);
+      if (r >= 0) {
+        const all = G.byJob[view.rows[r]].filter((i) => G.vis[i]);
+        if (e.ctrlKey || e.metaKey) {
+          const next = new Set(view.selection);
+          if (all.every((i) => next.has(i))) all.forEach((i) => next.delete(i)); else all.forEach((i) => next.add(i));
+          view.primary = all[0]; setSelection([...next]);
+        } else { view.primary = all[0]; setSelection(all, { reveal: true }); }
+      }
+    }
+    e.preventDefault();
+  });
+
+  function selectBand(b) {
+    const x0 = Math.min(b.x0, b.x1); const x1 = Math.max(b.x0, b.x1); const y0 = Math.min(b.y0, b.y1); const y1 = Math.max(b.y0, b.y1);
+    const hits = [];
+    for (let r = 0; r < view.rows.length; r++) {
+      const top = HEAD_H + view.rowTop[r] - sc.scrollTop; const bottom = HEAD_H + view.rowTop[r + 1] - sc.scrollTop;
+      if (bottom < y0 || top > y1) continue;
+      for (const i of G.byJob[view.rows[r]]) {
+        if (!G.vis[i]) continue;
+        const by = barY(i, (rr) => HEAD_H + view.rowTop[rr] - sc.scrollTop); if (by == null) continue;
+        const bx1 = NAME_W + (G.S[i] - view.d0) * view.ppd - sc.scrollLeft; const bx2 = NAME_W + (G.E[i] - view.d0) * view.ppd - sc.scrollLeft;
+        if (bx2 >= x0 && bx1 <= x1 && by + BAR >= y0 && by <= y1) hits.push(i);
+      }
+    }
+    return b.ctrl ? [...new Set([...view.selection, ...hits])] : hits;
+  }
+
+  // 右クリックは選択を変えない（複数選択したままメニューを使える）。ただし選ばれていないバーを右クリックしたときは、
+  // そのバーだけを選んでからメニューを出す。何も無い所でも、選択中のタスクへのメニューを出す
+  sc.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    if (!G) return;
+    const [px, py] = local(e);
+    const h = hit(px, py);
+    if (h && h.i !== undefined && !view.selection.has(h.i)) setSelection([h.i]);
+    if (view.selection.size) onContextMenu({ x: e.clientX, y: e.clientY });
+  });
+
+  const onUp = (e) => {
+    if (view.pan) { view.pan = null; sc.classList.remove("panning"); return; }
+    if (view.band) {
+      const b = view.band; view.band = null;
+      const moved = Math.abs(b.x1 - b.x0) + Math.abs(b.y1 - b.y0) > 4;
+      if (moved) setSelection(selectBand(b)); else if (!b.ctrl) setSelection([]); // 空いた所をクリックしたら、選択を外す
+      schedule(); return;
+    }
+    const d = view.drag;
+    if (!d) return;
+    view.drag = null; tip.hidden = true; schedule();
+    if (!d.moved) { // 動かさずに離した: 今の選択を外さずに、そのバーを選択に加える
+      if (!view.selection.has(d.i)) { const next = new Set(view.selection); next.add(d.i); view.primary = d.i; setSelection([...next]); }
+      return;
+    }
+    if (d.blocked) { view.blockedNotice = true; return; }
+    const plan = (() => { view.drag = d; const p = dragPlan(d.px); view.drag = null; return p; })();
+    if (d.mode === "move") {
+      const targets = d_movable();
+      if (plan.n !== 0 && targets.length) onMove({ indices: targets, n: plan.n, skipped: view.selection.size - targets.length });
+    } else if (plan.ne !== G.E[d.i]) onResize({ i: d.i, newEnd: iso(plan.ne) });
+  };
+  window.addEventListener("mouseup", onUp);
+
+  const onKeyDown = (e) => {
+    if (e.key === "Escape" && (view.drag || view.band)) { view.drag = null; view.band = null; tip.hidden = true; schedule(); e.stopPropagation(); }
+  };
+  window.addEventListener("keydown", onKeyDown, true);
+
+  sc.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey || !G) return;
+    e.preventDefault();
+    const [px] = local(e);
+    setZoom(view.ppd * Math.pow(1.0015, -e.deltaY), Math.max(px, NAME_W)); // マウスの位置を中心にする
+  }, { passive: false });
+  sc.addEventListener("scroll", () => { tip.hidden = true; schedule(); }, { passive: true });
+
+  // ---- 大きさ・テーマ -------------------------------------------------------------------------
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    cw = sc.clientWidth; ch = sc.clientHeight;
+    cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+    cv.style.width = `${cw}px`; cv.style.height = `${ch}px`;
+    textCache.clear();
+    schedule();
+  }
+  const resizer = new ResizeObserver(resize);
+  resizer.observe(sc);
+  const recolor = () => { readColors(); schedule(); };
+  const themeWatch = new MutationObserver(recolor);
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  const media = matchMedia("(prefers-color-scheme: dark)");
+  media.addEventListener("change", recolor);
+  readColors();
+
+  // ---- 側の欄に渡す情報 ----------------------------------------------------------------------
+  function describe(i) {
+    const { jobs, teams, workflows, milestones, names } = G.data;
+    const m = G.M[i] >= 0 ? milestones[G.M[i]] : null;
+    const link = ([k, cross]) => ({ i: k, cross: cross === 1 && G.J[k] !== G.J[i] ? true : G.J[k] !== G.J[i], task: names[G.data.tasks.n[k]], job: jobs[G.J[k]].name, start: iso(G.S[k]) });
+    return {
+      i, job: jobs[G.J[i]].name, jobKey: jobs[G.J[i]].key, jobId: jobs[G.J[i]].id, task: names[G.data.tasks.n[i]], taskKey: G.data.tasks.k[i],
+      workflow: workflows[jobs[G.J[i]].wf].name,
+      team: teams[G.T[i]].name, teamColor: teams[G.T[i]].color, start: iso(G.S[i]), end: iso(G.E[i] - 1), days: G.E[i] - G.S[i],
+      milestone: m ? { name: m.key === "PROJECT_START" ? tr("プロジェクト開始") : m.name, date: iso(m.day) } : null,
+      overrun: G.O[i], waited: G.ES[i] < G.S[i] ? G.S[i] - G.ES[i] : 0,
+      pinned: !!G.P[i], violated: !!G.V[i], status: G.ST[i],
+      preds: G.preds[i].map(link), succs: G.succs[i].map(link),
+    };
+  }
+
+  return {
+    load, setRows, select, setZoom, countWork, shiftWork, fit, zoomToSelection, goToday, describe,
+    get ppd() { return view.ppd; },
+    get selected() { return [...view.selection]; },
+    get primary() { return view.primary; },
+    setSelection, toggleSelect, selectAll: () => { if (G) setSelection(view.rows.flatMap((j) => G.byJob[j].filter((i) => G.vis[i]))); },
+    setHighlight(set) { view.highlight = set; schedule(); },
+    get labelOptions() { return view.label; },
+    dayKinds: (d) => dayKind(d),
+    // 日付の範囲 [day0, day1] を幅いっぱいに表示し、タスク i の行が見える位置へ動かす（利用者ガイドの撮影用）
+    showRange(day0, day1, i) {
+      view.ppd = Math.min(MAX_PPD, Math.max(MIN_PPD, (cw - NAME_W - 16) / (day1 - day0))); resizeSpacer();
+      sc.scrollLeft = (day0 - view.d0) * view.ppd;
+      if (i != null && i >= 0) { const r = view.jobRow[G.J[i]]; if (r >= 0) sc.scrollTop = Math.max(0, view.rowTop[r] - 40); }
+      schedule();
+    },
+    // 日付（起点からの日数）の、ページ上の x 座標（利用者ガイドの注釈の位置を求める）
+    pageX: (day) => sc.getBoundingClientRect().left + NAME_W + (day - view.d0) * view.ppd - sc.scrollLeft,
+    get highlighted() { return [...view.highlight]; },
+    get hiddenEnds() { return view.hiddenEnds || []; },
+    tooltipText,
+    setLabelOptions(o) { view.label = { ...view.label, ...o }; schedule(); },
+    // バーの位置（スクロール領域の左上からの px）。自動テスト用
+    barRect(i) {
+      const r = view.jobRow[G.J[i]]; if (r < 0 || !G.vis[i]) return null;
+      const x1 = NAME_W + (G.S[i] - view.d0) * view.ppd - sc.scrollLeft; const x2 = NAME_W + (G.E[i] - view.d0) * view.ppd - sc.scrollLeft;
+      return { x1, x2, y: HEAD_H + view.rowTop[r] - sc.scrollTop + PAD + (LANE - BAR) / 2 + G.lane[i] * LANE, h: BAR };
+    },
+    get rows() { return view.rows; },
+    get model() { return G; },
+    indexOf: (jobKey, taskKey) => (G ? G.keyIndex.get(`${jobKey}|${taskKey}`) ?? -1 : -1),
+    setArrows(mode) { view.arrows = mode; schedule(); },
+    setFocusTeams(set) { view.focusTeams = set; schedule(); },
+    redraw: schedule,
+    scrollState: () => ({ left: sc.scrollLeft, top: sc.scrollTop }),
+    restoreScroll: ({ left, top }) => { sc.scrollLeft = left; sc.scrollTop = top; },
+    // 左端の日付と、一番上に見えているジョブを保つための情報
+    anchor: () => (G && view.rows.length ? { day: view.d0 + sc.scrollLeft / view.ppd, job: G.data.jobs[view.rows[Math.max(0, rowAt(sc.scrollTop))]].key } : null),
+    destroy() {
+      resizer.disconnect(); themeWatch.disconnect(); media.removeEventListener("change", recolor);
+      window.removeEventListener("mouseup", onUp); window.removeEventListener("keydown", onKeyDown, true); cancelAnimationFrame(raf);
+    },
+  };
+}
