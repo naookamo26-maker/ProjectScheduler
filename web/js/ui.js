@@ -143,10 +143,9 @@ export function StatusBar() {
 
 export function DialogHost() {
   const { dialog } = useStore();
-  const [text, setText] = useState("");
   const inputRef = useRef(null);
   useEffect(() => {
-    if (dialog && dialog.input) { setText(dialog.input.value || ""); setTimeout(() => inputRef.current && inputRef.current.focus(), 0); }
+    if (dialog && dialog.input) setTimeout(() => inputRef.current && inputRef.current.focus(), 0);
   }, [dialog]);
   useEffect(() => {
     if (!dialog) return undefined;
@@ -159,7 +158,8 @@ export function DialogHost() {
     return () => document.removeEventListener("keydown", esc);
   }, [dialog]);
   if (!dialog) return null;
-  const choose = (value) => dialog.resolve(value === "__input__" ? text : value);
+  // 入力欄は、ダイアログごとに作り直し、確定のときに欄の今の値を読む（開いた直後に入力しても、初期値で上書きされない）
+  const choose = (value) => dialog.resolve(value === "__input__" ? (inputRef.current ? inputRef.current.value : "") : value);
   const Component = dialog.component;
   return html`<div class="backdrop" role="presentation">
     <div class="dialog" role="dialog" aria-modal="true" aria-label=${dialog.title}>
@@ -167,8 +167,7 @@ export function DialogHost() {
       ${Component
         ? html`<${Component} options=${dialog.options} close=${dialog.resolve} />`
         : html`<div class="body">${dialog.body}
-            ${dialog.input && html`<input type="text" ref=${inputRef} value=${text} placeholder=${dialog.input.placeholder}
-              onInput=${(e) => setText(e.target.value)}
+            ${dialog.input && html`<input type="text" key=${dialog.id || dialog.title} ref=${inputRef} defaultValue=${dialog.input.value || ""} placeholder=${dialog.input.placeholder}
               onKeyDown=${(e) => { if (e.key === "Enter") choose("__input__"); }} />`}
           </div>
           <div class="buttons">
