@@ -38,6 +38,7 @@
  "{entity_label}は {usage_count} 件から参照されているため削除できません。": "Không thể xóa {entity_label} vì đang được tham chiếu ở {usage_count} nơi.",
  "{jobs} ジョブ": "{jobs} hạng mục",
  "{job} / {task}\nワークフロー: {workflow}\nチーム: {team}\n{start} 〜 {end}": "{job} / {task}\nQuy trình: {workflow}\nNhóm: {team}\n{start} – {end}",
+ "{job} / {task}（絞り込みで非表示）": "{job} / {task} (bị ẩn bởi bộ lọc)",
  "{label} '{value}' が不正です（YYYY-MM-DD 形式で指定してください）": "{label} '{value}' không hợp lệ (hãy dùng định dạng YYYY-MM-DD)",
  "{median:g} 日": "{median:g} ngày",
  "{n_rows}件のタスクを編集": "Chỉnh sửa {n_rows} tác vụ",

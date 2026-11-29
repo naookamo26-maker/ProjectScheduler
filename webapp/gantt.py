@@ -111,6 +111,28 @@ def build_payload(db, df, display, worker_state=None):
         if a is not None and b is not None:
             edges += [a, b, 1 if violated else 0]
 
+    # ドラッグ中の注意書き用: 確実に言える先行タスク（ラグが0以上のワークフロー内の依存と、有効なジョブ間の依存）。
+    # [後のタスク, 前のタスク, 1ならSS] の3つ組を並べる（今のアプリの _build_predecessors と同じ範囲）
+    hints = []
+    job_workflows = {j["id"]: j["workflow_id"] for j in db.list_jobs()}
+    deps_by_workflow = {}
+    for job_id, workflow_id in job_workflows.items():
+        if workflow_id not in deps_by_workflow:
+            deps_by_workflow[workflow_id] = [d for d in db.list_task_dependencies(workflow_id) if d["lag_days"] >= 0]
+        job_key = format_entity_id("JOB", job_id)
+        for d in deps_by_workflow[workflow_id]:
+            a = task_pos.get((job_key, format_entity_id("T", d["predecessor_task_id"])))
+            b = task_pos.get((job_key, format_entity_id("T", d["successor_task_id"])))
+            if a is not None and b is not None:
+                hints += [b, a, 1 if d["dep_type"] == "SS" else 0]
+    for e in db.list_external_dependencies():
+        if not e["is_active"]:
+            continue
+        a = task_pos.get((format_entity_id("JOB", e["depends_on_job_id"]), format_entity_id("T", e["depends_on_workflow_task_id"])))
+        b = task_pos.get((format_entity_id("JOB", e["job_id"]), format_entity_id("T", e["workflow_task_id"])))
+        if a is not None and b is not None:
+            hints += [b, a, 0]
+
     # 計画の確定: タスクごとの確定した位置（開始・終了。起点からの日数）。確定行の無いタスクは NO_CONFIRMED。
     # 確定していないファイルでは出さない（全部が未確定になるだけで、情報が無いため）
     state = worker_state
@@ -135,7 +157,7 @@ def build_payload(db, df, display, worker_state=None):
                        "color": display["workflow_colors"].get(k, "#999999")} for k in wf_keys],
         "milestones": [{"key": k, "name": n, "day": day(ts)} for k, n, ts in display["milestone_markers"]],
         "holidays": [h for h in holidays if -400 < h < 8000], "team_holidays": team_holidays,
-        "jobs": jobs, "names": names, "tasks": cols, "edges": edges,
+        "jobs": jobs, "names": names, "tasks": cols, "edges": edges, "hints": hints,
         "ratio": project["distribution_ratio"], "confirmed": db.has_confirmation(), "plan_on": plan_on,
     }
 

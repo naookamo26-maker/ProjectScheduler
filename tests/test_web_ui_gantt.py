@@ -547,6 +547,7 @@ def test_the_right_click_menu_acts_on_the_selection_and_disables_what_does_not_a
     assert override(app, ids, "j1", "a1")["start_pin_date"] is not None
     page.wait_for_function("window.__ps.gantt.selected.length === 1")
     # 日数を増減…（ダイアログに営業日数を入れる）
+    b = bar(page, "ジョブ1", "設計")  # 再計算で位置が変わっていることがあるので、取り直す
     page.mouse.click((b["x1"] + b["x2"]) / 2, b["y"], button="right")
     page.wait_for_selector(".ctxmenu")
     page.click(".ctx-item:has-text('日数を増減')")
@@ -555,6 +556,7 @@ def test_the_right_click_menu_acts_on_the_selection_and_disables_what_does_not_a
     page.wait_for_function("!document.querySelector('.dialog')")
     wait_override(page, app, ids, "j1", "a1", "override_days", 5)  # 3 + 2
     # 状態・チームは、今の値に印が付く
+    b = bar(page, "ジョブ1", "設計")
     page.mouse.click((b["x1"] + b["x2"]) / 2, b["y"], button="right")
     page.wait_for_selector(".ctxmenu")
     page.hover(".ctx-sub:has-text('状態')")  # 状態・チームは、右に開くサブメニュー
@@ -719,3 +721,49 @@ def test_the_bar_label_options_add_days_and_period_to_the_bar_text(page, ids, ap
     app.api.call("set_options", [{"gantt_bar_show_days": True, "gantt_bar_show_period": True}])
     page.wait_for_function("window.__ps.gantt.labelOptions && window.__ps.gantt.labelOptions.period")
     assert page.evaluate("() => window.__ps.gantt.labelOptions.days")
+
+
+def test_dragging_a_bar_before_its_predecessor_warns_but_does_not_refuse(page, ids):
+    open_gantt(page)
+    page.click("button:has-text('日単位')")
+    b = bar(page, "ジョブ1", "実装")
+    page.evaluate("l => window.__ps.gantt.setSelection(l)", [b["i"]])
+    x = (b["x1"] + b["x2"]) / 2
+    page.keyboard.down("Shift")
+    page.mouse.move(x, b["y"]); page.mouse.down()
+    page.mouse.move(x - 34 * 4, b["y"], steps=6)  # 4日前へ（設計の終わりより前）
+    page.wait_for_function("document.querySelector('.gtip') && document.querySelector('.gtip').textContent.includes('先行タスク「設計」の完了より前です')")
+    page.mouse.move(x + 34 * 2, b["y"], steps=6)  # 後ろなら出ない
+    page.wait_for_function("!document.querySelector('.gtip').textContent.includes('より前です')")
+    page.keyboard.press("Escape")
+    page.mouse.up(); page.keyboard.up("Shift")
+
+
+def test_the_date_axis_colors_saturday_blue_and_sunday_and_holidays_red(page, ids):
+    open_gantt(page)
+    page.click("button:has-text('日単位')")
+    page.wait_for_timeout(500)
+    # 2026-01-10（土）→ 青、2026-01-11（日）→ 赤のラベル。キャンバスの色を直接読む
+    info = page.evaluate("""() => { const g = window.__ps.gantt; const m = g.model; const o = Date.UTC(2026, 0, 5) / 86400000;
+      return g.dayKinds ? [g.dayKinds(Date.UTC(2026, 0, 10) / 86400000 - o), g.dayKinds(Date.UTC(2026, 0, 11) / 86400000 - o), g.dayKinds(Date.UTC(2026, 0, 13) / 86400000 - o)] : null; }""")
+    assert info == ["sat", "off", None]
+
+
+def test_an_arrow_to_a_hidden_task_ends_in_a_white_circle_that_names_the_other_task(page, ids, app):
+    on_db(app, lambda d: d.add_dependency_template(ids["wa"], ids["a1"], ids["wb"], ids["b1"]))
+    app.api.call("add_dependency_links", [ids["j1"], [ids["j3"]]])
+    page.reload()
+    page.wait_for_selector(".tab:not([disabled])")
+    open_gantt(page)
+    page.click("button:has(.filter-title-text)")
+    page.fill("#gantt-q", "ジョブ1")  # ジョブ3 を隠す
+    page.wait_for_function("window.__ps.gantt.rows.length === 1")
+    page.click("button:has-text('日単位')")
+    idx = select_bars(page, ("ジョブ1", "設計"))
+    page.evaluate("async () => { const g = window.__ps.gantt; g.setArrows('all'); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }")
+    ends = page.evaluate("window.__ps.gantt.hiddenEnds")
+    assert ends and ends[0]["task"] is not None
+    b = page.locator(".gscroll").bounding_box()
+    page.mouse.move(b["x"] + ends[0]["x"], b["y"] + ends[0]["y"])
+    page.wait_for_function("document.querySelector('.gtip').textContent.includes('絞り込みで非表示')")
+    assert "ジョブ3" in page.inner_text(".gtip")

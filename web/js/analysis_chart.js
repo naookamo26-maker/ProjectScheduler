@@ -139,8 +139,8 @@ export function AnalysisChart({ periods, granularity, stack, totals, single, mar
         ${markers.map((m, k) => { const x = xOfDate(m.date); return x == null ? null : html`<g key=${m.name + k}>
           <line x1=${x} x2=${x} y1=${TOP} y2=${TOP + HEIGHT} class="ams" />
           <text x=${x + 3} y=${TOP + 10 + (k % 2) * 11} class="amslabel">${m.name}</text></g>`; })}
-        ${stack && peakText && top > 0 && maxValue > 0 && html`<g><line x1=${xOf(totals.indexOf(maxValue))} x2=${xOf(totals.indexOf(maxValue))} y1=${TOP} y2=${TOP + HEIGHT} class="apeak" />
-          <text x=${xOf(totals.indexOf(maxValue)) + 3} y=${TOP + 34} class="apeaklabel">${peakText}</text></g>`}
+        ${stack && peakText && totals.length > 0 && Math.max(...totals) > 0 && html`<g><line x1=${xOf(totals.indexOf(Math.max(...totals)))} x2=${xOf(totals.indexOf(Math.max(...totals)))} y1=${TOP} y2=${TOP + HEIGHT} class="apeak" />
+          <text x=${xOf(totals.indexOf(Math.max(...totals))) + 3} y=${TOP + 34} class="apeaklabel">${peakText}</text></g>`}
       </svg>
       ${tip && html`<div class="achart-tip" style=${{ left: tip.x + "px", top: tip.y + "px" }}>${tip.text}</div>`}
     </div>

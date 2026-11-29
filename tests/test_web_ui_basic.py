@@ -119,3 +119,19 @@ def test_undo_restores_the_content_and_the_selected_row(page, ids, app):
     page.wait_for_function("document.querySelectorAll('.hol-row').length === 0")
     page.keyboard.press("Control+z")
     page.wait_for_function("document.querySelectorAll('.hol-row.selected').length === 1")
+
+
+def test_opening_another_project_replaces_what_the_open_tab_shows_and_resets_selections(page, ids, app):
+    from gui.db import ProjectDatabase
+    other = app.tmp / "other.pschedule"
+    db = ProjectDatabase.create_new(str(other))
+    db.set_project("別のプロジェクト", "2027-04-01")
+    db.save()
+    db.close()
+    open_basic(page)
+    page.click(".ms-row >> nth=0")  # 選んだ行は、別のプロジェクトでは持ち越さない
+    assert page.input_value("#p-name") == "P"
+    page.evaluate("path => window.__ps.openProject(path)", str(other))
+    page.wait_for_function("document.querySelector('#p-name') && document.querySelector('#p-name').value === '別のプロジェクト'")
+    assert page.locator(".ms-row").count() == 0
+    assert page.evaluate("window.__ps.state.basic.ms") is None

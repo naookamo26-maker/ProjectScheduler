@@ -38,6 +38,7 @@
  "{entity_label}は {usage_count} 件から参照されているため削除できません。": "{entity_label} cannot be deleted because it is referenced in {usage_count} place(s).",
  "{jobs} ジョブ": "{jobs} jobs",
  "{job} / {task}\nワークフロー: {workflow}\nチーム: {team}\n{start} 〜 {end}": "{job} / {task}\nWorkflow: {workflow}\nTeam: {team}\n{start} – {end}",
+ "{job} / {task}（絞り込みで非表示）": "{job} / {task} (hidden by the filter)",
  "{label} '{value}' が不正です（YYYY-MM-DD 形式で指定してください）": "{label} '{value}' is invalid (use the YYYY-MM-DD format)",
  "{median:g} 日": "{median:g} days",
  "{n_rows}件のタスクを編集": "Editing {n_rows} tasks",

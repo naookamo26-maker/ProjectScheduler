@@ -38,6 +38,7 @@
  "{entity_label}は {usage_count} 件から参照されているため削除できません。": "{entity_label} 被 {usage_count} 处引用，无法删除。",
  "{jobs} ジョブ": "{jobs} 个作业",
  "{job} / {task}\nワークフロー: {workflow}\nチーム: {team}\n{start} 〜 {end}": "{job} / {task}\n工作流：{workflow}\n团队：{team}\n{start} 〜 {end}",
+ "{job} / {task}（絞り込みで非表示）": "{job} / {task}（已被筛选隐藏）",
  "{label} '{value}' が不正です（YYYY-MM-DD 形式で指定してください）": "{label}“{value}”无效（请使用 YYYY-MM-DD 格式）",
  "{median:g} 日": "{median:g} 天",
  "{n_rows}件のタスクを編集": "编辑 {n_rows} 个任务",

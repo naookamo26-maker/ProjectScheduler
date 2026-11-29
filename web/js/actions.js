@@ -110,11 +110,22 @@ export async function confirmDiscard() {
 
 // ---- ファイル ---------------------------------------------------------------------------------
 
+// 別のプロジェクトを開いたとき: 画面の状態（タブ・選択・各タブの表示状態）を初期に戻し、各タブに読み直させる
+// （開いたまま同じタブにいると、前のプロジェクトの内容が残るため）
+function resetUiState() {
+  update({
+    tab: 0, selectedJobId: null, selectedDep: null, selectedTasks: [],
+    analysis: { section: 0, breakdown: "all", team: null, workflow: null, teamRow: null, workflowRow: null, granularity: "week" },
+    basic: { ms: null, team: null, hol: null }, workflows: { wf: null, view: "node", sel: [] },
+    dataRevision: (state.dataRevision || 0) + 1,
+  });
+}
+
 export async function newProject() {
   if (!(await confirmDiscard())) return;
   try {
     setApp(await call("new_project", [true]));
-    update({ tab: 0, selectedJobId: null, selectedDep: null, selectedTasks: [] });
+    resetUiState();
   } catch (e) { await showError(e); }
 }
 
@@ -128,7 +139,7 @@ export async function openProject(droppedPath) {
   if (!path) return;
   try {
     setApp(await call("open_project", [path, true]));
-    update({ tab: 0, selectedJobId: null, selectedDep: null, selectedTasks: [] });
+    resetUiState();
     requestScheduleSoon();
   } catch (e) { await showError(e); }
 }

@@ -95,6 +95,10 @@ export function createGantt(host, {
     // 依存（前→後）
     g.preds = Array.from({ length: n }, () => []);
     g.succs = Array.from({ length: n }, () => []);
+    // ドラッグ中の注意書き用の先行タスク（確実に言えるものだけ）
+    g.hintPreds = Array.from({ length: n }, () => []);
+    const hs = data.hints || [];
+    for (let k = 0; k < hs.length; k += 3) g.hintPreds[hs[k]].push([hs[k + 1], hs[k + 2] === 1]);
     const ed = data.edges;
     for (let k = 0; k < ed.length; k += 3) {
       g.succs[ed[k]].push([ed[k + 1], ed[k + 2]]); g.preds[ed[k + 1]].push([ed[k], ed[k + 2]]);
@@ -168,6 +172,10 @@ export function createGantt(host, {
     return r;
   }
 
+  // 日の種類: 日曜・祝日・全チーム共通の休業日は "off"（赤）、土曜は "sat"（青）、それ以外は null。祝日の土曜は赤を優先
+  const BAND_SAT = "rgba(66, 133, 244, .10)";
+  const BAND_OFF = "rgba(220, 53, 69, .10)";
+  const dayKind = (d) => { const w = dateOf(d).getUTCDay(); return w === 0 || G.holidays.has(d) ? "off" : w === 6 ? "sat" : null; };
   const isOffDay = (d) => { const w = dateOf(d).getUTCDay(); return w === 0 || w === 6 || G.holidays.has(d); };
 
   function draw() {
@@ -190,9 +198,13 @@ export function createGantt(host, {
       if (selJobs.has(view.rows[r])) { ctx.fillStyle = C.rowSel; ctx.fillRect(NAME_W, yTop(r), W, h); }
       else if (r % 2) { ctx.fillStyle = C.rowAlt; ctx.fillRect(NAME_W, yTop(r), W, h); }
     }
-    if (ppd >= 5) { // 土日・祝日（日が見分けられる大きさのときだけ）
-      ctx.fillStyle = C.weekend;
-      for (let d = vd0; d <= vd1; d++) if (isOffDay(d)) ctx.fillRect(X(d), HEAD_H, ppd, H);
+    if (ppd >= 5) { // 土曜は薄い水色、日曜・祝日・全チーム共通の休業日は薄い赤の帯（日の区切り線から少し内側に）
+      const inset = Math.min(3, ppd * 0.15);
+      for (let d = vd0; d <= vd1; d++) {
+        const kind = dayKind(d); if (!kind) continue;
+        ctx.fillStyle = kind === "sat" ? BAND_SAT : BAND_OFF;
+        ctx.fillRect(X(d) + inset, HEAD_H, ppd - 2 * inset, H);
+      }
     }
     ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath();
     for (let d = vd0; d <= vd1; d++) { // 月の区切り（拡大したら月曜日も）
@@ -217,9 +229,15 @@ export function createGantt(host, {
         ctx.globalAlpha = (focus && !view.focusTeams.has(G.T[i])) ? 0.15 : (G.ST[i] === 2 ? 0.5 : 1);
         ctx.fillStyle = teams[G.T[i]].color;
         ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, 3); ctx.fill();
-        if (G.O[i] > 0 || G.V[i]) { ctx.strokeStyle = C.danger; ctx.lineWidth = 1.8; } // 締切超過・固定日の矛盾は赤く太い枠
-        else { ctx.strokeStyle = "rgba(0,0,0,.22)"; ctx.lineWidth = 1; }
-        ctx.stroke();
+        // 締切超過は赤い太枠、固定どおりに置けないものは橙の破線の枠（どちらも内側に白い枠を入れて、塗りと同系色でも埋もれないようにする）。
+        // 強調のないバーの黒い枠線は、小さい（幅か高さが5px未満の）ときは描かない（全体表示で塗りが真っ黒にならないように）
+        if (G.O[i] > 0) {
+          ctx.strokeStyle = C.danger; ctx.lineWidth = 2.4; ctx.stroke();
+          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, 2); ctx.stroke(); ctx.restore();
+        } else if (G.V[i]) {
+          ctx.save(); ctx.strokeStyle = "#e67e22"; ctx.lineWidth = 2.2; ctx.setLineDash([4, 2.5]); ctx.stroke(); ctx.restore();
+          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, 2); ctx.stroke(); ctx.restore();
+        } else if (w >= 5 && BAR >= 5) { ctx.strokeStyle = "rgba(0,0,0,.22)"; ctx.lineWidth = 1; ctx.stroke(); }
         if (G.CS) drawPlanMark(i, x1, y, w, X);
         // 状態（進行中・完了）は、バーの右端の灰色の区画に白い記号。小さいバーでは細い帯だけ
         let textRight = x1 + w;
@@ -300,9 +318,25 @@ export function createGantt(host, {
   function drawArrows(X, yTop) {
     if (view.arrows === "none") return;
     const ed = G.data.edges;
+    view.hiddenEnds = [];
+    // 相手が絞り込みで隠れているとき: 見えているバーの横から出る短い L 字の破線と白い丸（丸にマウスを乗せると相手を出す）
+    const stub = (shown, hidden, outgoing, violated, active) => {
+      const y0 = barY(shown, yTop); if (y0 == null) return;
+      const x = outgoing ? X(G.E[shown]) - 1 : X(G.S[shown]); const y = y0 + BAR / 2; const dir = outgoing ? 1 : -1;
+      if (x < NAME_W - 30 || x > cw + 30) return;
+      const ex = x + dir * 14; const ey = y0 - 3; // バーのすぐ上の隙間で止める
+      ctx.lineWidth = violated ? 2.2 : (active ? 1.8 : 1);
+      ctx.strokeStyle = violated ? C.danger : (active ? C.today : C.arrow); ctx.globalAlpha = (violated || active) ? 1 : 0.6;
+      ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(ex, y); ctx.lineTo(ex, ey); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.arc(ex, ey, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.globalAlpha = 1;
+      view.hiddenEnds.push({ x: ex, y: ey, task: hidden });
+    };
     const draw = (a, b, violated, active) => {
       const ya0 = barY(a, yTop); const yb0 = barY(b, yTop);
-      if (ya0 == null || yb0 == null) return;
+      if (ya0 == null && yb0 == null) return;
+      if (yb0 == null) return stub(a, b, true, violated, active);
+      if (ya0 == null) return stub(b, a, false, violated, active);
       const xa = X(G.E[a]) - 1; const xb = X(G.S[b]); const ya = ya0 + BAR / 2; const yb = yb0 + BAR / 2;
       if (Math.max(xa, xb) < NAME_W || Math.min(xa, xb) > cw) return;
       ctx.lineWidth = violated ? 2.2 : (active ? 1.8 : 1);
@@ -334,6 +368,8 @@ export function createGantt(host, {
   }
 
   function drawHeader(W, X, vd0, vd1) {
+    G.teamShown = new Set(); // 表示中のタスクのチーム（休業日の赤字に使う）
+    for (let i = 0; i < G.vis.length; i++) if (G.vis[i]) G.teamShown.add(G.T[i]);
     const ppd = view.ppd;
     ctx.save(); ctx.beginPath(); ctx.rect(NAME_W, 0, W - NAME_W, HEAD_H); ctx.clip();
     ctx.fillStyle = C.surface2; ctx.fillRect(NAME_W, 0, W, HEAD_H);
@@ -366,7 +402,10 @@ export function createGantt(host, {
         if (ppd < 2.2 && ppd * 30 > 16) { ctx.fillStyle = C.muted; ctx.font = font(400, 11); ctx.fillText(String(mon + 1), x + 3, 47); }
       }
       if (ppd >= 2.2 && (ppd >= 16 || (dt.getUTCDay() === 1 && ppd * 7 >= 26))) {
-        ctx.fillStyle = isOffDay(d) ? C.muted : C.text; ctx.font = font(400, 11); ctx.fillText(String(day), x + 3, 47);
+        // 土曜は青字、日曜・祝日・休業日は赤字（休業日は全チーム共通と、表示中のチームのもの）
+        const kind = dayKind(d);
+        ctx.fillStyle = kind === "off" || teamOffToday(d) ? "#d1453b" : kind === "sat" ? "#2f6fdb" : C.text;
+        ctx.font = font(400, 11); ctx.fillText(String(day), x + 3, 47);
       }
     }
     const tx = X(G.data.today);
@@ -374,6 +413,12 @@ export function createGantt(host, {
       ctx.fillStyle = C.today; ctx.beginPath(); ctx.moveTo(tx - 5, HEAD_H - 6); ctx.lineTo(tx + 5, HEAD_H - 6); ctx.lineTo(tx, HEAD_H); ctx.fill();
     }
     ctx.restore();
+  }
+
+  // 表示中のタスクのチームのどれかが休みの日か（別のチームの休業日は、表示に無関係なので数えない）
+  function teamOffToday(d) {
+    for (const [team, days] of G.teamHolidays) if (days.has(d) && G.teamShown && G.teamShown.has(team)) return true;
+    return false;
   }
 
   function drawNames(H, r0, r1, yTop) {
@@ -616,6 +661,17 @@ export function createGantt(host, {
     return { ne, days, text: tr("{days}営業日（{date} まで）", { days, date: mmdd(ne - 1) }) };
   }
 
+  // 先行タスクの完了（SS なら開始）より前に置こうとしているときだけ出す注意書き。拒否はしない
+  function predecessorWarning(i, newStart) {
+    for (const [p, ss] of G.hintPreds[i]) {
+      if (newStart < (ss ? G.S[p] : G.E[p])) {
+        const task = G.data.names[G.data.tasks.n[p]];
+        return "\n⚠ " + (ss ? tr("先行タスク「{task}」の開始より前です", { task }) : tr("先行タスク「{task}」の完了より前です", { task }));
+      }
+    }
+    return "";
+  }
+
   function movingText(n) {
     const sign = n >= 0 ? `+${n}` : `${n}`;
     const targets = d_movable();
@@ -623,7 +679,8 @@ export function createGantt(host, {
     const note = skipped ? `\n${tr("進行中・完了の{n}件は動かしません", { n: skipped })}` : "";
     if (targets.length > 1) return tr("{n}件を {shift}営業日", { n: targets.length, shift: sign }) + note;
     const i = targets[0];
-    return `${mmdd(G.S[i])} → ${mmdd(shiftWork(G.S[i], n, G.T[i]))} (${tr("{shift}営業日", { shift: sign })})${note}`;
+    const ns = shiftWork(G.S[i], n, G.T[i]);
+    return `${mmdd(G.S[i])} → ${mmdd(ns)} (${tr("{shift}営業日", { shift: sign })})${note}${predecessorWarning(i, ns)}`;
   }
 
   // 動かせるタスク（選択中の、進行中・完了でないもの）
@@ -675,6 +732,12 @@ export function createGantt(host, {
     }
     if (view.band) { view.band.x1 = px; view.band.y1 = py; schedule(); return; }
     if (!G || px > sc.clientWidth || py > sc.clientHeight) return;
+    const end = (view.hiddenEnds || []).find((p) => Math.hypot(p.x - px, p.y - py) <= 6);
+    if (end) { // 絞り込みで隠れている相手の白い丸
+      const job = G.data.jobs[G.J[end.task]].name; const task = G.data.names[G.data.tasks.n[end.task]];
+      tip.textContent = tr("{job} / {task}（絞り込みで非表示）", { job, task }); tip.hidden = false; placeTip(px, py);
+      sc.style.cursor = "default"; if (view.hover >= 0) { view.hover = -1; schedule(); } return;
+    }
     const h = hit(px, py);
     const i = h && h.i !== undefined ? h.i : -1;
     sc.style.cursor = cursorFor(h, e, px);
@@ -820,6 +883,8 @@ export function createGantt(host, {
     setSelection, toggleSelect, selectAll: () => { if (G) setSelection(view.rows.flatMap((j) => G.byJob[j].filter((i) => G.vis[i]))); },
     setHighlight(set) { view.highlight = set; schedule(); },
     get labelOptions() { return view.label; },
+    dayKinds: (d) => dayKind(d),
+    get hiddenEnds() { return view.hiddenEnds || []; },
     tooltipText,
     setLabelOptions(o) { view.label = { ...view.label, ...o }; schedule(); },
     // バーの位置（スクロール領域の左上からの px）。自動テスト用
