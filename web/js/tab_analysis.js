@@ -28,7 +28,10 @@ function Kpis({ k }) {
   const margin = k.milestone_margin_days;
   const marginText = margin == null ? "" : margin >= 0
     ? tr("最終マイルストーンまで{margin}日の余裕", { margin }) : tr("最終マイルストーンを{value}日超過", { value: -margin });
-  const period = k.project_start && k.plan_end ? `${k.project_start.slice(0, 7).replace("-", "/")} → ${k.plan_end.slice(0, 7).replace("-", "/")}` : "—";
+  // 計画期間は省略せず、狭いときは「開始 →」と「終了」の間で折り返す
+  const ym = (d) => d.slice(0, 7).replace("-", "/");
+  const period = k.project_start && k.plan_end
+    ? html`<span class="kpi-period"><span>${ym(k.project_start)} →</span> <span>${ym(k.plan_end)}</span></span>` : "—";
   return html`<div class="kpi-row">
     <${Tile} icon="layers" title=${tr("規模")} value=${tr("{jobs} ジョブ", { jobs: fmt(k.jobs) })} sub=${tr("{tasks} タスク", { tasks: fmt(k.tasks) })} />
     <${Tile} icon="calendar" title=${tr("計画期間")} value=${period} sub=${marginText} alert=${margin != null && margin < 0} tone=${margin != null && margin >= 0 ? "ok" : ""} />
