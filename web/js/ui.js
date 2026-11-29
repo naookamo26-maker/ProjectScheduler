@@ -3,6 +3,7 @@ import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.j
 import {
   TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, setThemeMode, showAbout, showOptions, undo,
 } from "./actions.js";
+import { Icon } from "./icons.js";
 import { menuLabel, tr } from "./i18n.js";
 import { WorkflowsTab } from "./tab_workflows.js";
 import { BasicTab } from "./tab_basic.js";
@@ -27,28 +28,6 @@ function Menu({ id, label, items, openId, setOpenId }) {
           </button>`)}
     </div>`}
   </div>`;
-}
-
-// ---- アイコン（線で描く小さな SVG。色は文字色に従う） ------------------------------------------------
-
-const ICON_PATHS = {
-  basic: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
-  workflow: "M5 7h4v4H5zM15 4h4v4h-4zM15 14h4v4h-4zM9 9h3l3-3M12 9l3 7",
-  jobs: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
-  gantt: "M4 5h8M7 10h9M10 15h8M6 20h6M3 3v18",
-  analysis: "M4 20V10M10 20V4M16 20v-7M21 20H3",
-  undo: "M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3",
-  redo: "M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3",
-  save: "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
-  sun: "M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
-  moon: "M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z",
-  auto: "M12 3a9 9 0 100 18zM12 3a9 9 0 010 18",
-};
-
-export function Icon({ name, size = 16 }) {
-  return html`<svg class="icon" width=${size} height=${size} viewBox="0 0 24 24" aria-hidden="true"
-    fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-    <path d=${ICON_PATHS[name]} /></svg>`;
 }
 
 const THEME_NEXT = { auto: "light", light: "dark", dark: "auto" };

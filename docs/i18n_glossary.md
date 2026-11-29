@@ -88,6 +88,7 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | プロジェクト分析 | Project analysis | Phân tích dự án | 项目分析 |
 | 状態帯 | status bar | thanh trạng thái | 状态栏 |
 | 絞り込み | Filter | Lọc | 筛选 |
+| チップ（絞り込みで押して表示／非表示を切り替える小さなボタン。タグと区別する） | chip | nút chọn | 选项 |
 | 並び（ガントのジョブの並び順） | Order | Thứ tự | 顺序 |
 | 並べ直す | Re-sort | Sắp xếp lại | 重新排序 |
 | 昇順 / 降順 | Ascending / Descending | Tăng dần / Giảm dần | 升序 / 降序 |

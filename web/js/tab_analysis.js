@@ -9,14 +9,18 @@ import { AnalysisChart, periodLabel } from "./analysis_chart.js";
 import { tr } from "./i18n.js";
 import { state, update, useStore } from "./store.js";
 import { Select } from "./tab_jobs.js";
+import { Icon } from "./icons.js";
 
 const DAILY_INITIAL = 90;
 const GREY = "#cbc9c2";
 
 function fmt(n) { return Number(n).toLocaleString("en-US"); }
 
-function Tile({ title, value, sub, alert }) {
-  return html`<div class="kpi-tile"><div class="kpi-title">${title}</div>
+// tone: "ok"（問題なし）/ "alert"（要注意）/ 無し（どちらでもない）
+function Tile({ title, value, sub, alert, icon, tone }) {
+  const t = alert ? "alert" : tone || "";
+  return html`<div class=${"kpi-tile " + t}>
+    <div class="kpi-head"><span class="kpi-icon"><${Icon} name=${icon} size=${15} /></span><span class="kpi-title">${title}</span></div>
     <div class=${"kpi-value" + (alert ? " alert" : "")}>${value}</div><div class="kpi-sub">${sub}</div></div>`;
 }
 
@@ -26,27 +30,46 @@ function Kpis({ k }) {
     ? tr("最終マイルストーンまで{margin}日の余裕", { margin }) : tr("最終マイルストーンを{value}日超過", { value: -margin });
   const period = k.project_start && k.plan_end ? `${k.project_start.slice(0, 7).replace("-", "/")} → ${k.plan_end.slice(0, 7).replace("-", "/")}` : "—";
   return html`<div class="kpi-row">
-    <${Tile} title=${tr("規模")} value=${tr("{jobs} ジョブ", { jobs: fmt(k.jobs) })} sub=${tr("{tasks} タスク", { tasks: fmt(k.tasks) })} />
-    <${Tile} title=${tr("計画期間")} value=${period} sub=${marginText} />
-    <${Tile} title=${tr("タスクの状態")} value=${tr("{done} 完了", { done: fmt(k.done) })}
+    <${Tile} icon="layers" title=${tr("規模")} value=${tr("{jobs} ジョブ", { jobs: fmt(k.jobs) })} sub=${tr("{tasks} タスク", { tasks: fmt(k.tasks) })} />
+    <${Tile} icon="calendar" title=${tr("計画期間")} value=${period} sub=${marginText} alert=${margin != null && margin < 0} tone=${margin != null && margin >= 0 ? "ok" : ""} />
+    <${Tile} icon="check" title=${tr("タスクの状態")} value=${tr("{done} 完了", { done: fmt(k.done) })}
       sub=${tr("進行中 {in_progress} / 未着手 {not_started}", { in_progress: fmt(k.in_progress), not_started: fmt(k.not_started) })} />
-    <${Tile} title=${tr("同時タスク数のピーク")} value=${k.peak_month ? tr("{peak} 本", { peak: fmt(k.peak) }) : "—"}
+    <${Tile} icon="analysis" title=${tr("同時タスク数のピーク")} value=${k.peak_month ? tr("{peak} 本", { peak: fmt(k.peak) }) : "—"}
       sub=${k.peak_month ? tr("全チーム合計 / {peak_month}", { peak_month: k.peak_month.replace("-", "/") }) : ""} />
-    <${Tile} title=${tr("締切に間に合わないタスク")} value=${tr("{overrun_tasks} 件", { overrun_tasks: fmt(k.overrun_tasks) })}
+    <${Tile} icon="flag" tone="ok" title=${tr("締切に間に合わないタスク")} value=${tr("{overrun_tasks} 件", { overrun_tasks: fmt(k.overrun_tasks) })}
       sub=${tr("{overrun_jobs} ジョブ / 最大 {max_overrun_days}日超過", { overrun_jobs: fmt(k.overrun_jobs), max_overrun_days: k.max_overrun_days })} alert=${k.overrun_tasks > 0} />
-    <${Tile} title=${tr("開始固定日の違反")} value=${tr("{start_pin_violations} 件", { start_pin_violations: k.start_pin_violations })}
+    <${Tile} icon="pin" tone="ok" title=${tr("開始固定日の違反")} value=${tr("{start_pin_violations} 件", { start_pin_violations: k.start_pin_violations })}
       sub=${k.start_pin_violations === 0 ? tr("固定と依存の矛盾なし") : tr("固定日どおりに配置できていません")} alert=${k.start_pin_violations > 0} />
   </div>`;
 }
 
-// 列: {label, cell(row), right, alert(row)}
+// 列: {label, cell(row), right, alert(row), bar(row)}。bar があれば、セルの後ろに値の大きさの棒を薄く描く
+// （最大は合計の行〈boldFirst〉を除いた行で求める）。0・「—」のセルは薄く出す
 function Table({ columns, rows, selected, onSelect, rowKey, boldFirst }) {
+  const body = boldFirst ? rows.slice(1) : rows;
+  const maxOf = (c) => Math.max(1, ...body.map((r) => Number(c.bar(r)) || 0));
+  const maxes = columns.map((c) => (c.bar ? maxOf(c) : 0));
   return html`<div class="atable-wrap"><table class="atable">
     <thead><tr>${columns.map((c) => html`<th class=${c.right ? "r" : ""}>${c.label}</th>`)}</tr></thead>
     <tbody>${rows.map((r, i) => html`<tr key=${i} class=${(onSelect ? "selectable " : "") + (selected === (rowKey ? rowKey(r) : i) ? "selected " : "") + (boldFirst && i === 0 ? "bold" : "")}
       onClick=${() => onSelect && onSelect(rowKey ? rowKey(r) : i)}>
-      ${columns.map((c) => html`<td class=${(c.right ? "r " : "") + (c.alert && c.alert(r) ? "alert" : "")}>${c.cell(r)}</td>`)}</tr>`)}</tbody>
+      ${columns.map((c, ci) => {
+        const text = c.cell(r);
+        const muted = text === "—" || text === "0";
+        const showBar = c.bar && !(boldFirst && i === 0);
+        return html`<td class=${(c.right ? "r " : "") + (c.alert && c.alert(r) ? "alert " : "") + (muted ? "muted " : "") + (showBar ? "has-bar" : "")}>
+          ${showBar && html`<span class="cbar" style=${{ width: `${(100 * (Number(c.bar(r)) || 0)) / maxes[ci]}%` }}></span>`}<span class="cval">${text}</span></td>`;
+      })}</tr>`)}</tbody>
   </table></div>`;
+}
+
+// グラフのカード（題・グラフ・凡例をひとまとめに）
+function ChartCard({ title, chart, legend }) {
+  return html`<div class="chart-card">
+    <div class="achart-title">${title}</div>
+    ${chart}
+    ${legend}
+  </div>`;
 }
 
 const dash = (n) => (n ? fmt(n) : "—");
@@ -90,10 +113,10 @@ function TeamSection({ d, a, setA }) {
   const sel = ids.includes(a.teamRow) ? a.teamRow : null;
   const columns = [
     { label: tr("チーム"), cell: (r) => r.name },
-    { label: tr("ピーク"), cell: (r) => dash(r.peak), right: true },
+    { label: tr("ピーク"), cell: (r) => dash(r.peak), right: true, bar: (r) => r.peak },
     { label: tr("ピーク時期"), cell: (r) => (r.peak_month ? r.peak_month.replace("-", "/") : "—"), right: true },
-    { label: tr("上限に張り付いた日数"), cell: (r) => (r.pinned_days != null ? fmt(r.pinned_days) : "—"), right: true },
-    { label: tr("タスク件数"), cell: (r) => fmt(r.tasks), right: true },
+    { label: tr("上限に張り付いた日数"), cell: (r) => (r.pinned_days != null ? fmt(r.pinned_days) : "—"), right: true, bar: (r) => r.pinned_days },
+    { label: tr("タスク件数"), cell: (r) => fmt(r.tasks), right: true, bar: (r) => r.tasks },
     { label: tr("押し出された件数"), cell: (r) => dash(r.resource_adjusted), right: true },
     { label: tr("超過件数"), cell: (r) => dash(r.overrun), right: true, alert: (r) => r.overrun > 0 },
   ];
@@ -119,9 +142,8 @@ function TeamSection({ d, a, setA }) {
   }
   return html`<div class="asection">
     <${Table} columns=${columns} rows=${t.rows} rowKey=${(r) => r.team_id} selected=${sel} boldFirst=${true} onSelect=${(id) => setA({ teamRow: id })} />
-    <div class="achart-title">${chart ? title : tr("表の行を選択すると、同時タスク数の推移を表示します。")}</div>
-    ${chart}
-    ${chart && sel == null && html`<${Legend} names=${stackNames} colors=${t.colors} />`}</div>`;
+    <${ChartCard} title=${chart ? title : tr("表の行を選択すると、同時タスク数の推移を表示します。")} chart=${chart}
+      legend=${chart && sel == null && html`<${Legend} names=${stackNames} colors=${t.colors} />`} /></div>`;
 }
 
 function WorkflowSection({ d, a, setA }) {
@@ -131,8 +153,8 @@ function WorkflowSection({ d, a, setA }) {
   const grans = [["month", tr("月次")], ["week", tr("週次")], ["day", tr("日次")]];
   const columns = [
     { label: tr("ワークフロー"), cell: (r) => r.name },
-    { label: tr("ジョブ件数"), cell: (r) => fmt(r.jobs), right: true },
-    { label: tr("タスク件数"), cell: (r) => fmt(r.tasks), right: true },
+    { label: tr("ジョブ件数"), cell: (r) => fmt(r.jobs), right: true, bar: (r) => r.jobs },
+    { label: tr("タスク件数"), cell: (r) => fmt(r.tasks), right: true, bar: (r) => r.tasks },
     { label: tr("ジョブ所要期間の中央値"), cell: (r) => (r.median_duration_days == null ? "—" : tr("{median:g} 日", { median: r.median_duration_days })), right: true },
     { label: tr("超過件数"), cell: (r) => dash(r.overrun), right: true, alert: (r) => r.overrun > 0 },
   ];
@@ -159,9 +181,8 @@ function WorkflowSection({ d, a, setA }) {
       <div class="seg" role="group">${grans.map(([key, label]) => html`<button class=${"btn small" + (a.granularity === key ? " active" : "")} aria-pressed=${a.granularity === key}
         onClick=${() => setA({ granularity: key })}>${label}</button>`)}</div></div>
     <${Table} columns=${columns} rows=${w.rows} rowKey=${(r) => r.workflow_id} selected=${sel} boldFirst=${true} onSelect=${(id) => setA({ workflowRow: id })} />
-    <div class="achart-title">${chart ? title : tr("表の行を選択すると、稼働タスク件数の推移を表示します。")}</div>
-    ${chart}
-    ${chart && sel == null && html`<${Legend} names=${w.names} colors=${w.colors} />`}</div>`;
+    <${ChartCard} title=${chart ? title : tr("表の行を選択すると、稼働タスク件数の推移を表示します。")} chart=${chart}
+      legend=${chart && sel == null && html`<${Legend} names=${w.names} colors=${w.colors} />`} /></div>`;
 }
 
 export function AnalysisTab() {
@@ -190,7 +211,8 @@ export function AnalysisTab() {
     : data.state === "fresh" ? tr("ガントチャートタブの計算結果を集計しています。") : tr("スケジューリング結果を計算中です...");
   const ready = data && data.kpi && data.state !== "error";
   return html`<div class="analysis">
-    <div class=${"astatus" + (data && data.state === "error" ? " error" : "")} role="status">${status}</div>
+    <div class=${"astatus" + (data && data.state === "error" ? " error" : data && data.state === "fresh" ? " fresh" : " busy")} role="status">
+      ${data && data.state === "fresh" ? html`<i class="dot"></i>` : data && data.state === "error" ? null : html`<i class="spinner"></i>`}${status}</div>
     ${ready && html`<${Kpis} k=${data.kpi} />`}
     ${ready && html`<div class="asub" role="tablist">${sections.map((name, i) => html`<button role="tab" class=${"asubtab" + (a.section === i ? " active" : "")}
       aria-selected=${a.section === i} onClick=${() => setA({ section: i })}>${name}</button>`)}</div>`}

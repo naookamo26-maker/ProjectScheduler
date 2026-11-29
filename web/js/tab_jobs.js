@@ -7,6 +7,7 @@ import { tr } from "./i18n.js";
 import { DateField } from "./date_field.js";
 import { state, update, useStore } from "./store.js";
 import { VirtualList } from "./vlist.js";
+import { Icon } from "./icons.js";
 
 // 「該当なし」をまとめる擬似キー（マイルストーン未設定・タグなし）。実在の ID・タグと衝突しない
 export const NONE = "__none__";
@@ -70,7 +71,12 @@ export function FilterRow({ title, items, hidden, onChange, counts }) {
     if (next.has(key)) next.delete(key); else next.add(key);
     onChange(next);
   };
-  return html`<div class="filter-row"><span class="filter-title">${title}</span>
+  const nHidden = items.filter((it) => hidden.has(it.key)).length;
+  return html`<div class=${"filter-row" + (nHidden ? " narrowed" : "")}>
+    <div class="filter-side">
+      <span class="filter-title">${title}</span>
+      <span class="filter-sub">${nHidden ? tr("{n}件を非表示", { n: nHidden }) : tr("すべて表示中")}</span>
+    </div>
     <span class="filter-items">${items.map((it) => html`<label key=${String(it.key)}
         class=${"filter-item chip" + (hidden.has(it.key) ? " off" : "")}
         data-n=${counts && counts.has(it.key) ? String(counts.get(it.key)) : null}>
@@ -98,6 +104,8 @@ export function FilterPopover({ open, setOpen, button, onReset, children }) {
   return html`<div class="filter-anchor" ref=${box}>
     ${button}
     ${open && html`<div class="filter-pop" role="dialog" aria-label=${tr("絞り込み")}>
+      <div class="filter-pop-head"><b>${tr("絞り込み")}</b>
+        <span>${tr("チップを押すと、表示／非表示を切り替えます。項目の中は「いずれか」、項目どうしは「すべて」を満たすものを表示します。")}</span></div>
       ${children}
       <div class="filter-pop-foot">
         <button class="btn small ghost" onClick=${onReset}>${tr("すべての条件を解除")}</button>
@@ -230,21 +238,21 @@ function JobsList({ data, filter, setFilter, filterOpen, setFilterOpen, query, s
     ${label}${sort.column === column ? (sort.asc ? " ▲" : " ▼") : ""}</button>`;
   const nFilters = filterCount(filter);
   return html`<section class="section jobs-section card">
-    <header class="section-head">
+    <header class="section-head list-head">
       <h3>${tr("ジョブ")}</h3>
       <span class="count">${rows.length === data.jobs.length ? tr("{n} ジョブ", { n: data.jobs.length }) : `${rows.length} / ${data.jobs.length}`}</span>
       <input type="search" class="job-search" placeholder=${tr("ジョブ名・タグで探す")} value=${query}
         onInput=${(e) => setQuery(e.target.value)} />
       <${FilterPopover} open=${filterOpen} setOpen=${setFilterOpen} onReset=${() => setFilter(emptyFilter())}
         button=${html`<button class=${"collapse-head btn small" + (nFilters ? " active" : "")} aria-expanded=${filterOpen}
-          onClick=${() => setFilterOpen(!filterOpen)}>
-          <span class="caret">${filterOpen ? "▲" : "▼"}</span> ${tr("絞り込み")}${nFilters ? html`<b class="badge">${nFilters}</b>` : ""}</button>`}>
+          onClick=${() => setFilterOpen(!filterOpen)} title=${tr("絞り込み")}>
+          <${Icon} name="filter" size=${14} /><span class="lbl">${tr("絞り込み")}</span>${nFilters ? html`<b class="badge">${nFilters}</b>` : ""}</button>`}>
         <${FilterPanel} data=${data} filter=${filter} setFilter=${setFilter} />
       <//>
       <div class="toolbar">
-        <button class="btn primary" onClick=${actions.add}>${tr("＋ 追加")}</button>
-        <button class="btn" onClick=${actions.duplicate}>${tr("複製")}</button>
-        <button class="btn danger" onClick=${actions.remove}>${tr("－ 削除")}</button>
+        <button class="btn primary" onClick=${actions.add} title=${tr("追加")}><${Icon} name="plus" size=${15} /><span class="lbl">${tr("追加")}</span></button>
+        <button class="btn" onClick=${actions.duplicate} title=${tr("複製")}><${Icon} name="copy" size=${15} /><span class="lbl">${tr("複製")}</span></button>
+        <button class="btn danger" onClick=${actions.remove} title=${tr("削除")}><${Icon} name="trash" size=${15} /><span class="lbl">${tr("削除")}</span></button>
       </div>
     </header>
     <div class="jrow jheader">

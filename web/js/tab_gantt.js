@@ -9,6 +9,7 @@ import { tr } from "./i18n.js";
 import { createGantt } from "./gantt_canvas.js";
 import { state, update, useStore } from "./store.js";
 import { FilterPopover, FilterRow, NONE, splitTags } from "./tab_jobs.js";
+import { Icon } from "./icons.js";
 
 // 受け取ったデータ。タブを行き来しても、内容が変わっていなければ送り直さず、作り直さない
 const cache = { revision: null, payload: null };
@@ -51,33 +52,45 @@ function Side({ gantt, selected, focusTeams, setFocusTeams, onSelectTask, onClea
     const teamCount = new Map();
     for (let i = 0; i < model.n; i++) teamCount.set(model.T[i], (teamCount.get(model.T[i]) || 0) + 1);
     const late = gantt.rows.filter((j) => model.jobLate[j]).length;
+    const maxCount = Math.max(1, ...teamCount.values());
     return html`<div class="gside-body">
-      <h3>${model.data.project}</h3>
+      <h3 class="side-project">${model.data.project}</h3>
       <div class="big-stats">
         <div class="stat"><div class="stat-v">${model.n.toLocaleString()}</div><div class="stat-l">${tr("タスク")}</div></div>
-        <div class=${"stat" + (late ? " bad" : "")}><div class="stat-v">${late.toLocaleString()}</div><div class="stat-l">${tr("間に合わないジョブ")}</div></div>
+        <div class=${"stat" + (late ? " bad" : " good")}><div class="stat-v">${late.toLocaleString()}</div><div class="stat-l">${tr("間に合わないジョブ")}</div></div>
       </div>
-      <h3>${tr("チーム")}</h3>
-      <div class="legend">${model.data.teams.map((t, k) => html`<button class=${"legend-item" + (focusTeams.size && !focusTeams.has(k) ? " off" : "")}
+      <h3 class="side-h">${tr("チーム")}<span class="side-hint">${tr("押すとそのチームを強調")}</span></h3>
+      <div class="legend">${model.data.teams.map((t, k) => html`<button class=${"legend-item" + (focusTeams.size && !focusTeams.has(k) ? " off" : "") + (focusTeams.has(k) ? " on" : "")}
         key=${k} onClick=${() => { const n = new Set(focusTeams); if (n.has(k)) n.delete(k); else n.add(k); setFocusTeams(n); }}>
-        <span class="sw" style=${{ background: t.color }}></span>${t.name}<span class="n">${(teamCount.get(k) || 0).toLocaleString()}</span></button>`)}</div>
+        <span class="sw" style=${{ background: t.color }}></span><span class="legend-name">${t.name}</span><span class="n">${(teamCount.get(k) || 0).toLocaleString()}</span>
+        <span class="legend-bar"><i style=${{ width: `${(100 * (teamCount.get(k) || 0)) / maxCount}%`, background: t.color }}></i></span></button>`)}</div>
       <div class="hint-box"><kbd>Ctrl</kbd>+${tr("ホイール")}　<kbd>A</kbd> ${tr("全体")}　<kbd>F</kbd> ${tr("選択中のタスクにズーム")}　<kbd>Esc</kbd> ${tr("選択を外す")}</div>
     </div>`;
   }
-  const link = (l) => html`<button class="link" key=${l.i} onClick=${() => onSelectTask(l.i)}>${l.task}<span class="x"> — ${l.job} (${l.start})</span></button>`;
+  const link = (l) => html`<button class="link" key=${l.i} onClick=${() => onSelectTask(l.i)}>
+    <span class="link-task">${l.task}</span><span class="x">${l.job} · ${l.start}</span></button>`;
+  const links = (title, list) => html`<div class="side-card">
+    <h3 class="side-h">${title}<span class="count">${list.length}</span></h3>
+    <div class="link-list">${list.length ? list.map(link) : html`<span class="none">${tr("なし")}</span>`}</div></div>`;
   return html`<div class="gside-body">
-    <div class="sub">${info.job}</div>
-    <h3 class="task-title">${info.task}</h3>
-    ${editor}
-    <div class="kv">
-      <span class="k">${tr("締切")}</span><span>${info.milestone ? tr("{name}（{end_date}）", { name: info.milestone.name, end_date: info.milestone.date }) : "—"}</span>
-      ${info.overrun > 0 ? html`<span class="k">${tr("超過")}</span><span class="late">${tr("マイルストーンの締切を{overrun_days}日超過", { overrun_days: info.overrun })}</span>` : null}
+    <div class="sel-head" style=${{ "--tc": info.teamColor }}>
+      <div class="sub">${info.job}</div>
+      <h3 class="task-title">${info.task}</h3>
+      <div class="sel-meta">
+        <span class="team-tag"><i class="sw" style=${{ background: info.teamColor }}></i>${info.team}</span>
+        <span>${info.workflow}</span>
+        <span class="sel-range">${info.start} 〜 ${info.end}</span>
+      </div>
     </div>
+    <div class=${"side-card deadline" + (info.overrun > 0 ? " bad" : "")}>
+      <span class="k">${tr("締切")}</span><span class="v">${info.milestone ? info.milestone.name : "—"}</span>
+      ${info.milestone ? html`<span class="date">${info.milestone.date}</span>` : null}
+      ${info.overrun > 0 ? html`<span class="late">${tr("マイルストーンの締切を{overrun_days}日超過", { overrun_days: info.overrun })}</span>` : null}
+    </div>
+    ${editor}
+    ${links(tr("このタスクが待っているタスク"), info.preds)}
+    ${links(tr("このタスクを待っているタスク"), info.succs)}
     <div class="side-actions"><button class="btn" onClick=${onClear}>${tr("選択を外す")}</button></div>
-    <h3>${tr("このタスクが待っているタスク")}</h3>
-    <div class="link-list">${info.preds.length ? info.preds.map(link) : html`<span class="none">${tr("なし")}</span>`}</div>
-    <h3>${tr("このタスクを待っているタスク")}</h3>
-    <div class="link-list">${info.succs.length ? info.succs.map(link) : html`<span class="none">${tr("なし")}</span>`}</div>
   </div>`;
 }
 
@@ -104,7 +117,7 @@ export function GanttTab() {
   const highlightTimer = useRef(0);
   const [editData, setEditData] = useState(null);           // 選んだタスクの編集の欄（gantt_task_rows）
   const [menu, setMenu] = useState(null);                   // 右クリックメニュー {at, data}
-  const [side, setSide] = useState({ width: 290, collapsed: false }); // 右の欄の幅・折りたたみ（利用者ごとに覚える）
+  const [side, setSide] = useState({ width: 330, collapsed: false }); // 右の欄の幅・折りたたみ（利用者ごとに覚える）
   const sideRef = useRef(side);
 
   // キャンバスは1回だけ作る
@@ -155,7 +168,7 @@ export function GanttTab() {
   useEffect(() => {
     call("get_ui_prefs", [["gantt/side_width", "gantt/side_collapsed"]]).then((p) => {
       const w = Number(p["gantt/side_width"]);
-      const next = { width: w >= SIDE_MIN && w <= SIDE_MAX ? w : 290, collapsed: p["gantt/side_collapsed"] === "true" };
+      const next = { width: w >= SIDE_MIN && w <= SIDE_MAX ? w : 330, collapsed: p["gantt/side_collapsed"] === "true" };
       sideRef.current = next; setSide(next);
     }).catch(() => {});
   }, []);
@@ -432,13 +445,13 @@ export function GanttTab() {
 
   return html`<div class="gantt-tab">
     <div class="gbar card">
-      <div class="gcontrols">
+      <div class="gcontrols grow1">
         <input id="gantt-q" type="search" class="job-search" placeholder=${tr("ジョブ名で探す")} value=${filter.q}
           onInput=${(e) => setFilter({ ...filter, q: e.target.value })} />
         <${FilterPopover} open=${filterOpen && !!filterItems} setOpen=${setFilterOpen}
           onReset=${() => setFilter({ ...filter, workflow: new Set(), team: new Set(), tag: new Set(), taskTag: new Set() })}
           button=${html`<button class=${"collapse-head btn small" + (filtered ? " active" : "")} aria-expanded=${filterOpen} onClick=${() => setFilterOpen(!filterOpen)}>
-            <span class="caret">${filterOpen ? "▲" : "▼"}</span> <span class="filter-title-text">${filterTitle}</span></button>`}>
+            <${Icon} name="filter" size=${14} /><span class="filter-title-text">${filterTitle}</span></button>`}>
           ${filterItems && html`<div class="filter-body">
             <${FilterRow} title=${tr("ワークフロー")} items=${filterItems.workflow} hidden=${filter.workflow} onChange=${(v) => setFilter({ ...filter, workflow: v })} />
             <${FilterRow} title=${tr("チーム")} items=${filterItems.team} hidden=${filter.team} onChange=${(v) => setFilter({ ...filter, team: v })} />
@@ -450,6 +463,18 @@ export function GanttTab() {
           <input type="checkbox" checked=${filter.late} onChange=${(e) => setFilter({ ...filter, late: e.target.checked })} />
           ${tr("間に合わないジョブのみ表示")}</label>
         <div class="gright">
+        <fieldset class="gpanel"><legend>${tr("表示")}</legend>
+          <span class="seg">
+            <button class="btn small" onClick=${() => g && g.fit()}>${tr("全体")}</button>
+            <button class="btn small" onClick=${() => zoom(3)}>${tr("月単位")}</button>
+            <button class="btn small" onClick=${() => zoom(14)}>${tr("週単位")}</button>
+            <button class="btn small" onClick=${() => zoom(34)}>${tr("日単位")}</button>
+          </span>
+          <button class="btn small" onClick=${() => g && g.goToday()}><${Icon} name="today" size=${13} />${tr("今日")}</button>
+        </fieldset>
+        </div>
+      </div>
+      <div class="gcontrols grow2">
         <fieldset class="gpanel"><legend>${tr("並び")}</legend>
           ${prefs && sel("grouping", prefs.grouping, [["all", tr("全体")], ["workflow", tr("ワークフロー別")], ["dependency", tr("依存のつながり")]])}
           ${prefs && sel("order", prefs.order, [["start", tr("開始日順")], ["end", tr("終了日順")], ["milestone", tr("マイルストーン順")], ["priority", tr("優先度順")]])}
@@ -458,9 +483,11 @@ export function GanttTab() {
           <button class=${"btn small resort" + (stale ? " stale" : "")} title=${tr("編集などで、行が選んだ並び順どおりではなくなっています。押すと並べ直します。")}
             onClick=${() => setResortTick((n) => n + 1)}>${tr("並べ直す")}</button>
         </fieldset>
+        <span class="gsep"></span>
         <fieldset class="gpanel"><legend>${tr("依存の矢印")}</legend>
           ${prefs && sel("arrows", prefs.arrows, [["none", tr("表示しない")], ["selected", tr("選択中のみ")], ["all", tr("すべて")]])}
         </fieldset>
+        <span class="gsep"></span>
         <fieldset class="gpanel placement"><legend>${tr("配置")}</legend>
           <span class="end-label">${tr("最速")}</span>
           <input type="range" class="ratio-slider" min="0" max="100" value=${ratio == null ? 70 : ratio} disabled=${!ready}
@@ -472,16 +499,6 @@ export function GanttTab() {
             onBlur=${(e) => { const v = Math.min(100, Math.max(0, Number(e.target.value))); setRatio(v); commitRatio(v); }}
             onKeyDown=${(e) => { if (e.key === "Enter") e.target.blur(); }} /><span class="end-label">%</span>
         </fieldset>
-        <fieldset class="gpanel"><legend>${tr("表示")}</legend>
-          <span class="seg">
-            <button class="btn small" onClick=${() => g && g.fit()}>${tr("全体")}</button>
-            <button class="btn small" onClick=${() => zoom(3)}>${tr("月単位")}</button>
-            <button class="btn small" onClick=${() => zoom(14)}>${tr("週単位")}</button>
-            <button class="btn small" onClick=${() => zoom(34)}>${tr("日単位")}</button>
-          </span>
-          <button class="btn small" onClick=${() => g && g.goToday()}>${tr("今日")}</button>
-        </fieldset>
-        </div>
       </div>
     </div>
     ${errorText ? html`<div class="galert" role="alert">${errorText}</div>` : null}
