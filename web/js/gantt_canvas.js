@@ -907,6 +907,14 @@ export function createGantt(host, {
     setHighlight(set) { view.highlight = set; schedule(); },
     get labelOptions() { return view.label; },
     dayKinds: (d) => dayKind(d),
+    // 日付の範囲 [day0, day1] を幅いっぱいに表示し、タスク i の行が見える位置へ動かす（利用者ガイドの撮影用）
+    showRange(day0, day1, i) {
+      view.ppd = Math.min(MAX_PPD, Math.max(MIN_PPD, (cw - NAME_W - 16) / (day1 - day0))); resizeSpacer();
+      sc.scrollLeft = (day0 - view.d0) * view.ppd;
+      if (i != null && i >= 0) { const r = view.jobRow[G.J[i]]; if (r >= 0) sc.scrollTop = Math.max(0, view.rowTop[r] - 40); }
+      schedule();
+    },
+    get highlighted() { return [...view.highlight]; },
     get hiddenEnds() { return view.hiddenEnds || []; },
     tooltipText,
     setLabelOptions(o) { view.label = { ...view.label, ...o }; schedule(); },

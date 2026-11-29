@@ -26,8 +26,9 @@ python scripts/user_guide/capture_screenshots.py
 python scripts/user_guide/build_pdf.py
 ```
 
-- 撮影は画面を表示せずに行う（offscreen）。Linuxでは PySide6 用のシステムライブラリ
-  （CLAUDE.md「環境セットアップ」）と日本語フォント（`fonts-noto-cjk`）が要る。
+- 撮影は Web 版の画面を Playwright（Chromium）で、画面を表示せずに行う（`pip install playwright` と、
+  Linux では日本語フォント `fonts-noto-cjk` が要る）。画像は2倍の解像度で撮る。撮影の日付は固定してあるので、
+  撮る日で画像は変わらない。サンプルは一時フォルダへコピーして開くので、元のファイルは変わらない。
 - PDFは Chromium の印刷機能で作る。環境に Chromium が無ければ
   `playwright install chromium` で入れる。
 - 目次のページ番号は、1回目に印刷したPDFから各見出しのページを読み取って入れ、2回目を
