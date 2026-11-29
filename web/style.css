@@ -690,13 +690,14 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; backg
 .atoolbar .seg .btn.small:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); margin-left: 0; }
 .atoolbar .seg .btn.small:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
 .atable-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow-sm); }
-.atable { border-collapse: collapse; width: 100%; font-size: 13px; }
-.atable th { background: var(--surface-2); text-align: left; font-weight: 600; font-size: 12px; color: var(--text-muted); padding: 7px 12px; white-space: nowrap; border-bottom: 1px solid var(--border); }
-.atable td { padding: 6px 12px; white-space: nowrap; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.atable { border-collapse: collapse; width: 100%; font-size: 13px; table-layout: fixed; }
+.atable col.first { width: 180px; }
+.atable td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.atable th { background: var(--surface-2); text-align: center; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 12px; color: var(--text-muted); padding: 7px 8px; white-space: nowrap; border-bottom: 1px solid var(--border); }
+.atable td { padding: 6px 10px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .atable tbody tr:last-child td { border-bottom: 0; }
 .atable tbody tr:hover { background: var(--hover); }
-.atable .r { text-align: right; }
-.pbar { display: inline-block; width: 64px; height: 6px; margin-right: 8px; vertical-align: 1px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+.pbar { display: inline-block; width: 36px; height: 6px; margin-right: 6px; vertical-align: 1px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
 .pbar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
 .atable td.alert { color: var(--danger); }
 .atable tr.bold td { font-weight: 700; }
@@ -710,7 +711,7 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; backg
 .chart-card .alegend { padding-top: 8px; border-top: 1px solid var(--border); }
 .atable td.muted .cval { color: var(--text-muted); opacity: .7; }
 .atable td.has-bar { position: relative; }
-.atable .cbar { position: absolute; left: 6px; top: 50%; height: 18px; margin-top: -9px; max-width: calc(100% - 12px); border-radius: 4px;
+.atable .cbar { position: absolute; left: 5px; top: 50%; height: 18px; margin-top: -9px; max-width: calc(100% - 10px); border-radius: 4px;
   background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .atable td .cval { position: relative; }
 .achart { display: flex; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); position: relative; box-shadow: var(--shadow-sm); overflow: hidden; }

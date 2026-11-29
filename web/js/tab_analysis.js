@@ -43,21 +43,23 @@ function Kpis({ k }) {
   </div>`;
 }
 
-// 列: {label, cell(row), right, alert(row), bar(row)}。bar があれば、セルの後ろに値の大きさの棒を薄く描く
+// 列: {label, cell(row), alert(row), bar(row)}。見出しは中央、セルは左に寄せる。bar があれば、セルの後ろに値の大きさの棒を薄く描く
 // （最大は合計の行〈boldFirst〉を除いた行で求める）。0・「—」のセルは薄く出す
 function Table({ columns, rows, selected, onSelect, rowKey, boldFirst }) {
   const body = boldFirst ? rows.slice(1) : rows;
   const maxOf = (c) => Math.max(1, ...body.map((r) => Number(c.bar(r)) || 0));
   const maxes = columns.map((c) => (c.bar ? maxOf(c) : 0));
-  return html`<div class="atable-wrap"><table class="atable">
-    <thead><tr>${columns.map((c) => html`<th class=${c.right ? "r" : ""}>${c.label}</th>`)}</tr></thead>
+  // 列の幅: 最初の列（名前）だけ広く、残りは同じ幅にそろえる（table-layout: fixed）。列が多いときは横にスクロールする
+  return html`<div class="atable-wrap"><table class="atable" style=${{ minWidth: `${180 + 96 * (columns.length - 1)}px` }}>
+    <colgroup><col class="first" />${columns.slice(1).map(() => html`<col />`)}</colgroup>
+    <thead><tr>${columns.map((c) => html`<th title=${c.label}>${c.label}</th>`)}</tr></thead>
     <tbody>${rows.map((r, i) => html`<tr key=${i} class=${(onSelect ? "selectable " : "") + (selected === (rowKey ? rowKey(r) : i) ? "selected " : "") + (boldFirst && i === 0 ? "bold" : "")}
       onClick=${() => onSelect && onSelect(rowKey ? rowKey(r) : i)}>
       ${columns.map((c, ci) => {
         const text = c.cell(r);
         const muted = text === "—" || text === "0";
         const showBar = c.bar && !(boldFirst && i === 0);
-        return html`<td class=${(c.right ? "r " : "") + (c.alert && c.alert(r) ? "alert " : "") + (muted ? "muted " : "") + (showBar ? "has-bar" : "")}>
+        return html`<td title=${typeof text === "string" ? text : null} class=${(c.alert && c.alert(r) ? "alert " : "") + (muted ? "muted " : "") + (showBar ? "has-bar" : "")}>
           ${showBar && html`<span class="cbar" style=${{ width: `${(100 * (Number(c.bar(r)) || 0)) / maxes[ci]}%` }}></span>`}<span class="cval">${text}</span></td>`;
       })}</tr>`)}</tbody>
   </table></div>`;
@@ -84,16 +86,16 @@ function MilestoneSection({ d, a, setA }) {
   const dateText = (v) => v || "—";
   const columns = [
     { label: tr("マイルストーン"), cell: (r) => r.name },
-    { label: tr("進捗"), cell: (r) => html`<span class="pbar"><i style=${{ width: `${Math.min(100, Math.max(0, r.progress))}%` }}></i></span>${r.progress}%`, right: true },
+    { label: tr("進捗"), cell: (r) => html`<span class="pbar"><i style=${{ width: `${Math.min(100, Math.max(0, r.progress))}%` }}></i></span>${r.progress}%` },
     { label: tr("締切日"), cell: (r) => dateText(r.due) },
     { label: tr("最終終了日"), cell: (r) => dateText(r.last_end) },
-    { label: tr("スラック"), cell: (r) => (r.slack == null ? "—" : r.slack >= 0 ? tr("+{slack}日", { slack: r.slack }) : tr("{slack}日", { slack: r.slack })), right: true, alert: (r) => r.slack != null && r.slack < 0 },
-    { label: tr("超過"), cell: (r) => dash(r.overrun), right: true, alert: (r) => r.overrun > 0 },
-    { label: tr("ジョブ"), cell: (r) => fmt(r.jobs), right: true },
-    { label: tr("タスク"), cell: (r) => fmt(r.tasks), right: true },
-    { label: tr("完了"), cell: (r) => fmt(r.done), right: true },
-    { label: tr("進行中"), cell: (r) => fmt(r.in_progress), right: true },
-    { label: tr("未着手"), cell: (r) => fmt(r.not_started), right: true },
+    { label: tr("スラック"), cell: (r) => (r.slack == null ? "—" : r.slack >= 0 ? tr("+{slack}日", { slack: r.slack }) : tr("{slack}日", { slack: r.slack })), alert: (r) => r.slack != null && r.slack < 0 },
+    { label: tr("超過"), cell: (r) => dash(r.overrun), alert: (r) => r.overrun > 0 },
+    { label: tr("ジョブ"), cell: (r) => fmt(r.jobs) },
+    { label: tr("タスク"), cell: (r) => fmt(r.tasks) },
+    { label: tr("完了"), cell: (r) => fmt(r.done) },
+    { label: tr("進行中"), cell: (r) => fmt(r.in_progress) },
+    { label: tr("未着手"), cell: (r) => fmt(r.not_started) },
   ];
   let hint = tr("ジョブ件数は延べ（1ジョブが複数マイルストーンにまたがりうる）");
   if (m.empty_target) hint = tr("選択中の対象にはタスクがありません（締切に対する判定・内訳・進捗は空欄/0になります）。") + hint;
@@ -113,12 +115,12 @@ function TeamSection({ d, a, setA }) {
   const sel = ids.includes(a.teamRow) ? a.teamRow : null;
   const columns = [
     { label: tr("チーム"), cell: (r) => r.name },
-    { label: tr("ピーク"), cell: (r) => dash(r.peak), right: true, bar: (r) => r.peak },
-    { label: tr("ピーク時期"), cell: (r) => (r.peak_month ? r.peak_month.replace("-", "/") : "—"), right: true },
-    { label: tr("上限に張り付いた日数"), cell: (r) => (r.pinned_days != null ? fmt(r.pinned_days) : "—"), right: true, bar: (r) => r.pinned_days },
-    { label: tr("タスク件数"), cell: (r) => fmt(r.tasks), right: true, bar: (r) => r.tasks },
-    { label: tr("押し出された件数"), cell: (r) => dash(r.resource_adjusted), right: true },
-    { label: tr("超過件数"), cell: (r) => dash(r.overrun), right: true, alert: (r) => r.overrun > 0 },
+    { label: tr("ピーク"), cell: (r) => dash(r.peak), bar: (r) => r.peak },
+    { label: tr("ピーク時期"), cell: (r) => (r.peak_month ? r.peak_month.replace("-", "/") : "—") },
+    { label: tr("上限に張り付いた日数"), cell: (r) => (r.pinned_days != null ? fmt(r.pinned_days) : "—"), bar: (r) => r.pinned_days },
+    { label: tr("タスク件数"), cell: (r) => fmt(r.tasks), bar: (r) => r.tasks },
+    { label: tr("押し出された件数"), cell: (r) => dash(r.resource_adjusted) },
+    { label: tr("超過件数"), cell: (r) => dash(r.overrun), alert: (r) => r.overrun > 0 },
   ];
   const stackNames = Object.fromEntries(Object.entries(t.names));
   let chart = null; let title = "";
@@ -153,10 +155,10 @@ function WorkflowSection({ d, a, setA }) {
   const grans = [["month", tr("月次")], ["week", tr("週次")], ["day", tr("日次")]];
   const columns = [
     { label: tr("ワークフロー"), cell: (r) => r.name },
-    { label: tr("ジョブ件数"), cell: (r) => fmt(r.jobs), right: true, bar: (r) => r.jobs },
-    { label: tr("タスク件数"), cell: (r) => fmt(r.tasks), right: true, bar: (r) => r.tasks },
-    { label: tr("ジョブ所要期間の中央値"), cell: (r) => (r.median_duration_days == null ? "—" : tr("{median:g} 日", { median: r.median_duration_days })), right: true },
-    { label: tr("超過件数"), cell: (r) => dash(r.overrun), right: true, alert: (r) => r.overrun > 0 },
+    { label: tr("ジョブ件数"), cell: (r) => fmt(r.jobs), bar: (r) => r.jobs },
+    { label: tr("タスク件数"), cell: (r) => fmt(r.tasks), bar: (r) => r.tasks },
+    { label: tr("ジョブ所要期間の中央値"), cell: (r) => (r.median_duration_days == null ? "—" : tr("{median:g} 日", { median: r.median_duration_days })) },
+    { label: tr("超過件数"), cell: (r) => dash(r.overrun), alert: (r) => r.overrun > 0 },
   ];
   let chart = null; let title = "";
   if (w.periods.length) {
