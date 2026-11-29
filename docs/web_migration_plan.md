@@ -601,4 +601,7 @@ P1-1 で決めたこと（8 の「先に決めてほしいこと」のうち）:
   アイコンの生成（`scripts/build_icon.py`）も PySide6 から Playwright の Chromium に替えた
 - **残っている確認**: Windows 実機で exe の窓（WebView2）を開いての確認（P0 の項目: 窓の `closing`・ファイルのドロップ・
   ダイアログ・IME・WebView2 が無い PC での案内）
-
+- **ライセンス文と配布の形（v2.0.0 の続き）**: 配布物に含まれる第三者のソフトウェアのライセンス文を `webapp/licenses.py` で
+  まとめ（実行時の Python パッケージの文面はパッケージ情報から、Preact・htm・WebView2 SDK の全文は `licenses/` から）、
+  配布フォルダの `THIRD_PARTY_LICENSES.txt` と exe の中に入れる。「ヘルプ」→「バージョン情報」→「サードパーティのライセンス」で
+  読める。exe は1ファイルをやめ、フォルダ配布（`ProjectScheduler.exe` と `_internal/`）にした

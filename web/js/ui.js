@@ -93,7 +93,7 @@ export function MenuBar() {
     "-",
     { label: menuLabel(tr("オプション(&O)...")), run: () => showOptions(OptionsForm) },
   ];
-  const help = [{ label: menuLabel(tr("バージョン情報(&A)...")), run: showAbout, disabled: !s.app }];
+  const help = [{ label: menuLabel(tr("バージョン情報(&A)...")), run: () => showAbout(LicensesView), disabled: !s.app }];
   const common = { openId, setOpenId };
   return html`<nav class="menubar">
     <${Menu} id="file" label=${menuLabel(tr("ファイル(&F)"))} items=${file} ...${common} />
@@ -221,7 +221,7 @@ export function DialogHost() {
   const choose = (value) => dialog.resolve(value === "__input__" ? (inputRef.current ? inputRef.current.value : "") : value);
   const Component = dialog.component;
   return html`<div class="backdrop" role="presentation">
-    <div class="dialog" role="dialog" aria-modal="true" aria-label=${dialog.title}>
+    <div class=${"dialog" + (dialog.wide ? " wide" : "")} role="dialog" aria-modal="true" aria-label=${dialog.title}>
       <h2>${dialog.title}</h2>
       ${Component
         ? html`<${Component} options=${dialog.options} close=${dialog.resolve} />`
@@ -230,11 +230,20 @@ export function DialogHost() {
               onKeyDown=${(e) => { if (e.key === "Enter") choose("__input__"); }} />`}
           </div>
           <div class="buttons">
-            ${dialog.buttons.map((b, i) => html`<button class=${"btn" + (b.primary ? " primary" : "")} key=${i}
+            ${dialog.buttons.map((b, i) => html`<button class=${"btn" + (b.primary ? " primary" : "") + (b.left ? " left" : "")} key=${i}
               onClick=${() => choose(b.value)}>${b.label}</button>`)}
           </div>`}
     </div>
   </div>`;
+}
+
+// 第三者のソフトウェアのライセンス文（バージョン情報から開く。文面は英語のまま）
+function LicensesView({ options, close }) {
+  return html`<div class="body licenses">
+      <p class="hint">${tr("配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。")}</p>
+      <pre class="licenses-text" tabindex="0">${options.text}</pre>
+    </div>
+    <div class="buttons"><button class="btn primary" onClick=${() => close(true)}>${tr("閉じる")}</button></div>`;
 }
 
 export function ToastHost() {

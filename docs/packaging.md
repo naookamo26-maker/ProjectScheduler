@@ -23,9 +23,14 @@ python build.py                # 2回目以降
 
 | ファイル | 内容 |
 | --- | --- |
-| `dist\ProjectScheduler-<バージョン>\ProjectScheduler.exe` | アプリ本体（1ファイル。依存ライブラリ・画面・訳もすべて中に入っている） |
+| `dist\ProjectScheduler-<バージョン>\ProjectScheduler.exe` | アプリ本体（起動するファイル） |
+| `dist\ProjectScheduler-<バージョン>\_internal\` | Python・依存ライブラリ・画面・訳・アイコン・ライセンス文。exe と同じフォルダに置いたまま使う |
 | `dist\ProjectScheduler-<バージョン>\user_guide_ja.pdf` | 利用者ガイド（`docs/user_guide/`） |
+| `dist\ProjectScheduler-<バージョン>\THIRD_PARTY_LICENSES.txt` | 第三者のソフトウェアのライセンス文（下の「ライセンス文」） |
 | `dist\ProjectScheduler-<バージョン>-windows.zip` | 上のフォルダを zip にしたもの（配布用） |
+
+**フォルダ配布**なので、`ProjectScheduler-<バージョン>` のフォルダごと配る（exe だけをコピーしても動かない）。
+1ファイルの exe（`--onefile`）より起動が速く、起動のたびに一時フォルダへ展開しない。
 
 主なオプション:
 
@@ -59,8 +64,10 @@ python build.py                # 2回目以降
 `build.py` から使う。直接使うときは `pyinstaller packaging/ProjectScheduler.spec`。
 
 - エントリポイントは `run_web.py`。
-- `datas` に画面（`web/`）・訳（`locales/`）・アイコンを入れる。実行時は一時フォルダ（`sys._MEIPASS`）へ
-  展開され、`webapp/main.py` の `web_dir()` と `i18n.py` がそこから読む。
+- `datas` に画面（`web/`）・訳（`locales/`）・アイコン・ライセンス文を入れる。実行時は `_internal\`
+  （`sys._MEIPASS`）から、`webapp/main.py` の `web_dir()`・`i18n.py`・`webapp/licenses.py` が読む。
+- ライセンス文（`THIRD_PARTY_LICENSES.txt`）は spec の中で `webapp/licenses.py` の `build_text()` で作る
+  （ビルドの環境に入っているパッケージの情報から）。
 - `pandas`・`webview` を `hiddenimports` に明示している（関数の中で import しているため）。
   pywebview の Windows 用の部品（WebView2・pythonnet）は `pyinstaller-hooks-contrib` のフックが集める。
 - `excludes` で、アプリが使わないのに開発環境から拾われがちなもの（PySide6・tkinter・playwright・pytest・
@@ -69,11 +76,23 @@ python build.py                # 2回目以降
 - `console=False` により窓のアプリとしてコンソールウィンドウを表示しない。
 - `icon=` に起動用アイコン `assets/icon/app_icon.ico` を指定している（エクスプローラー・
   ショートカット・タスクバーに出る）。
-- `onefile=True`（`EXE(...)` に `a.binaries`/`a.zipfiles`/`a.datas` を直接渡し、`COLLECT(...)` を
-  使わない構成）により、単一の `.exe` にすべてを埋め込む。起動時に一時フォルダへ自己展開するぶん、
-  フォルダ配布（`--onedir`）よりわずかに起動が遅くなる。フォルダ配布に戻したい場合は、`EXE(...)` の
-  `onefile=True` を外して `exclude_binaries=True` にし、`COLLECT(exe, a.binaries, a.zipfiles, a.datas, ...)`
-  を追加すればよい。
+- フォルダ配布（`--onedir`）: `EXE(..., exclude_binaries=True)` と `COLLECT(exe, a.binaries, a.zipfiles, a.datas, ...)`。
+  1ファイルに戻したい場合は、`COLLECT(...)` を消し、`EXE(...)` に `a.binaries`・`a.zipfiles`・`a.datas` を渡して
+  `exclude_binaries=True` を外し、`onefile=True` を付ける（`build.py` の `build_exe()` の出力の場所も直す）。
+
+## ライセンス文（`THIRD_PARTY_LICENSES.txt`）
+
+配布物に含まれる第三者のソフトウェア（pandas・numpy・pywebview などの Python パッケージ、Python 本体、
+PyInstaller の起動部分、画面の JS ライブラリ〈Preact・htm〉、pywebview が同梱する WebView2 SDK の部品）の
+著作権表示とライセンスの文面。MIT・BSD・Apache は、配るときにこれらを添えることを条件にしているので、
+配布フォルダの一番上と exe の中に入れ、画面の「ヘルプ」→「バージョン情報」→「サードパーティのライセンス」
+でも読めるようにしている。
+
+- 作るのは `webapp/licenses.py`。`requirements.txt` から、ビルドする OS で入る依存をたどり、各パッケージの
+  dist-info にある LICENSE などの文面を集める（Windows でビルドすると pythonnet・tzdata なども入る）
+- パッケージの情報から取れないもの（Preact・htm・WebView2 SDK）の全文は `licenses/` に置いている。
+  `web/vendor/` のライブラリや pywebview を上げたら入手し直す（`licenses/README.md`）
+- 依存パッケージを足したら、ビルドし直すだけで文面に加わる
 
 ## 実行する PC の条件
 

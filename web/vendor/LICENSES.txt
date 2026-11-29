@@ -10,3 +10,6 @@ htm — Apache License 2.0
   Copyright 2018 Google Inc.
   https://github.com/developit/htm/blob/master/LICENSE
   （Apache 2.0 の全文: https://www.apache.org/licenses/LICENSE-2.0）
+
+全文はリポジトリの licenses/（preact-LICENSE.txt・htm-LICENSE.txt）にあり、配布物の THIRD_PARTY_LICENSES.txt に入る
+（webapp/licenses.py。画面の「バージョン情報」→「サードパーティのライセンス」でも読める）。

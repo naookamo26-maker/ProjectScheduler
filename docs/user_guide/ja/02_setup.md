@@ -3,7 +3,8 @@
 ## 起動する
 
 <img class="inline-icon" src="app-icon" alt="アプリのアイコン"> のアイコンの `ProjectScheduler.exe` をダブルクリックすると起動します。
-インストールは不要で、この1ファイルだけで動きます。
+インストールは不要です。`ProjectScheduler.exe` は、配られたフォルダ（`ProjectScheduler-<バージョン>`）の中にあります。
+同じフォルダの `_internal` フォルダも使うので、exe だけを別の場所へコピーせず、フォルダごと置いてください。
 画面の表示には、Windows 10・11 に入っている Microsoft Edge の部品（WebView2）を使います。
 起動しないときは、Microsoft の「WebView2 ランタイム」を入れてください。
 起動しているあいだは、ウィンドウの左上とタスクバーにも同じアイコンが表示されます。
@@ -81,3 +82,6 @@
 </figure>
 
 `ProjectScheduler.exe` のファイルのプロパティ（「詳細」タブ）でも、バージョンを確かめられます。
+
+「サードパーティのライセンス」を押すと、このアプリが使っている第三者のソフトウェアのライセンス文を読めます。
+配られたフォルダの `THIRD_PARTY_LICENSES.txt` と同じ内容です。

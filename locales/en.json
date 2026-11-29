@@ -683,5 +683,7 @@
  "上流→下流の順に表示": "Listed upstream → downstream",
  "他のワークフローに依存するときの、既定のタスクの対応": "Default task mapping when this workflow depends on another",
  "タスクはありません": "No tasks",
- "依存テンプレートはありません": "No dependency templates"
+ "依存テンプレートはありません": "No dependency templates",
+ "サードパーティのライセンス": "Third-party licenses",
+ "配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。": "Same as THIRD_PARTY_LICENSES.txt in the distribution folder."
 }

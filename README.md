@@ -63,7 +63,8 @@ python run_web.py --browser             # 既定のブラウザで開く（開�
 ### Windows向け `.exe`
 
 手元の Windows で `python build.py` を実行すると、`.exe` と利用者ガイドのPDFを作り、
-`dist/ProjectScheduler-<バージョン>/` と zip にまとめる。詳細は
+`dist/ProjectScheduler-<バージョン>/`（フォルダ配布。第三者のライセンス文 `THIRD_PARTY_LICENSES.txt` も入る）と
+zip にまとめる。詳細は
 [`docs/packaging.md`](docs/packaging.md) を参照。
 
 ## スケジューリングの考え方

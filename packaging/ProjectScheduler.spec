@@ -9,8 +9,10 @@
 #   pip install -r requirements-build.txt
 #   pyinstaller packaging/ProjectScheduler.spec
 #
-# 1ファイル（--onefile）の exe にする。画面（web/）・訳（locales/）・アイコンも中に入れ、
-# 起動時に一時フォルダ（sys._MEIPASS）へ展開して読む（webapp/main.py の web_dir()、i18n.py）。
+# フォルダ配布（--onedir）にする。dist/ProjectScheduler/ に ProjectScheduler.exe と _internal/（Python・依存
+# ライブラリ・画面〈web/〉・訳〈locales/〉・アイコン・ライセンス文）ができ、フォルダごと配る。
+# 実行時は sys._MEIPASS（= _internal/）から読む（webapp/main.py の web_dir()、i18n.py、webapp/licenses.py）。
+# 1ファイル（--onefile）より起動が速く、起動のたびに一時フォルダへ展開しない。
 
 import os
 import sys
@@ -47,6 +49,14 @@ with open(VERSION_FILE, "w", encoding="utf-8") as f:
 
 ICON = os.path.join(REPO_ROOT, "assets", "icon", "app_icon.ico")
 
+# 第三者のソフトウェアのライセンス文（webapp/licenses.py）。ビルドの環境のパッケージ情報から作り、
+# exe の中（画面のバージョン情報から読む）に入れる。build.py は配布フォルダの一番上にも置く
+from webapp.licenses import FILE_NAME as LICENSES_NAME, build_text  # noqa: E402
+
+LICENSES_FILE = os.path.join(REPO_ROOT, "build", LICENSES_NAME)
+with open(LICENSES_FILE, "w", encoding="utf-8") as f:
+    f.write(build_text(APP_VERSION))
+
 a = Analysis(
     [os.path.join(REPO_ROOT, "run_web.py")],
     pathex=[REPO_ROOT],
@@ -57,6 +67,7 @@ a = Analysis(
         # 多言語対応の辞書（i18n.py が sys._MEIPASS/locales から読む）
         (os.path.join(REPO_ROOT, "locales"), "locales"),
         (ICON, os.path.join("assets", "icon")),
+        (LICENSES_FILE, "."),
     ],
     # pandas は project_scheduler.py が、webview は webapp/main.py が関数の中で import するので明示する
     # （pywebview の Windows 用の部品〈WebView2・pythonnet〉は pyinstaller-hooks-contrib のフックが集める）
@@ -78,10 +89,8 @@ pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
     [],
+    exclude_binaries=True,  # 依存ライブラリは exe に埋め込まず、下の COLLECT で _internal/ に置く
     name=APP_NAME,
     # エクスプローラー・デスクトップのショートカット・タスクバーに出るアイコン。
     # 原画は assets/icon/app_icon.svg、生成は scripts/build_icon.py。
@@ -100,5 +109,15 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    onefile=True,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name=APP_NAME,
 )

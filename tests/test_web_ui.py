@@ -184,3 +184,14 @@ def test_python_events_update_the_screen(page, app):
     on_db(app, build_minimal)
     page.wait_for_function("window.__ps.state.app.schedule.state === 'fresh'")
     assert page.inner_text(".plan-band .title") == "未確定"
+
+
+def test_the_about_box_shows_the_third_party_licenses(page):
+    menu(page, "ヘルプ", "バージョン情報")
+    page.wait_for_selector(".dialog:has-text('バージョン')")
+    page.click(".dialog .btn:has-text('サードパーティのライセンス')")
+    page.wait_for_selector(".dialog.wide .licenses-text")
+    text = page.inner_text(".licenses-text")
+    assert "Third-party software notices" in text and "pandas" in text and "Jason Miller" in text
+    page.click(".dialog .btn:has-text('閉じる')")
+    page.wait_for_selector(".dialog", state="detached")

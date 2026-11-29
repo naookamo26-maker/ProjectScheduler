@@ -227,12 +227,21 @@ export async function showOptions(OptionsComponent) {
   } catch (e) { await showError(e); }
 }
 
-export function showAbout() {
-  return showDialog({
+// バージョン情報。「サードパーティのライセンス」で、同梱している第三者のソフトウェアのライセンス文を出す
+// （webapp/licenses.py。LicensesView は ui.js の画面の部品）
+export async function showAbout(LicensesView) {
+  const choice = await showDialog({
     title: tr("バージョン情報"),
     body: tr("プロジェクトスケジューラー") + "\n" + tr("バージョン {version}", { version: state.app.version }),
-    buttons: [{ label: "OK", value: true, primary: true }],
+    buttons: [{ label: tr("サードパーティのライセンス"), value: "licenses", left: true }, { label: "OK", value: true, primary: true }],
   });
+  if (choice !== "licenses" || !LicensesView) return;
+  try {
+    const result = await call("third_party_licenses");
+    await showDialog({ title: tr("サードパーティのライセンス"), component: LicensesView, options: { text: result.text }, wide: true });
+  } catch (e) {
+    await showError(e);
+  }
 }
 
 // ---- テーマ（見た目の好み。このブラウザ／窓だけに覚えておく） -----------------------------------------

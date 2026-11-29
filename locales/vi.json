@@ -683,5 +683,7 @@
  "上流→下流の順に表示": "Theo thứ tự từ đầu → cuối quy trình",
  "他のワークフローに依存するときの、既定のタスクの対応": "Ánh xạ tác vụ mặc định khi quy trình này phụ thuộc quy trình khác",
  "タスクはありません": "Không có tác vụ",
- "依存テンプレートはありません": "Không có mẫu phụ thuộc"
+ "依存テンプレートはありません": "Không có mẫu phụ thuộc",
+ "サードパーティのライセンス": "Giấy phép bên thứ ba",
+ "配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。": "Nội dung giống tệp THIRD_PARTY_LICENSES.txt trong thư mục phân phối."
 }

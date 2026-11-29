@@ -97,6 +97,7 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | オプション | Options | Tùy chọn | 选项 |
 | ヘルプ | Help | Trợ giúp | 帮助 |
 | バージョン情報 / バージョン | About / Version | Giới thiệu / Phiên bản | 关于 / 版本 |
+| サードパーティのライセンス（同梱している第三者のソフトウェアのライセンス文） | Third-party licenses | Giấy phép bên thứ ba | 第三方许可 |
 | キャンセル | Cancel | Hủy | 取消 |
 | はい / いいえ | Yes / No | Có / Không | 是 / 否 |
 | 保存 / 保存しない | Save / Don't save | Lưu / Không lưu | 保存 / 不保存 |
