@@ -1,0 +1,29 @@
+// 画面全体の状態（小さな購読式のストア）。画面の部品は useStore() で読む。
+import { useEffect, useState } from "../vendor/preact-htm.module.js";
+
+export const state = {
+  app: null,          // app_state の結果（project / schedule / plan_band / version / language）
+  tab: 0,             // アクティブなタブ
+  dataRevision: 0,    // Undo などでプロジェクトの内容が変わるたびに進む（各タブが読み直す合図）
+  dialog: null,       // 表示中のダイアログ（ui.js の DialogHost）
+  toasts: [],
+  themeMode: "auto",  // auto / light / dark
+  ready: false,
+};
+
+const listeners = new Set();
+
+export function update(patch) {
+  Object.assign(state, patch);
+  listeners.forEach((fn) => fn());
+}
+
+export function useStore() {
+  const [, force] = useState(0);
+  useEffect(() => {
+    const fn = () => force((n) => n + 1);
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+  }, []);
+  return state;
+}

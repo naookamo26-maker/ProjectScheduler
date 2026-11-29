@@ -31,6 +31,8 @@
   訳も更新する**。訳語は `docs/i18n_glossary.md` に必ず従う（新しい用語は先に足す）。
 - 訳の抜け・使われなくなった訳・差し込みの食い違い・包み忘れ・import 時に評価される
   `tr()`（モジュール直下・既定引数。定数には `N_()` を使う）は `tests/test_i18n.py`（`core`）が検出する。
+  Web版の画面（`web/js/*.js`）の文言も同じ規則で、`tr("…")` の二重引用符の文字列として書く。
+  訳の抜け・差し込みの食い違い・包み忘れは `tests/test_web_i18n.py`（`webapi`）が検出する。
 - 日付は全言語で `2026-09-24` 形式。コメント・docstring・ログは翻訳しない。
 
 ## Undo/Redo
@@ -45,7 +47,7 @@
 
 ## テストの実行範囲
 
-テストは「必要な依存パッケージ＝実行コスト」で3階層に分類してある（`pytest.ini`の
+テストは「必要な依存パッケージ＝実行コスト」で5階層に分類してある（`pytest.ini`の
 `markers`、各テストファイル冒頭の`pytestmark`）。**変更した箇所に対応する階層だけを
 実行し、全実行は下記の条件のときだけ行う。**
 
@@ -54,6 +56,8 @@
 | `core` | `gui/db.py` `gui/db_schema.py` `gui/undo_manager.py` `gui/gantt_edit.py` `i18n.py` `locales/` `app_version.py` | pytestのみ | 162件 / 約4秒 |
 | `scheduler` | `project_scheduler.py` `gui/gantt_generator.py` `gui/summary_metrics.py` `gui/plan_confirmation.py` `gui/plan_actions.py` `gui/gantt_row_order.py` | + pandas, numpy | 211件 / 約5秒 |
 | `gui` | `gui/`のウィジェット層・描画層 | + PySide6 + システムライブラリ | 269件 / 約60秒 |
+| `webapi` | `webapp/`（Web版の Python 側）、`web/js/`の訳（`tests/test_web_i18n.py`） | pytest・pandas・numpy（Qt不要。`gui`との互換テストだけ PySide6 があれば走る） | 83件 / 約15秒 |
+| `web` | `web/`（Web版の画面） | + Playwright + Chromium（無ければ skip） | 11件 / 約11秒 |
 
 変更したファイル → 実行するコマンド:
 
@@ -62,6 +66,8 @@
 | `gui/db.py`, `gui/db_schema.py`, `gui/undo_manager.py`, `gui/gantt_edit.py`, `i18n.py`, `locales/*.json`, `app_version.py` | `pytest -m core` |
 | `project_scheduler.py`, `gui/gantt_generator.py`, `gui/summary_metrics.py`, `gui/plan_confirmation.py`, `gui/plan_actions.py`, `gui/gantt_row_order.py` | `pytest -m scheduler` |
 | `gui/resource_histogram.py`, `gui/node_canvas.py`, `gui/gantt_view.py`, `gui/analysis_charts.py`, `gui/schedule_cache.py`, `gui/tab_*.py`, `gui/main.py`, `gui/widgets_common.py`, `gui/plan_band.py`, `gui/app_settings.py`, `gui/options_dialog.py`, `gui/gantt_task_editor.py`, `gui/replan_dialog.py` | `pytest -m gui` |
+| `webapp/*.py`, `run_web.py`, `web/js/*.js`（文言・訳）, `tests/js_strings.py` | `pytest -m "core or webapi"`（`test_i18n.py` が `webapp/`・`web/js/` も調べるため） |
+| `web/`（画面: `index.html`・`style.css`・`js/`）, `webapp/main.py`（起動・HTTP） | `pytest -m "core or webapi or web"` |
 | ドキュメント・README・コメントのみ | 実行しない |
 
 - 複数階層にまたがる変更は、まとめて指定する: `pytest -m "core or scheduler"`。
@@ -70,7 +76,7 @@
 
 ### 全実行（`pytest`）を行う条件
 
-次のいずれかに当てはまるときだけ、引数なしの`pytest`で642件すべてを回す。
+次のいずれかに当てはまるときだけ、引数なしの`pytest`で748件すべてを回す。
 
 - 利用者から明示的に「全部回して」と指示があったとき。
 - 影響が横断的な変更をしたとき。具体的には、DBスキーマの変更（`gui/db_schema.py`・
@@ -82,7 +88,7 @@
 ### 出力を増やさない
 
 - `pytest.ini`の`addopts`で`-q --no-header --tb=short`が既定になっている。
-  **`-v`は付けない**（642件のテスト名が出力を埋めるだけで、得られる情報は増えない）。
+  **`-v`は付けない**（748件のテスト名が出力を埋めるだけで、得られる情報は増えない）。
 - 失敗を追うときは、全体を回し直さず、失敗したテストだけを名指しで再実行する:
   `pytest tests/test_undo_redo.py::test_foo --tb=long`
 
@@ -90,6 +96,8 @@
 
 - `core`のみ: `pip install pytest`
 - `scheduler`まで: 上記 + `pip install pandas numpy`
+- `webapi`まで: `core`・`scheduler`と同じ（`gui`との互換テストは PySide6 が無ければ skip）
+- `web`まで: 上記 + `pip install playwright`（Chromium は環境に入っている。`playwright install` は不要）
 - `gui`まで: 上記 + `pip install -r requirements.txt`。Linuxでは加えて
   `apt-get update && apt-get install -y libegl1 libgl1 libxkbcommon0 libdbus-1-3`
   （これが無いとPySide6のimportが`libEGL.so.1`が見つからず失敗する）。

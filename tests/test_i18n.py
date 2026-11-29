@@ -20,12 +20,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 import i18n  # noqa: E402
+from js_strings import js_source_strings  # noqa: E402
 
 # 分類: core（pytestのみ。ソースを読むだけで、PySide6・pandasは要らない）
 pytestmark = pytest.mark.core
 
 SOURCE_FILES = sorted(
-    [ROOT / "project_scheduler.py", ROOT / "i18n.py"] + list((ROOT / "gui").glob("*.py"))
+    [ROOT / "project_scheduler.py", ROOT / "i18n.py"]
+    + list((ROOT / "gui").glob("*.py")) + list((ROOT / "webapp").glob("*.py"))
 )
 TRANSLATED_LANGUAGES = [code for code, _label in i18n.LANGUAGES if code != i18n.SOURCE_LANGUAGE]
 
@@ -40,7 +42,7 @@ _LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical"}
 _LOGGERS = {"logger", "logging", "log", "_logger"}
 # 翻訳しない定数（言語の選択肢は、それぞれの言語での呼び名のまま出す。SQL・ログ・HTML
 # テンプレートの日本語はコメントとログだけ。HTMLの文言は _html_texts() で訳して差し込む）
-_EXEMPT_ASSIGNMENTS = {"LANGUAGES", "_SCHEMA_SQL", "_LEVEL_NAME_JA", "_PLOTLY_GANTT_HTML_TEMPLATE"}
+_EXEMPT_ASSIGNMENTS = {"LANGUAGES", "_SCHEMA_SQL", "_LEVEL_NAME_JA"}
 # 翻訳しない関数（日本の祝日の名前は日付の計算のためだけに持ち、画面に出さない）
 _EXEMPT_FUNCTIONS = {"_fixed_and_moving_jp_holidays"}
 _JA = re.compile(r"[぀-ヿ㐀-鿿＀-￯]")
@@ -117,6 +119,11 @@ def _source_strings():
     return strings
 
 
+def _all_used_strings():
+    """Python と画面（web/js）のどちらかで使っている原文。"""
+    return _source_strings() | set(js_source_strings())
+
+
 def _placeholders(text):
     return {name for _lit, name, _spec, _conv in string.Formatter().parse(text) if name}
 
@@ -134,7 +141,7 @@ def test_every_marked_string_is_translated(language):
 
 @pytest.mark.parametrize("language", TRANSLATED_LANGUAGES)
 def test_no_stale_translations(language):
-    stale = sorted(set(_catalog(language)) - _source_strings())
+    stale = sorted(set(_catalog(language)) - _all_used_strings())
     assert not stale, f"{language} にソースから消えた原文の訳が残っています: {stale[:20]}"
 
 

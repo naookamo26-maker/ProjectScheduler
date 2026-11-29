@@ -98,3 +98,5 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | キャンセル | Cancel | Hủy | 取消 |
 | はい / いいえ | Yes / No | Có / Không | 是 / 否 |
 | 保存 / 保存しない | Save / Don't save | Lưu / Không lưu | 保存 / 不保存 |
+| 表示テーマ（システムに合わせる / ライト / ダーク） | Theme (Follow system / Light / Dark) | Giao diện (Theo hệ thống / Sáng / Tối) | 主题（跟随系统 / 浅色 / 深色） |
+| Web 版 | web version | phiên bản web | Web 版 |
