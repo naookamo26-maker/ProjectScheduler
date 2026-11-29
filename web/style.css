@@ -398,3 +398,30 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; backg
 .alegend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; }
 .alegend i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; }
 @media (max-width: 1000px) { .kpi-row { grid-template-columns: repeat(3, minmax(120px, 1fr)); } }
+
+/* ---- 基本情報設定タブ ---- */
+.basic { padding: 10px 12px; display: flex; flex-direction: column; gap: 12px; height: 100%; box-sizing: border-box; overflow: auto; }
+.bproject { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
+.bproject h3 { margin: 0; font-size: 14px; width: 100%; }
+.bproject .row { display: flex; align-items: center; gap: 8px; }
+.bproject input[type=text] { width: 320px; }
+.bcols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; flex: 1; min-height: 0; }
+.bpanel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; display: flex; flex-direction: column; min-width: 0; max-height: 100%; }
+.bpanel header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.bpanel h3 { margin: 0; font-size: 14px; }
+.bpanel .toolbar { display: flex; gap: 4px; flex-wrap: wrap; }
+.bpanel .bbody { overflow: auto; padding: 6px; }
+.btable { border-collapse: collapse; width: 100%; font-size: 13px; }
+.btable th { text-align: left; font-weight: 600; padding: 4px 6px; background: var(--surface-2); border-bottom: 1px solid var(--border); white-space: nowrap; }
+.btable td { padding: 2px 3px; border-bottom: 1px solid var(--border); }
+.btable input, .btable select, .tree input { width: 100%; box-sizing: border-box; font: inherit; }
+.btable tr.selected, .tree-row.selected { background: var(--g-row-sel); }
+.tree-head, .tree-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: center; padding: 2px 4px; font-size: 13px; }
+.tree-head { font-weight: 600; background: var(--surface-2); border-bottom: 1px solid var(--border); padding: 4px; }
+.tree-row.child { padding-left: 22px; }
+.tree-row.team input { font-weight: 600; }
+.fixed-date { color: var(--text-muted); padding: 0 6px; }
+.form-error { color: var(--danger); margin-top: 6px; font-size: 13px; }
+.dialog .body .row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.dialog .body .row label { min-width: 150px; }
+@media (max-width: 1000px) { .bcols { grid-template-columns: 1fr; } }

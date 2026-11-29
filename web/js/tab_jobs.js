@@ -178,7 +178,7 @@ function JobsList({ data, filter, sort, setSort, selected, onSelect, onEdit, act
 
 // ---- マイルストーンの整合性ダイアログ -----------------------------------------------------------
 
-function RepairDialog({ options, close }) {
+export function RepairDialog({ options, close }) {
   const label = (name, end) => (name == null && end == null ? tr("（未設定）") : tr("{name}（{end_date}）", { name, end_date: end }));
   return html`<div class="body"><p>${options.text}</p>
       <table class="plain"><thead><tr><th>${tr("ジョブ")}</th><th>${tr("タスク")}</th><th>${tr("現在")}</th><th>${tr("調整後")}</th></tr></thead>

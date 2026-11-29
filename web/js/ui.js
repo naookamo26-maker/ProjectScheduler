@@ -4,6 +4,7 @@ import {
   TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, showAbout, showOptions, undo,
 } from "./actions.js";
 import { menuLabel, tr } from "./i18n.js";
+import { BasicTab } from "./tab_basic.js";
 import { AnalysisTab } from "./tab_analysis.js";
 import { GanttTab } from "./tab_gantt.js";
 import { runPlanAction, useCanConfirmSelected } from "./plan_actions.js";
@@ -101,7 +102,7 @@ export function tabDefinitions() {
   const migrating = tr("このタブは Web 版へ移行中です。");
   const placeholder = (title, text) => () => html`<${EmptyState} title=${title} text=${text} note=${migrating} />`;
   return [
-    { title: tr("基本情報設定"), panel: placeholder(tr("基本情報設定"), tr("プロジェクト名・開始日・マイルストーン・チーム・休業日をここで設定します。")) },
+    { title: tr("基本情報設定"), panel: BasicTab },
     { title: tr("ワークフロー設計"), panel: placeholder(tr("ワークフロー設計"), tr("ワークフローとタスクの依存関係、およびワークフロー間の依存テンプレートをここで設計します。")) },
     { title: tr("ジョブ作成"), panel: JobsTab },
     { title: tr("ガントチャート"), panel: GanttTab },

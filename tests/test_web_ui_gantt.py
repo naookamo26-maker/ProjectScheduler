@@ -681,11 +681,17 @@ def test_a_move_makes_a_draft_that_can_be_discarded_and_the_tooltip_tells_both_p
         if page.evaluate("() => window.__ps.gantt.model === window.__m1"):
             break
     page.click("button:has-text('日単位')")
-    idx = select_bars(page, ("ジョブ1", "設計"))
-    page.evaluate("l => window.__ps.gantt.setSelection(l)", idx)
-    b = bar(page, "ジョブ1", "設計")
-    x = (b["x1"] + b["x2"]) / 2
-    drag(page, x, b["y"], x + 34 * 2, b["y"])
+    for _ in range(4):  # 確定後の再描画と重なるとドラッグが空振りすることがあるので、変更案にならなければやり直す
+        idx = select_bars(page, ("ジョブ1", "設計"))
+        page.evaluate("l => window.__ps.gantt.setSelection(l)", idx)
+        b = bar(page, "ジョブ1", "設計")
+        x = (b["x1"] + b["x2"]) / 2
+        drag(page, x, b["y"], x + 34 * 2, b["y"])
+        try:
+            page.wait_for_function("() => document.querySelector('.plan-band').dataset.status === 'draft'", timeout=5000)
+            break
+        except Exception:  # noqa: BLE001 - 空振り
+            page.wait_for_timeout(500)
     wait_band(page, "draft")
     assert page.locator(".band-confirm_selected").is_disabled() is False
     tip = page.evaluate("() => { const g = window.__ps.gantt; return g.tooltipText(g.selected[0]); }")

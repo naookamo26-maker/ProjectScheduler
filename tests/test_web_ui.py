@@ -25,7 +25,7 @@ def test_new_project_enables_the_tabs_and_shows_the_band_and_title(page):
     assert page.inner_text(".plan-band .title") == "未確定"
     assert page.title() == "プロジェクトスケジューラー — *無題（未保存）"
     assert len(page.query_selector_all(".tab")) == 5
-    page.click(".tab:has-text('基本情報設定')")  # まだ移していないタブは、案内だけ
+    page.click(".tab:has-text('ワークフロー設計')")  # まだ移していないタブは、案内だけ
     assert page.is_visible(".tab-panel :text('Web 版へ移行中')")
 
 
