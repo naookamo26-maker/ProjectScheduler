@@ -1,0 +1,212 @@
+// ワークフローのノード図（SVG）。gui/node_canvas.py の置き換えの、描画と操作の部分。
+// 座標（自動整列）は Python 側（webapp/workflows.py）が決めて渡す。ここでドラッグして動かした位置は、
+// 内容が変わる（読み直す）までの一時的なもの（今のアプリと同じ。座標は DB に保存しない）。
+// 操作: クリックで選択（Ctrl/Shift で追加）・背景のドラッグで移動・ホイールで拡大縮小・A キーで全体・F キーで選択だけを表示・
+//       ノードの右の丸から別のノードへドラッグして依存を作る・ダブルクリックで編集・右クリックでメニュー・Delete で削除。
+import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
+import { tr } from "./i18n.js";
+
+export const NODE_W = 170;
+export const NODE_H = 64;
+const HEADER_H = 20;
+const ANCHOR_R = 8;
+const TPL_COLOR = "#c2158c";
+const TPL_FILL = "#fbe6f4";
+
+export const keyOf = (kind, id) => `${kind}:${id}`;
+
+function Fit(boxes, w, h, pad = 40) {
+  if (!boxes.length || w <= 0 || h <= 0) return { tx: pad, ty: pad, k: 1 };
+  const x0 = Math.min(...boxes.map((b) => b.x)); const y0 = Math.min(...boxes.map((b) => b.y));
+  const x1 = Math.max(...boxes.map((b) => b.x + b.w)); const y1 = Math.max(...boxes.map((b) => b.y + b.h));
+  const k = Math.max(0.2, Math.min(1.5, (w - 2 * pad) / (x1 - x0), (h - 2 * pad) / (y1 - y0)));
+  return { k, tx: (w - (x1 - x0) * k) / 2 - x0 * k, ty: (h - (y1 - y0) * k) / 2 - y0 * k };
+}
+
+export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete, onFitKey }) {
+  const box = useRef(null);
+  const svgRef = useRef(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [view, setView] = useState({ tx: 40, ty: 40, k: 1 });
+  const [moved, setMoved] = useState({});           // ドラッグで動かした一時的な位置 {key: {x, y}}
+  const [drag, setDrag] = useState(null);           // 進行中の操作
+  const fitted = useRef(null);
+  const selSet = new Set(sel);
+
+  useEffect(() => {
+    const el = box.current; if (!el) return undefined;
+    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    measure(); const ro = new ResizeObserver(measure); ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // 内容が変わったら、一時的な位置は捨てる。ワークフローを開いた直後は全体表示にする
+  useEffect(() => { setMoved({}); }, [g]);
+  const place = (kind, item) => moved[keyOf(kind, item.id)] || { x: item.x, y: item.y };
+  const boxes = (only) => [
+    ...g.nodes.filter((n) => !only || only.has(keyOf("t", n.id))).map((n) => ({ ...place("t", n), w: NODE_W, h: NODE_H })),
+    ...g.templates.filter((n) => !only || only.has(keyOf("p", n.id))).map((n) => ({ ...place("p", n), w: NODE_W, h: NODE_H })),
+  ];
+  const fit = (only) => { const b = boxes(only && only.size ? only : null); setView(Fit(b, size.w, size.h)); };
+  useEffect(() => {
+    // ワークフローを開いたとき、またはタスク・疑似ノードの数が変わったとき（新しいものが画面の外に出ないように）全体を表示する
+    const key = `${g.id}:${g.nodes.length}:${g.templates.length}`;
+    if (size.w > 0 && fitted.current !== key) { fitted.current = key; fit(null); }
+  }, [g.id, g.nodes.length, g.templates.length, size.w, size.h]);
+
+  const nodeBy = new Map(g.nodes.map((n) => [n.id, n]));
+  const toWorld = (e) => {
+    const r = svgRef.current.getBoundingClientRect();
+    return { x: (e.clientX - r.left - view.tx) / view.k, y: (e.clientY - r.top - view.ty) / view.k };
+  };
+  const hitNode = (p) => g.nodes.find((n) => { const q = place("t", n); return p.x >= q.x && p.x <= q.x + NODE_W && p.y >= q.y && p.y <= q.y + NODE_H; });
+
+  // ---- 操作 ----
+  const onPointerDown = (e) => {
+    if (e.button !== 0) return;
+    const target = e.target.closest("[data-k]");
+    const kind = target && target.dataset.k;
+    const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+    svgRef.current.focus();
+    if (kind === "anchor") { // 出力の丸から依存を作る
+      const id = Number(target.dataset.id); const n = nodeBy.get(id); const q = place("t", n);
+      setDrag({ type: "connect", from: id, x0: q.x + NODE_W, y0: q.y + NODE_H / 2, at: toWorld(e) });
+      svgRef.current.setPointerCapture(e.pointerId); e.preventDefault(); return;
+    }
+    if (kind === "t" || kind === "p" || kind === "e") {
+      const key = keyOf(kind, target.dataset.id);
+      let next = sel;
+      if (additive) next = selSet.has(key) ? sel.filter((k) => k !== key) : [...sel, key];
+      else if (!selSet.has(key)) next = [key];
+      onSelect(next);
+      if (kind !== "e") {
+        const starts = {};
+        for (const k of next) {
+          const [kk, id] = k.split(":"); if (kk === "e") continue;
+          const item = (kk === "t" ? g.nodes : g.templates).find((n) => String(n.id) === id); if (item) starts[k] = place(kk, item);
+        }
+        setDrag({ type: "nodes", x0: e.clientX, y0: e.clientY, starts, moved: false });
+        svgRef.current.setPointerCapture(e.pointerId);
+      }
+      e.preventDefault(); return;
+    }
+    // 背景: ドラッグで移動。動かさずに離したら選択を解除
+    setDrag({ type: "pan", x0: e.clientX, y0: e.clientY, tx: view.tx, ty: view.ty, moved: false, additive });
+    svgRef.current.setPointerCapture(e.pointerId); e.preventDefault();
+  };
+  const onPointerMove = (e) => {
+    if (!drag) return;
+    if (drag.type === "pan") {
+      const dx = e.clientX - drag.x0; const dy = e.clientY - drag.y0;
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+      setDrag({ ...drag, moved: true }); setView({ ...view, tx: drag.tx + dx, ty: drag.ty + dy });
+    } else if (drag.type === "nodes") {
+      const dx = (e.clientX - drag.x0) / view.k; const dy = (e.clientY - drag.y0) / view.k;
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+      if (!drag.moved) setDrag({ ...drag, moved: true });
+      setMoved((cur) => ({ ...cur, ...Object.fromEntries(Object.entries(drag.starts).map(([k, p]) => [k, { x: p.x + dx, y: p.y + dy }])) }));
+    } else if (drag.type === "connect") setDrag({ ...drag, at: toWorld(e) });
+  };
+  const onPointerUp = (e) => {
+    if (!drag) return;
+    if (drag.type === "connect") {
+      const target = hitNode(toWorld(e));
+      if (target && target.id !== drag.from) onConnect(drag.from, target.id);
+    } else if (drag.type === "pan" && !drag.moved && !drag.additive) onSelect([]);
+    setDrag(null);
+  };
+  const onWheel = (e) => {
+    e.preventDefault();
+    const r = svgRef.current.getBoundingClientRect(); const px = e.clientX - r.left; const py = e.clientY - r.top;
+    const k = Math.max(0.2, Math.min(3, view.k * (e.deltaY < 0 ? 1.12 : 1 / 1.12)));
+    setView({ k, tx: px - (px - view.tx) * (k / view.k), ty: py - (py - view.ty) * (k / view.k) });
+  };
+  useEffect(() => {
+    const el = svgRef.current; if (!el) return undefined;
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  });
+  const onKeyDown = (e) => {
+    if (e.key === "Delete" || e.key === "Backspace") { if (sel.length) { e.preventDefault(); onDelete(); } }
+    else if ((e.key === "a" || e.key === "A") && !e.ctrlKey && !e.metaKey) { fit(null); }
+    else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey) { fit(new Set(sel)); }
+  };
+  // ポインターを捕まえている間は、イベントの対象が svg 自身になる。そのため、座標からも探す
+  const targetOf = (e) => {
+    const t = e.target.closest && e.target.closest("[data-k]");
+    if (t) return t.dataset.k !== "anchor" ? { kind: t.dataset.k, id: Number(t.dataset.id) } : null;
+    const p = toWorld(e);
+    const n = hitNode(p); if (n) return { kind: "t", id: n.id };
+    const tpl = g.templates.find((x) => { const q = place("p", x); return p.x >= q.x && p.x <= q.x + NODE_W && p.y >= q.y && p.y <= q.y + NODE_H; });
+    return tpl ? { kind: "p", id: tpl.id } : null;
+  };
+  const onDouble = (e) => { const t = targetOf(e); if (t) onOpen(t.kind, t.id); };
+  const onContext = (e) => {
+    e.preventDefault();
+    const t = targetOf(e); const key = t && keyOf(t.kind, t.id);
+    if (t && !selSet.has(key)) onSelect([key]);
+    onMenu({ x: e.clientX, y: e.clientY }, t);
+  };
+  useEffect(() => { if (onFitKey) onFitKey.current = fit; });
+
+  // ---- 描画 ----
+  const anchorOut = (kind, item) => { const q = place(kind, item); return { x: q.x + NODE_W, y: q.y + (kind === "p" ? HEADER_H + (NODE_H - HEADER_H) / 2 : NODE_H / 2) }; };
+  const anchorIn = (item) => { const q = place("t", item); return { x: q.x, y: q.y + NODE_H / 2 }; };
+  const curve = (a, b) => { const dx = Math.max(30, Math.abs(b.x - a.x) / 2); return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`; };
+  const arrow = (b) => `${b.x},${b.y} ${b.x - 9},${b.y - 4.5} ${b.x - 9},${b.y + 4.5}`;
+  const taskBoxes = g.nodes.map((n) => place("t", n));
+  const allBoxes = [...taskBoxes, ...g.templates.map((n) => place("p", n))];
+  const markerY = allBoxes.length ? Math.min(...allBoxes.map((b) => b.y)) - 40 : 0;
+  const mx0 = taskBoxes.length ? Math.min(...taskBoxes.map((b) => b.x)) : 0;
+  const mx1 = taskBoxes.length ? Math.max(...taskBoxes.map((b) => b.x + NODE_W)) : 0;
+  const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+  return html`<div class="wgraph" ref=${box}>
+    <svg ref=${svgRef} tabindex="0" class=${"wsvg" + (drag && drag.type === "pan" && drag.moved ? " panning" : "")}
+      onPointerDown=${onPointerDown} onPointerMove=${onPointerMove} onPointerUp=${onPointerUp}
+      onDblClick=${onDouble} onContextMenu=${onContext} onKeyDown=${onKeyDown}>
+      <defs><marker id="warrow" markerWidth="1" markerHeight="1"></marker></defs>
+      <g transform=${`translate(${view.tx},${view.ty}) scale(${view.k})`}>
+        ${g.nodes.length > 0 && html`<g class="wmarker"><line x1=${mx0} x2=${mx1} y1=${markerY} y2=${markerY} />
+          <line x1=${mx0} x2=${mx0} y1=${markerY - 6} y2=${markerY + 6} /><line x1=${mx1} x2=${mx1} y1=${markerY - 6} y2=${markerY + 6} />
+          <rect x=${(mx0 + mx1) / 2 - 38} y=${markerY - 10} width="76" height="20" class="wmarker-bg" />
+          <text x=${(mx0 + mx1) / 2} y=${markerY + 4} text-anchor="middle">${tr("最短{days}日", { days: g.min_duration })}</text></g>`}
+        ${g.edges.map((e) => {
+          const p = nodeBy.get(e.pred); const s = nodeBy.get(e.succ); if (!p || !s) return null;
+          const a = anchorOut("t", p); const b = anchorIn(s); const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          const on = selSet.has(keyOf("e", e.id));
+          return html`<g key=${"e" + e.id} class=${"wedge" + (on ? " selected" : "")}>
+            <path d=${curve(a, b)} class="wedge-line" /><polygon points=${arrow(b)} class="wedge-head" />
+            <path d=${curve(a, b)} class="wedge-hit" data-k="e" data-id=${e.id} />
+            ${e.label && html`<g><rect x=${mid.x - 18} y=${mid.y - 9} width="36" height="18" rx="3" class="wedge-label-bg" /><text x=${mid.x} y=${mid.y + 4} text-anchor="middle" class="wedge-label">${e.label}</text></g>`}</g>`;
+        })}
+        ${g.templates.map((t) => {
+          const target = nodeBy.get(t.task_id); if (!target) return null;
+          const a = anchorOut("p", t); const b = anchorIn(target);
+          return html`<g key=${"te" + t.id}><path d=${curve(a, b)} class="wtpl-line" /><polygon points=${arrow(b)} fill=${TPL_COLOR} /></g>`;
+        })}
+        ${g.nodes.map((n) => {
+          const q = place("t", n); const on = selSet.has(keyOf("t", n.id));
+          return html`<g key=${"t" + n.id} class=${"wnode" + (on ? " selected" : "")} transform=${`translate(${q.x},${q.y})`}>
+            <rect width=${NODE_W} height=${NODE_H} rx="6" fill=${n.color} class="wnode-body" data-k="t" data-id=${n.id} />
+            <text x="10" y="22" class="wnode-name" pointer-events="none">${clip(n.name, 20)}</text>
+            <text x="10" y="40" class="wnode-sub" pointer-events="none">${clip(n.team_name, 16)}</text>
+            <text x="10" y="55" class="wnode-sub" pointer-events="none">${tr("{default_days}日", { default_days: n.days })}</text>
+            <circle cx="0" cy=${NODE_H / 2} r=${ANCHOR_R} class="wanchor" pointer-events="none" />
+            <circle cx=${NODE_W} cy=${NODE_H / 2} r=${ANCHOR_R} class="wanchor out" data-k="anchor" data-id=${n.id} /></g>`;
+        })}
+        ${g.templates.map((t) => {
+          const q = place("p", t); const on = selSet.has(keyOf("p", t.id));
+          return html`<g key=${"tp" + t.id} class=${"wtpl" + (on ? " selected" : "")} transform=${`translate(${q.x},${q.y})`}>
+            <rect width=${NODE_W} height=${NODE_H} fill=${TPL_FILL} stroke=${TPL_COLOR} stroke-dasharray="5 3" class="wtpl-body" data-k="p" data-id=${t.id} />
+            <rect width=${NODE_W} height=${HEADER_H} fill=${TPL_COLOR} pointer-events="none" />
+            <text x="8" y="14" class="wtpl-head" pointer-events="none">${tr("依存テンプレート")}</text>
+            <text x="8" y="36" class="wtpl-text" pointer-events="none">${clip(t.workflow_name, 22)}</text>
+            <text x="8" y="53" class="wtpl-text" pointer-events="none">${clip(t.target_name, 22)}</text></g>`;
+        })}
+        ${drag && drag.type === "connect" && html`<line x1=${drag.x0} y1=${drag.y0} x2=${drag.at.x} y2=${drag.at.y} class="wconnect" />`}
+      </g>
+    </svg>
+    ${g.nodes.length === 0 && g.templates.length === 0 && html`<div class="wempty">${tr("何もない場所を右クリックして、タスクを追加してください。")}</div>`}
+  </div>`;
+}

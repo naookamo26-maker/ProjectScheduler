@@ -693,9 +693,9 @@ def test_a_move_makes_a_draft_that_can_be_discarded_and_the_tooltip_tells_both_p
         except Exception:  # noqa: BLE001 - 空振り
             page.wait_for_timeout(500)
     wait_band(page, "draft")
-    assert page.locator(".band-confirm_selected").is_disabled() is False
-    tip = page.evaluate("() => { const g = window.__ps.gantt; return g.tooltipText(g.selected[0]); }")
-    assert "確定:" in tip and "変更案:" in tip
+    # 結果が届くまで待つ（変更案の帯になった直後は、ボタンの可否・ツールチップがまだ前の状態のことがある）
+    page.wait_for_function("() => { const b = document.querySelector('.band-confirm_selected'); return b && !b.disabled; }")
+    page.wait_for_function("() => { const g = window.__ps.gantt; const t = g.tooltipText(g.selected[0]); return t.includes('確定:') && t.includes('変更案:'); }")
     page.click(".band-discard")
     page.click(".dialog .btn.primary")
     wait_band(page, "confirmed")

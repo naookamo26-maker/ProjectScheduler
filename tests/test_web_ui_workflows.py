@@ -1,0 +1,163 @@
+"""ワークフロー設計タブの画面テスト（Playwright）。"""
+
+import pytest
+
+from test_web_ui_gantt import ids  # noqa: F401 - fixture を使う
+from web_helpers import app, browser, menu, on_db, page  # noqa: F401 - fixture を使う
+
+pytestmark = pytest.mark.web
+
+
+def open_wf(page):
+    page.click(".tab:has-text('ワークフロー設計')")
+    page.wait_for_selector(".wsvg")
+    page.wait_for_selector(".wnode")
+
+
+def node(page, name):
+    return page.locator(".wnode", has_text=name)
+
+
+def center(page, locator):
+    b = locator.bounding_box()
+    return b["x"] + b["width"] / 2, b["y"] + b["height"] / 2
+
+
+def test_the_node_view_shows_nodes_edges_the_shortest_days_and_selects_by_click(page, ids):
+    open_wf(page)
+    assert page.locator(".wnode").count() == 3 and page.locator(".wedge").count() == 2
+    assert "最短10日" in page.text_content(".wmarker")
+    assert page.inner_text(".wlist .wl-item.selected") == "WF-A"
+    # 左→右に設計→実装→検証
+    xs = [node(page, n).bounding_box()["x"] for n in ("設計", "実装", "検証")]
+    assert xs == sorted(xs)
+    node(page, "実装").locator(".wnode-body").click()
+    assert page.locator(".wnode.selected").count() == 1
+    page.keyboard.down("Control")
+    node(page, "検証").locator(".wnode-body").click()
+    page.keyboard.up("Control")
+    assert page.locator(".wnode.selected").count() == 2
+
+
+def test_a_task_is_added_from_the_context_menu_with_predecessors(page, ids, app):
+    open_wf(page)
+    box = page.locator(".wsvg").bounding_box()
+    page.mouse.click(box["x"] + 200, box["y"] + box["height"] - 60, button="right")
+    page.click(".ctxmenu .ctx-item:has-text('タスクを追加')")
+    page.fill("#td-name", "追加タスク")
+    page.fill("#td-days", "4")
+    page.locator(".checklist label", has_text="設計").locator("input").check()
+    page.click(".dialog .btn.primary")
+    page.wait_for_function("document.querySelectorAll('.wnode').length === 4")
+    assert page.locator(".wedge").count() == 3
+    # 名前が空のときは、理由を出して入力し直せる
+    page.mouse.click(box["x"] + 200, box["y"] + box["height"] - 60, button="right")
+    page.click(".ctxmenu .ctx-item:has-text('タスクを追加')")
+    page.click(".dialog .btn.primary")
+    page.wait_for_selector(".dialog:has-text('名前を入力してください')")
+    page.click(".dialog .btn.primary")
+    page.wait_for_selector("#td-name")
+    page.click(".dialog .btn:has-text('キャンセル')")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("document.querySelectorAll('.wnode').length === 3")
+
+
+def test_dragging_from_the_output_circle_creates_a_dependency_and_a_cycle_is_refused(page, ids):
+    open_wf(page)
+    a1, a3 = node(page, "設計"), node(page, "検証")
+    out = a1.locator(".wanchor.out")
+    x0, y0 = center(page, out)
+    x1, y1 = center(page, a3.locator(".wnode-body"))
+    page.mouse.move(x0, y0); page.mouse.down(); page.mouse.move(x1, y1, steps=8); page.mouse.up()
+    page.wait_for_function("document.querySelectorAll('.wedge').length === 3")
+    # 検証 → 設計 は循環になるので、理由を出して拒否する
+    out = a3.locator(".wanchor.out")
+    x0, y0 = center(page, out)
+    x1, y1 = center(page, a1.locator(".wnode-body"))
+    page.mouse.move(x0, y0); page.mouse.down(); page.mouse.move(x1, y1, steps=8); page.mouse.up()
+    page.wait_for_selector(".dialog:has-text('循環依存')")
+    page.click(".dialog .btn.primary")
+    assert page.locator(".wedge").count() == 3
+
+
+def test_an_edge_kind_and_lag_are_edited_and_labelled_and_the_shortest_days_follow(page, ids):
+    open_wf(page)
+    b = page.locator(".wedge-line").first.bounding_box()  # 高さ0の線なので、座標で押す
+    page.mouse.dblclick(b["x"] + b["width"] / 2, b["y"])
+    page.wait_for_selector(".dialog #ed-lag")
+    page.select_option(".dialog select", "SS")
+    page.fill("#ed-lag", "2")
+    assert "開始から 2 営業日空けてから" in page.inner_text(".dialog .hint")
+    page.click(".dialog .btn.primary")
+    page.wait_for_function("document.querySelector('.wedge-label') && document.querySelector('.wedge-label').textContent === 'SS+2'")
+    assert "最短" in page.text_content(".wmarker") and "最短10日" not in page.text_content(".wmarker")
+
+
+def test_a_selection_is_deleted_at_once_with_a_bridge_and_one_undo(page, ids):
+    open_wf(page)
+    node(page, "実装").locator(".wnode-body").click()
+    page.keyboard.press("Delete")
+    page.wait_for_selector(".dialog:has-text('参照されています')")  # ジョブが使っているタスクは、確認が出る
+    page.click(".dialog .btn.primary")
+    page.wait_for_function("document.querySelectorAll('.wnode').length === 2")
+    assert page.locator(".wedge").count() == 1  # 設計→検証に繋ぎ直す
+    page.wait_for_function("window.__ps.state.app.project.can_undo")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("document.querySelectorAll('.wnode').length === 3")
+    assert page.locator(".wedge").count() == 2
+
+
+def test_a_template_pseudo_node_is_added_edited_and_deleted(page, ids):
+    open_wf(page)
+    box = page.locator(".wsvg").bounding_box()
+    page.mouse.click(box["x"] + 200, box["y"] + box["height"] - 60, button="right")
+    page.click(".ctxmenu .ctx-item:has-text('依存テンプレートを追加')")
+    page.click(".dialog .btn.primary")
+    page.wait_for_selector(".wtpl")
+    assert "依存テンプレート" in page.text_content(".wtpl")
+    page.locator(".wtpl-body").click()
+    page.keyboard.press("Delete")
+    page.wait_for_function("document.querySelectorAll('.wtpl').length === 0")
+
+
+def test_the_table_view_lists_tasks_upstream_first_and_shares_the_dialogs(page, ids):
+    open_wf(page)
+    page.click(".asubtab:has-text('テーブルビュー')")
+    rows = page.locator(".task-row")
+    assert rows.count() == 3 and "設計" in rows.nth(0).inner_text() and "実装" in rows.nth(2 - 1).inner_text()
+    assert "設計" in rows.nth(1).inner_text()  # 先行タスク
+    rows.nth(2).dblclick()
+    page.wait_for_selector("#td-name")
+    assert page.input_value("#td-name") == "検証"
+    page.click(".dialog .btn:has-text('キャンセル')")
+    page.click(".wtables .bpanel:first-child button:has-text('＋ 追加')")
+    page.fill("#td-name", "表から追加")
+    page.click(".dialog .btn.primary")
+    page.wait_for_function("document.querySelectorAll('.task-row').length === 4")
+
+
+def test_workflows_are_added_renamed_and_a_used_one_is_not_deleted(page, ids):
+    open_wf(page)
+    page.click(".wlist button:has-text('＋追加')")
+    page.fill(".dialog input[type=text]", "新WF")
+    page.click(".dialog .btn.primary")
+    page.wait_for_function("document.querySelectorAll('.wl-item').length === 3")
+    page.wait_for_function("() => { const e = document.querySelector('.wl-item.selected'); return e && e.innerText === '新WF'; }")
+    page.locator(".wl-item", has_text="新WF").dblclick()
+    page.fill(".dialog input[type=text]", "改名WF")
+    page.click(".dialog .btn.primary")
+    page.wait_for_selector(".wl-item:has-text('改名WF')")
+    page.click(".wl-item:has-text('WF-A')")
+    page.click(".wlist button:has-text('－削除')")
+    page.wait_for_selector(".dialog:has-text('参照されているため削除できません')")
+    page.click(".dialog .btn.primary")
+    page.click(".wl-item:has-text('改名WF')")
+    page.click(".wlist button:has-text('－削除')")
+    page.wait_for_function("document.querySelectorAll('.wl-item').length === 2")
+
+
+def test_double_clicking_a_node_opens_the_editor(page, ids):
+    open_wf(page)
+    node(page, "検証").locator(".wnode-body").dblclick()
+    page.wait_for_selector("#td-name")
+    assert page.input_value("#td-name") == "検証"

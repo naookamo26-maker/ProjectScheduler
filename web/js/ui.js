@@ -4,6 +4,7 @@ import {
   TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, showAbout, showOptions, undo,
 } from "./actions.js";
 import { menuLabel, tr } from "./i18n.js";
+import { WorkflowsTab } from "./tab_workflows.js";
 import { BasicTab } from "./tab_basic.js";
 import { AnalysisTab } from "./tab_analysis.js";
 import { GanttTab } from "./tab_gantt.js";
@@ -99,11 +100,9 @@ export function EmptyState({ title, text, note }) {
 
 // タブの一覧。タブごとの中身は、段階（P2〜P6）で移すときに panel を差し替える。
 export function tabDefinitions() {
-  const migrating = tr("このタブは Web 版へ移行中です。");
-  const placeholder = (title, text) => () => html`<${EmptyState} title=${title} text=${text} note=${migrating} />`;
   return [
     { title: tr("基本情報設定"), panel: BasicTab },
-    { title: tr("ワークフロー設計"), panel: placeholder(tr("ワークフロー設計"), tr("ワークフローとタスクの依存関係、およびワークフロー間の依存テンプレートをここで設計します。")) },
+    { title: tr("ワークフロー設計"), panel: WorkflowsTab },
     { title: tr("ジョブ作成"), panel: JobsTab },
     { title: tr("ガントチャート"), panel: GanttTab },
     { title: tr("プロジェクト分析"), panel: AnalysisTab },

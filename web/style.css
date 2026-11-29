@@ -425,3 +425,39 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; backg
 .dialog .body .row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
 .dialog .body .row label { min-width: 150px; }
 @media (max-width: 1000px) { .bcols { grid-template-columns: 1fr; } }
+
+/* ---- ワークフロー設計タブ ---- */
+.workflows { display: flex; height: 100%; min-height: 0; }
+.wlist { width: 230px; flex: none; border-right: 1px solid var(--border); display: flex; flex-direction: column; background: var(--surface); }
+.wlist-tools { display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); }
+.wlist ul { list-style: none; margin: 0; padding: 4px; overflow: auto; flex: 1; }
+.wl-item { padding: 6px 10px; border-radius: 4px; cursor: pointer; user-select: none; }
+.wl-item:hover { background: var(--hover); }
+.wl-item.selected { background: var(--g-row-sel); font-weight: 600; }
+.wmain { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.wviews { display: flex; gap: 2px; padding: 6px 10px 0; border-bottom: 1px solid var(--border); }
+.wgraph { flex: 1; min-height: 0; position: relative; background: var(--surface); }
+.wsvg { width: 100%; height: 100%; display: block; outline: none; cursor: grab; user-select: none; touch-action: none; }
+.wsvg.panning { cursor: grabbing; }
+.wempty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-muted); pointer-events: none; }
+.wnode-body { stroke: rgba(0, 0, 0, .3); stroke-width: 1; cursor: move; }
+.wnode.selected .wnode-body { stroke: var(--accent); stroke-width: 3; }
+.wnode-name { font-size: 13px; font-weight: 600; fill: #1f2328; }
+.wnode-sub { font-size: 11px; fill: #3d444d; }
+.wanchor { fill: var(--surface); stroke: var(--text-muted); stroke-width: 1.5; }
+.wanchor.out { cursor: crosshair; fill: var(--accent); stroke: var(--surface); }
+.wedge-line { fill: none; stroke: var(--text-muted); stroke-width: 2; }
+.wedge-head { fill: var(--text-muted); }
+.wedge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+.wedge.selected .wedge-line { stroke: var(--accent); stroke-width: 3; } .wedge.selected .wedge-head { fill: var(--accent); }
+.wedge-label-bg { fill: var(--surface); stroke: var(--border); } .wedge-label { font-size: 11px; fill: var(--text); pointer-events: none; }
+.wtpl-line { fill: none; stroke: #c2158c; stroke-width: 2; stroke-dasharray: 2 4; }
+.wtpl-body { cursor: pointer; stroke-width: 1.5; } .wtpl.selected .wtpl-body { stroke-width: 3; stroke: var(--accent); }
+.wtpl-head { font-size: 11px; font-weight: 700; fill: #fff; } .wtpl-text { font-size: 12px; fill: #5a0a3f; }
+.wmarker line { stroke: var(--text-muted); stroke-width: 1.5; } .wmarker text { font-size: 12px; fill: var(--text); } .wmarker-bg { fill: var(--surface); }
+.wconnect { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; pointer-events: none; }
+.wtables { flex: 1; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 12px; }
+.checklist { display: flex; flex-direction: column; max-height: 140px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; flex: 1; }
+.dialog .body .row.top { align-items: flex-start; }
+.dialog .body .row.sub { padding-left: 20px; }
+.dialog .body .hint { color: var(--text-muted); }
