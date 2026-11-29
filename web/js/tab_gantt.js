@@ -8,7 +8,7 @@ import { ContextMenu, TaskEditor } from "./gantt_editor.js";
 import { tr } from "./i18n.js";
 import { createGantt } from "./gantt_canvas.js";
 import { state, update, useStore } from "./store.js";
-import { FilterRow, NONE, splitTags } from "./tab_jobs.js";
+import { FilterPopover, FilterRow, NONE, splitTags } from "./tab_jobs.js";
 
 // 受け取ったデータ。タブを行き来しても、内容が変わっていなければ送り直さず、作り直さない
 const cache = { revision: null, payload: null };
@@ -435,8 +435,17 @@ export function GanttTab() {
       <div class="gcontrols">
         <input id="gantt-q" type="search" class="job-search" placeholder=${tr("ジョブ名で探す")} value=${filter.q}
           onInput=${(e) => setFilter({ ...filter, q: e.target.value })} />
-        <button class=${"collapse-head btn small" + (filtered ? " active" : "")} aria-expanded=${filterOpen} onClick=${() => setFilterOpen(!filterOpen)}>
-          <span class="caret">${filterOpen ? "▼" : "▶"}</span> <span class="filter-title-text">${filterTitle}</span></button>
+        <${FilterPopover} open=${filterOpen && !!filterItems} setOpen=${setFilterOpen}
+          onReset=${() => setFilter({ ...filter, workflow: new Set(), team: new Set(), tag: new Set(), taskTag: new Set() })}
+          button=${html`<button class=${"collapse-head btn small" + (filtered ? " active" : "")} aria-expanded=${filterOpen} onClick=${() => setFilterOpen(!filterOpen)}>
+            <span class="caret">${filterOpen ? "▲" : "▼"}</span> <span class="filter-title-text">${filterTitle}</span></button>`}>
+          ${filterItems && html`<div class="filter-body">
+            <${FilterRow} title=${tr("ワークフロー")} items=${filterItems.workflow} hidden=${filter.workflow} onChange=${(v) => setFilter({ ...filter, workflow: v })} />
+            <${FilterRow} title=${tr("チーム")} items=${filterItems.team} hidden=${filter.team} onChange=${(v) => setFilter({ ...filter, team: v })} />
+            <${FilterRow} title=${tr("ジョブ タグ")} items=${filterItems.tag} hidden=${filter.tag} onChange=${(v) => setFilter({ ...filter, tag: v })} />
+            <${FilterRow} title=${tr("タスク タグ")} items=${filterItems.taskTag} hidden=${filter.taskTag} onChange=${(v) => setFilter({ ...filter, taskTag: v })} />
+          </div>`}
+        <//>
         <label class=${"filter-item chip late-only" + (filter.late ? " on" : "")}>
           <input type="checkbox" checked=${filter.late} onChange=${(e) => setFilter({ ...filter, late: e.target.checked })} />
           ${tr("間に合わないジョブのみ表示")}</label>
@@ -474,12 +483,6 @@ export function GanttTab() {
         </fieldset>
         </div>
       </div>
-      ${filterOpen && filterItems && html`<div class="filter-body">
-        <${FilterRow} title=${tr("ワークフロー")} items=${filterItems.workflow} hidden=${filter.workflow} onChange=${(v) => setFilter({ ...filter, workflow: v })} />
-        <${FilterRow} title=${tr("チーム")} items=${filterItems.team} hidden=${filter.team} onChange=${(v) => setFilter({ ...filter, team: v })} />
-        <${FilterRow} title=${tr("ジョブ タグ")} items=${filterItems.tag} hidden=${filter.tag} onChange=${(v) => setFilter({ ...filter, tag: v })} />
-        <${FilterRow} title=${tr("タスク タグ")} items=${filterItems.taskTag} hidden=${filter.taskTag} onChange=${(v) => setFilter({ ...filter, taskTag: v })} />
-      </div>`}
     </div>
     ${errorText ? html`<div class="galert" role="alert">${errorText}</div>` : null}
     <div class=${"gmain" + (side.collapsed ? " side-collapsed" : "")} style=${{ "--side-w": `${side.collapsed ? 30 : side.width}px` }}>

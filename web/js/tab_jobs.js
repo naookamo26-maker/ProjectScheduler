@@ -1,6 +1,6 @@
 // ジョブ作成タブ（gui/tab_jobs.py の置き換え。ルールの判断は webapp/jobs.py にある）。
 // 上から「絞り込み」、左に「ジョブ一覧」、右に「タスク上書き」と「依存先ジョブ」。
-import { html, useEffect, useMemo, useRef, useState } from "../vendor/preact-htm.module.js";
+import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "../vendor/preact-htm.module.js";
 import { call } from "./bridge.js";
 import { confirmDialog, infoDialog, showDialog, showError } from "./actions.js";
 import { tr } from "./i18n.js";
@@ -80,6 +80,30 @@ export function FilterRow({ title, items, hidden, onChange, counts }) {
       <button class="btn small ghost" onClick=${() => onChange(new Set())}>${tr("すべて表示")}</button>
       <button class="btn small ghost" onClick=${() => onChange(new Set(items.map((i) => i.key)))}>${tr("すべて解除")}</button>
     </span>
+  </div>`;
+}
+
+// 絞り込みのポップオーバー（ボタンの下に重ねて開く。一覧は押し下げず、開いたまま結果が変わる）。
+// Esc・外側のクリックで閉じる。button: 開閉のボタン（.collapse-head）/ onReset: すべての条件を解除
+export function FilterPopover({ open, setOpen, button, onReset, children }) {
+  const box = useRef(null);
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const away = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === "Escape" && !state.dialog) { e.stopPropagation(); setOpen(false); } };
+    document.addEventListener("mousedown", away, true);
+    document.addEventListener("keydown", esc, true);
+    return () => { document.removeEventListener("mousedown", away, true); document.removeEventListener("keydown", esc, true); };
+  }, [open]);
+  return html`<div class="filter-anchor" ref=${box}>
+    ${button}
+    ${open && html`<div class="filter-pop" role="dialog" aria-label=${tr("絞り込み")}>
+      ${children}
+      <div class="filter-pop-foot">
+        <button class="btn small ghost" onClick=${onReset}>${tr("すべての条件を解除")}</button>
+        <button class="btn small" onClick=${() => setOpen(false)}>${tr("閉じる")}</button>
+      </div>
+    </div>`}
   </div>`;
 }
 
@@ -201,7 +225,7 @@ function JobsList({ data, filter, setFilter, filterOpen, setFilterOpen, query, s
     return visible.sort((a, b) => (sort.asc ? 1 : -1) * cmp(value(a), value(b)) || cmp(a.name, b.name));
   }, [data, filter, sort, query, lookups]);
 
-  const head = (column, label) => html`<button class=${"jhead sortable" + (sort.column === column ? " sorted" : "")}
+  const head = (column, label) => html`<button class=${"jhead sortable col-" + column + (sort.column === column ? " sorted" : "")}
     onClick=${() => setSort({ column, asc: sort.column === column ? !sort.asc : true })}>
     ${label}${sort.column === column ? (sort.asc ? " ▲" : " ▼") : ""}</button>`;
   const nFilters = filterCount(filter);
@@ -211,16 +235,18 @@ function JobsList({ data, filter, setFilter, filterOpen, setFilterOpen, query, s
       <span class="count">${rows.length === data.jobs.length ? tr("{n} ジョブ", { n: data.jobs.length }) : `${rows.length} / ${data.jobs.length}`}</span>
       <input type="search" class="job-search" placeholder=${tr("ジョブ名・タグで探す")} value=${query}
         onInput=${(e) => setQuery(e.target.value)} />
-      <button class=${"collapse-head btn small" + (nFilters ? " active" : "")} aria-expanded=${filterOpen}
-        onClick=${() => setFilterOpen(!filterOpen)}>
-        <span class="caret">${filterOpen ? "▼" : "▶"}</span> ${tr("絞り込み")}${nFilters ? html`<b class="badge">${nFilters}</b>` : ""}</button>
+      <${FilterPopover} open=${filterOpen} setOpen=${setFilterOpen} onReset=${() => setFilter(emptyFilter())}
+        button=${html`<button class=${"collapse-head btn small" + (nFilters ? " active" : "")} aria-expanded=${filterOpen}
+          onClick=${() => setFilterOpen(!filterOpen)}>
+          <span class="caret">${filterOpen ? "▲" : "▼"}</span> ${tr("絞り込み")}${nFilters ? html`<b class="badge">${nFilters}</b>` : ""}</button>`}>
+        <${FilterPanel} data=${data} filter=${filter} setFilter=${setFilter} />
+      <//>
       <div class="toolbar">
         <button class="btn primary" onClick=${actions.add}>${tr("＋ 追加")}</button>
         <button class="btn" onClick=${actions.duplicate}>${tr("複製")}</button>
         <button class="btn danger" onClick=${actions.remove}>${tr("－ 削除")}</button>
       </div>
     </header>
-    ${filterOpen && html`<${FilterPanel} data=${data} filter=${filter} setFilter=${setFilter} />`}
     <div class="jrow jheader">
       ${head("name", tr("ジョブ名"))}${head("workflow", tr("ワークフロー"))}${head("milestone", tr("既定マイルストーン"))}
       ${head("priority", tr("優先度"))}${head("tags", tr("タグ"))}${head("tasks", tr("タスク"))}${head("deps", tr("依存"))}
@@ -451,6 +477,10 @@ function LinkRows({ link, isSel, select, addPair, toggleActive }) {
 
 // ---- タブ本体 --------------------------------------------------------------------------------
 
+const SIDE_MIN = 340;
+const SIDE_MAX = 1100;
+const SIDE_DEFAULT = 560;
+const LIST_MIN = 420;
 const emptyFilter = () => ({ workflow: new Set(), milestone: new Set(), tag: new Set(), taskTag: new Set(), plan: new Set() });
 
 export function JobsTab() {
@@ -462,6 +492,37 @@ export function JobsTab() {
   const [filter, setFilter] = useState(emptyFilter);
   const [filterOpen, setFilterOpen] = useState(false);
   const [query, setQuery] = useState("");
+  // 右の欄（概要・タスク上書き・依存先ジョブ）の幅・折りたたみ（利用者ごとに覚える。ガントの右の欄と同じ）
+  // width: null は「覚えた幅が無い」（画面の幅に合わせた既定の幅）
+  const [side, setSide] = useState({ width: null, collapsed: false });
+  const sideRef = useRef(side);
+  useEffect(() => {
+    call("get_ui_prefs", [["jobs/side_width", "jobs/side_collapsed"]]).then((p) => {
+      const w = Number(p["jobs/side_width"]);
+      const next = { width: w >= SIDE_MIN && w <= SIDE_MAX ? w : null, collapsed: p["jobs/side_collapsed"] === "true" };
+      sideRef.current = next; setSide(next);
+    }).catch(() => {});
+  }, []);
+  const saveSide = (next) => {
+    sideRef.current = next; setSide(next);
+    call("set_ui_prefs", [{ "jobs/side_width": next.width == null ? "" : String(Math.round(next.width)), "jobs/side_collapsed": String(next.collapsed) }]).catch(() => {});
+  };
+  // 境目をドラッグして幅を変える（動かしている間は表示だけ変え、離したときに覚える）。
+  // 一覧が狭くなりすぎないよう、一覧に LIST_MIN の幅を残す
+  const startResize = (e) => {
+    e.preventDefault();
+    const main = e.currentTarget.parentElement;
+    const aside = main.querySelector(".jobs-side");
+    const x0 = e.clientX; const w0 = aside ? aside.getBoundingClientRect().width : (sideRef.current.width || SIDE_DEFAULT);
+    const limit = Math.max(SIDE_MIN, Math.min(SIDE_MAX, main.clientWidth - 12 - LIST_MIN));
+    const move = (ev) => {
+      const w = Math.min(limit, Math.max(SIDE_MIN, w0 + (x0 - ev.clientX)));
+      sideRef.current = { ...sideRef.current, width: w }; setSide(sideRef.current);
+    };
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); document.body.classList.remove("resizing"); saveSide(sideRef.current); };
+    document.body.classList.add("resizing");
+    window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+  };
   const [sort, setSort] = useState({ column: "name", asc: true });
   const [scrollTo, setScrollTo] = useState(null);
   const selected = s.selectedJobId;
@@ -570,21 +631,31 @@ export function JobsTab() {
   };
 
   return html`<div class="jobs-tab">
-    <div class="jobs-main">
+    <div class=${"jobs-main" + (side.collapsed ? " side-collapsed" : "")} style=${{ "--side-w": side.collapsed ? "36px"
+      : side.width == null ? `clamp(${SIDE_MIN}px, 42%, ${SIDE_DEFAULT}px)` : `max(${SIDE_MIN}px, min(${side.width}px, calc(100% - ${LIST_MIN + 12}px)))` }}>
       <${JobsList} data=${data} filter=${filter} setFilter=${setFilter} filterOpen=${filterOpen} setFilterOpen=${setFilterOpen}
         query=${query} setQuery=${setQuery} sort=${sort} setSort=${setSort} selected=${selected}
         onSelect=${select} onEdit=${editJob} actions=${actions} scrollTo=${scrollTo} lookups=${lookups} />
-      ${selectedJob
-        ? html`<div class="jobs-right">
-            <${JobSummary} job=${selectedJob} data=${data} lookups=${lookups} onSelect=${select} />
-            <${TaskOverrides} jobId=${selected} data=${tasks} teams=${data.teams} onSet=${setTask} />
-            <${Dependencies} jobId=${selected} deps=${deps} setDeps=${setDeps} reload=${reload} />
-          </div>`
-        : html`<div class="jobs-right empty card">
-            <div class="placeholder"><h3>${tr("ジョブを選んでください")}</h3>
-              <p>${tr("左の一覧でジョブを選ぶと、タスクごとの上書き（日数・チーム・開始固定日・状態など）と依存先ジョブを編集できます。")}</p>
-              <p class="muted">${tr("値はその場で編集できます。Enter またはフォーカスを外すと保存します。")}</p></div>
-          </div>`}
+      <div class="side-resizer" title=${tr("ドラッグして幅を変更")} onMouseDown=${startResize} hidden=${side.collapsed}></div>
+      ${side.collapsed
+        ? html`<aside class="jobs-side collapsed">
+            <button class="side-toggle" title=${tr("右の欄を開く")} onClick=${() => saveSide({ ...side, collapsed: false })}>«</button>
+            <span class="side-label">${selectedJob ? selectedJob.name : tr("ジョブの詳細")}</span>
+          </aside>`
+        : html`<aside class="jobs-side">
+            <button class="side-toggle floating" title=${tr("右の欄をたたむ")} onClick=${() => saveSide({ ...side, collapsed: true })}>»</button>
+            ${selectedJob
+              ? html`<div class="jobs-right">
+                  <${JobSummary} job=${selectedJob} data=${data} lookups=${lookups} onSelect=${select} />
+                  <${TaskOverrides} jobId=${selected} data=${tasks} teams=${data.teams} onSet=${setTask} />
+                  <${Dependencies} jobId=${selected} deps=${deps} setDeps=${setDeps} reload=${reload} />
+                </div>`
+              : html`<div class="jobs-right empty card">
+                  <div class="placeholder"><h3>${tr("ジョブを選んでください")}</h3>
+                    <p>${tr("左の一覧でジョブを選ぶと、タスクごとの上書き（日数・チーム・開始固定日・状態など）と依存先ジョブを編集できます。")}</p>
+                    <p class="muted">${tr("値はその場で編集できます。Enter またはフォーカスを外すと保存します。")}</p></div>
+                </div>`}
+          </aside>`}
     </div>
   </div>`;
 }
