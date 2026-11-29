@@ -387,25 +387,48 @@ export function createGantt(host, {
       if (lx < lastEnd + 8) continue;
       ctx.fillStyle = m.key === "PROJECT_START" ? C.muted : C.ms; ctx.fillText(label, lx, 11); lastEnd = lx + tw;
     }
-    // 2段目: 年・月 / 3段目: 月・週・日
-    ctx.strokeStyle = C.gridStrong; ctx.lineWidth = 1;
-    for (let d = vd0; d <= vd1; d++) {
-      const dt = dateOf(d); const day = dt.getUTCDate(); const mon = dt.getUTCMonth(); const x = X(d);
-      if (day === 1) {
-        const big = ppd < 2.2 ? mon === 0 : true;
-        if (big) {
-          ctx.fillStyle = C.text; ctx.font = font(600, 12);
-          ctx.fillText(ppd < 2.2 ? tr("{year}年", { year: dt.getUTCFullYear() })
-            : tr("{year}年{month}月", { year: dt.getUTCFullYear(), month: String(mon + 1).padStart(2, "0") }), x + 4, 30);
-          ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, 22); ctx.lineTo(Math.round(x) + 0.5, HEAD_H); ctx.stroke();
-        }
-        if (ppd < 2.2 && ppd * 30 > 16) { ctx.fillStyle = C.muted; ctx.font = font(400, 11); ctx.fillText(String(mon + 1), x + 3, 47); }
+    // 2段目: 年（日付ラベルが出ている間は年月）。3段目: 日（出ていない間は週の目盛り「MM/DD」、狭いときは月初めの月の数字だけ）
+    const dayMode = ppd >= 16; // 日付ラベルを出す大きさ
+    const dLeft = view.d0 + sc.scrollLeft / ppd; const dRight = dLeft + (W - NAME_W) / ppd;
+    const dayIdx = (y, m, dd) => (Date.UTC(y, m, dd) - origin) / DAY;
+    const textColor = (d) => { const k = dayKind(d); return k === "off" || teamOffToday(d) ? "#d1453b" : k === "sat" ? "#2f6fdb" : C.text; };
+    ctx.strokeStyle = C.gridStrong; ctx.lineWidth = 1; ctx.fillStyle = C.text; ctx.font = font(600, 12);
+    // 区切り線は常に引く。ラベルは、見えている部分の中央（年・月の幅がラベルより狭ければ出さない）
+    const segment = (startD, endD, label) => {
+      const xs = X(startD); const xe = X(endD);
+      if (xs > NAME_W && xs < W) { ctx.beginPath(); ctx.moveTo(Math.round(xs) + 0.5, 22); ctx.lineTo(Math.round(xs) + 0.5, HEAD_H); ctx.stroke(); }
+      const vs = Math.max(xs, NAME_W); const ve = Math.min(xe, W); const tw = ctx.measureText(label).width;
+      if (xe - xs < tw + 8 || ve - vs < tw + 4) return;
+      const lx = Math.max(vs + 2, Math.min((vs + ve) / 2 - tw / 2, ve - tw - 2));
+      ctx.fillStyle = C.text; ctx.fillText(label, lx, 30);
+    };
+    const first = dateOf(Math.floor(dLeft)); const last = dateOf(Math.ceil(dRight));
+    if (dayMode) {
+      for (let y = first.getUTCFullYear(), m = first.getUTCMonth(); y < last.getUTCFullYear() || (y === last.getUTCFullYear() && m <= last.getUTCMonth());) {
+        const ny = m === 11 ? y + 1 : y; const nm = (m + 1) % 12;
+        segment(dayIdx(y, m, 1), dayIdx(ny, nm, 1), tr("{year}年{month}月", { year: y, month: String(m + 1).padStart(2, "0") }));
+        y = ny; m = nm;
       }
-      if (ppd >= 2.2 && (ppd >= 16 || (dt.getUTCDay() === 1 && ppd * 7 >= 26))) {
-        // 土曜は青字、日曜・祝日・休業日は赤字（休業日は全チーム共通と、表示中のチームのもの）
-        const kind = dayKind(d);
-        ctx.fillStyle = kind === "off" || teamOffToday(d) ? "#d1453b" : kind === "sat" ? "#2f6fdb" : C.text;
-        ctx.font = font(400, 11); ctx.fillText(String(day), x + 3, 47);
+      ctx.font = font(400, 11);
+      for (let d = vd0; d <= vd1; d++) { // 日の中央に、日の数字だけ（土曜は青・日曜／祝日／休業日は赤）
+        const label = String(dateOf(d).getUTCDate()); const tw = ctx.measureText(label).width;
+        ctx.fillStyle = textColor(d); ctx.fillText(label, X(d) + ppd / 2 - tw / 2, 47);
+      }
+    } else {
+      for (let y = first.getUTCFullYear(); y <= last.getUTCFullYear(); y++) segment(dayIdx(y, 0, 1), dayIdx(y + 1, 0, 1), tr("{year}年", { year: y }));
+      ctx.font = font(400, 11);
+      const tick = (x) => { ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, 38); ctx.lineTo(Math.round(x) + 0.5, HEAD_H); ctx.stroke(); };
+      const put = (x, label, color) => { // 軸の左端でも見出しの範囲に収める
+        const tw = ctx.measureText(label).width; if (x + 3 + tw < NAME_W || x > W) return;
+        ctx.fillStyle = color; ctx.fillText(label, Math.max(x + 3, NAME_W + 3), 47);
+      };
+      if (ppd * 7 >= 40) { // 週の目盛り（月曜）
+        for (let d = vd0; d <= vd1; d++) if (dateOf(d).getUTCDay() === 1) { const x = X(d); tick(x); put(x, mmdd(d), textColor(d)); }
+      } else if (ppd * 28 >= 16) { // 縮小したら、月が変わった直後の週の目盛りだけ。ラベルは月の数字だけ
+        for (let d = vd0; d <= vd1; d++) {
+          const dt = dateOf(d);
+          if (dt.getUTCDay() === 1 && dt.getUTCDate() <= 7) { const x = X(d); tick(x); put(x, String(dt.getUTCMonth() + 1), C.muted); }
+        }
       }
     }
     const tx = X(G.data.today);
