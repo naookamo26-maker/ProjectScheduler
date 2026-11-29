@@ -396,16 +396,26 @@ def _team_pinned_days(result_df, team_id, capacity_periods):
         | {p for seg in cap_segments for p in (seg[0], seg[1])}
     )
 
-    def _value_at(segments, point):
-        for seg_start, seg_end, value in segments:
-            if seg_start <= point < seg_end:
-                return value
-        return None
+    def _cursor(segments):
+        """区間（日付順・重なりなし）の値を、日付順に増えていく point について返す関数。
+        前回の位置から進めるだけなので、境目の数×区間の数の探し直しをしない。"""
+        index = 0
 
+        def value_at(point):
+            nonlocal index
+            while index < len(segments) and segments[index][1] <= point:
+                index += 1
+            if index < len(segments) and segments[index][0] <= point < segments[index][1]:
+                return segments[index][2]
+            return None
+        return value_at
+
+    concurrency_at = _cursor(concurrency_segments)
+    cap_at = _cursor(cap_segments)
     total_days = 0
     for a, b in zip(boundaries, boundaries[1:]):
-        concurrency = _value_at(concurrency_segments, a)
-        cap = _value_at(cap_segments, a)
+        concurrency = concurrency_at(a)
+        cap = cap_at(a)
         if concurrency is not None and cap is not None and cap != _UNLIMITED_LINES and cap > 0:
             if concurrency == cap:
                 total_days += (b - a).days

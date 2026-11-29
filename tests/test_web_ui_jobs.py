@@ -358,3 +358,12 @@ def test_a_large_list_renders_only_the_visible_rows(browser, app):
     page.eval_on_selector(".vlist", "el => { el.scrollTop = el.scrollHeight; }")
     page.wait_for_function("document.querySelectorAll('.vrow').length > 0")
     assert page.locator(".vrow").count() < 60
+
+
+def test_switching_tabs_with_ctrl_number_keeps_a_value_being_typed(page, ids, app):
+    # 入力欄で打っている途中に Ctrl+1〜5 でタブを替えても、打った値は確定してから切り替わる
+    page.fill(f".jrow[data-job-id='{ids['j2']}'] .c-name", "途中で切り替え")
+    page.keyboard.press("Control+1")
+    page.wait_for_selector(".bproject-fields")
+    page.wait_for_function("() => !document.querySelector('.statusbar').innerText.includes('保存済み')")
+    assert on_db(app, lambda db: {j["id"]: j["name"] for j in db.list_jobs()}[ids["j2"]]) == "途中で切り替え"

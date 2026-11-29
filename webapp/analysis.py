@@ -124,13 +124,30 @@ def analysis_view(api, breakdown="all", team_id=None, workflow_id=None, granular
     start = db.get_project()["start_date"]
     start_ts = pd.Timestamp(start) if start else None
     task_status = display["task_status"]
+    # KPI・チーム別は内訳・粒度によらず、ワークフロー別は粒度ごとに決まる。同じ日程の結果のあいだは使い回す
+    # （内訳・粒度を切り替えるたびに、大きなプロジェクトで1秒近い集計をやり直さないため）
+    cache = _analysis_cache(api, df, display, start_ts)
+    if "kpi" not in cache:
+        cache["kpi"] = _plain(_kpi(df, start_ts, milestones, task_status))
+        cache["teams"] = _plain(_team_summary(df, display))
+    workflows = cache["workflows"].get(granularity)
+    if workflows is None:
+        workflows = cache["workflows"][granularity] = _plain(_workflow_summary(df, display, granularity))
     result.update(_plain({
         "granularity": granularity,
-        "kpi": _kpi(df, start_ts, milestones, task_status),
         "milestones": _milestone_table(df, display, milestones, task_status, breakdown, team_id, workflow_id),
         "markers": [{"name": name, "date": _iso(due)} for _mid, name, due in milestones],
         "project_start": _iso(start_ts),
-        "teams": _team_summary(df, display),
-        "workflows": _workflow_summary(df, display, granularity),
     }))
+    result.update({"kpi": cache["kpi"], "teams": cache["teams"], "workflows": workflows})
     return result
+
+
+def _analysis_cache(api, df, display, start_ts):
+    """日程の結果（df・display）と開発開始日が同じあいだ使う集計の入れ物。計算し直すと df は別の物に
+    置き換わるので、物そのもの（is）で見分ける。"""
+    cache = getattr(api, "_analysis_cache", None)
+    if cache is None or cache["df"] is not df or cache["display"] is not display or cache["start"] != start_ts:
+        cache = {"df": df, "display": display, "start": start_ts, "workflows": {}}
+        api._analysis_cache = cache
+    return cache

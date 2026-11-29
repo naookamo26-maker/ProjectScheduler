@@ -129,7 +129,7 @@ td .datefield:hover .date-pick:not(:disabled), td .datefield:focus-within .date-
 .logo.big { width: 52px; height: 52px; border-radius: 14px; }
 .doc { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .doc .dirty { color: var(--warn); font-size: 10px; margin-left: 5px; vertical-align: 2px; }
-.appbar-actions { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+.appbar-actions { flex: none; margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .icon-btn {
   display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 8px;
   background: none; border: 1px solid transparent; color: var(--text-muted);
@@ -139,10 +139,11 @@ td .datefield:hover .date-pick:not(:disabled), td .datefield:focus-within .date-
 .save-btn { display: inline-flex; align-items: center; gap: 6px; margin: 0 4px; }
 
 /* メニュー（上部バーの中の小さな文字ボタン） */
-.menubar { display: flex; align-items: center; gap: 0; padding-right: 10px; border-right: 1px solid var(--border); }
+/* メニューは縮めず1行のまま（狭いときは、省略できるプロジェクト名の側を縮める） */
+.menubar { flex: none; display: flex; align-items: center; gap: 0; padding-right: 10px; border-right: 1px solid var(--border); }
 .menu { position: relative; }
 .menu > button {
-  background: none; border: 0; border-radius: var(--radius-sm); padding: 4px 9px; color: var(--text-muted); font-size: 13px;
+  background: none; border: 0; border-radius: var(--radius-sm); padding: 4px 9px; color: var(--text-muted); font-size: 13px; white-space: nowrap;
 }
 .menu > button:hover, .menu > button[aria-expanded="true"] { background: var(--hover); color: var(--text); }
 .menu-list {
@@ -889,7 +890,7 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .wtable .c { text-align: center; }
 .wtable td.strong { font-weight: 600; }
 .wtable { min-width: 640px; }
-.wtable col.w-no { width: 44px; } .wtable col.w-name { width: 24%; } .wtable col.w-team { width: 20%; } .wtable col.w-days { width: 84px; }
+.wtable col.w-no { width: 44px; } .wtable col.w-name { width: 24%; } .wtable col.w-team { width: 20%; } .wtable col.w-days { width: 104px; }
 .wtable col.w-name2 { width: 30%; } .wtable col.w-arrow { width: 44px; }
 .wtable tbody tr { cursor: pointer; }
 /* タスクの行: 左端にチームの色の帯（ノードと同じ） */

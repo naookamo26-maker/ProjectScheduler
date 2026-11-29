@@ -73,3 +73,16 @@ def test_a_failed_calculation_or_an_unknown_option_is_reported_without_data(gant
     # 結果が無い間は状態だけを返す
     r = ok(api.call("analysis_view", []))
     assert r["state"] in ("pending", "fresh") and (r["state"] == "fresh" or "kpi" not in r)
+
+
+def test_the_cached_summaries_are_recomputed_after_the_schedule_changes(gantt):
+    # KPI・チーム別・ワークフロー別は、同じ日程の結果のあいだ使い回す。内容を変えたら、古い集計を返さない
+    before = view(gantt.api, "all", None, None, "month")
+    assert view(gantt.api, "team")["kpi"] == before["kpi"]  # 内訳を変えても同じ集計
+    ok(gantt.api.call("add_job"))
+    after = view(gantt.api, "all", None, None, "month")
+    assert after["kpi"]["jobs"] == before["kpi"]["jobs"] + 1
+    assert after["kpi"]["tasks"] > before["kpi"]["tasks"]
+    tasks = lambda r: r["teams"]["rows"][0]["tasks"]  # noqa: E731 - 全チーム行のタスク件数
+    assert tasks(after) == after["kpi"]["tasks"] > tasks(before)
+    assert sum(after["workflows"]["totals"]) > sum(before["workflows"]["totals"])

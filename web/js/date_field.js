@@ -25,11 +25,17 @@ export function DateField({ value, onChange, live = true, min, max, disabled, ti
   const latest = useRef(shown);
   latest.current = shown;
   const picker = useRef(null);
-  useEffect(() => setText(shown), [shown]);
+  // 送って応答を待っている値（打ち終えて送った直後、応答の前に欄を出ると、同じ値をもう一度送って
+  // Undo の記録を2回に分けてしまうため、待っている間は送り直さない）
+  const sent = useRef(null);
+  useEffect(() => { setText(shown); sent.current = null; }, [shown]);
 
   const send = async (v) => {
-    if (v === latest.current) return;
-    if ((await onChange(v)) === false) setText(latest.current);
+    if (v === latest.current || v === sent.current) return;
+    sent.current = v;
+    const ok = await onChange(v);
+    if (sent.current === v) sent.current = null;
+    if (ok === false) setText(latest.current);
   };
   const onInput = (e) => {
     const t = e.target.value;

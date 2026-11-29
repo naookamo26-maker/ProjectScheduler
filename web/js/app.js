@@ -27,7 +27,10 @@ function installShortcuts() {
     if (key === "s" && project && project.open) { e.preventDefault(); (e.shiftKey ? saveAs : save)(); return; }
     // Ctrl+1〜5: タブの切り替え
     if (/^[1-5]$/.test(e.key) && !e.shiftKey && !e.altKey && project && project.open) {
-      e.preventDefault(); update({ tab: Number(e.key) - 1 }); return;
+      // 入力欄で打っている途中なら、先にフォーカスを外して確定させる（外さずにタブを消すと、打った値が失われる）
+      e.preventDefault();
+      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+      update({ tab: Number(e.key) - 1 }); return;
     }
     // 入力欄の中では、文字入力そのものの元に戻す・やり直しを妨げない
     if (isTextField(e.target)) return;
