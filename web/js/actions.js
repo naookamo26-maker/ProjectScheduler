@@ -194,9 +194,14 @@ export const redo = () => history("redo");
 export async function showOptions(OptionsComponent) {
   let options;
   try { options = await call("get_options"); } catch (e) { await showError(e); return; }
-  const values = await showDialog({ title: tr("オプション"), component: OptionsComponent, options });
-  if (!values) return; // キャンセル
-  try { await call("set_options", [values]); } catch (e) { await showError(e); }
+  const result = await showDialog({
+    title: tr("オプション"), component: OptionsComponent, options: { ...options, theme: state.themeMode },
+  });
+  if (!result) return; // キャンセル
+  try {
+    await call("set_options", [result.values]);
+    setThemeMode(result.theme); // 保存できたときだけ反映する
+  } catch (e) { await showError(e); }
 }
 
 export function showAbout() {

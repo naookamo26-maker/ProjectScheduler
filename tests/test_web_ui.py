@@ -199,6 +199,15 @@ def test_options_are_validated_and_saved(page, app):
     assert AppSettings(app.settings.path).get("undo_memory_limit_mb") == 256  # キャンセルでは変わらない
 
 
+def set_theme(page, mode):
+    """オプションの「表示テーマ」を選んで OK を押す。"""
+    menu(page, "編集", "オプション")
+    page.wait_for_selector("#theme")
+    page.select_option("#theme", mode)
+    page.click(".dialog .btn.primary")
+    page.wait_for_selector(".dialog", state="detached")
+
+
 def test_theme_follows_the_os_and_can_be_switched_by_hand(browser, app):
     def background(page):
         return page.evaluate("getComputedStyle(document.body).backgroundColor")
@@ -210,11 +219,15 @@ def test_theme_follows_the_os_and_can_be_switched_by_hand(browser, app):
     dark.goto(app.url)
     dark.wait_for_selector(".menubar")
     assert background(light) != background(dark)  # OS の設定に従う
-    light.select_option(".theme-switch select", "dark")
+    set_theme(light, "dark")
     assert light.evaluate("document.documentElement.dataset.theme") == "dark"
     assert background(light) == background(dark)  # 手動の切り替えが優先される
-    dark.select_option(".theme-switch select", "light")
+    set_theme(dark, "light")
     assert background(dark) == "rgb(245, 246, 248)"
+    menu(light, "編集", "オプション")  # キャンセルでは変わらない
+    light.select_option("#theme", "light")
+    light.click(".dialog .btn:has-text('キャンセル')")
+    assert light.evaluate("document.documentElement.dataset.theme") == "dark"
     light.reload()  # 選んだテーマは覚えている
     light.wait_for_selector(".menubar")
     assert light.evaluate("document.documentElement.dataset.theme") == "dark"

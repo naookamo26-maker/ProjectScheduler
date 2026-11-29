@@ -74,12 +74,6 @@ button:disabled { cursor: default; }
 .menu-item:disabled { color: var(--text-muted); opacity: .6; }
 .menu-item .shortcut { color: var(--text-muted); }
 .menu-sep { height: 1px; margin: 4px 0; background: var(--border); }
-.spacer { flex: 1; }
-.theme-switch { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; }
-.theme-switch select {
-  background: var(--surface); color: var(--text); border: 1px solid var(--border);
-  border-radius: 4px; padding: 2px 4px;
-}
 
 /* 計画の状態帯 */
 .plan-band {

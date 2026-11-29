@@ -1,7 +1,7 @@
 // 画面の共通部品: メニュー・タブ・計画の状態帯・ダイアログ・トースト・空の状態の案内・オプション画面。
 import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import {
-  TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, setThemeMode, showAbout, showOptions, undo,
+  TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, showAbout, showOptions, undo,
 } from "./actions.js";
 import { menuLabel, tr } from "./i18n.js";
 import { state, update, useStore } from "./store.js";
@@ -57,14 +57,6 @@ export function MenuBar() {
     <${Menu} id="file" label=${menuLabel(tr("ファイル(&F)"))} items=${file} ...${common} />
     <${Menu} id="edit" label=${menuLabel(tr("編集(&E)"))} items=${edit} ...${common} />
     <${Menu} id="help" label=${menuLabel(tr("ヘルプ(&H)"))} items=${help} ...${common} />
-    <span class="spacer"></span>
-    <label class="theme-switch">${tr("表示テーマ")}
-      <select value=${s.themeMode} onChange=${(e) => setThemeMode(e.target.value)}>
-        <option value="auto">${tr("システムに合わせる")}</option>
-        <option value="light">${tr("ライト")}</option>
-        <option value="dark">${tr("ダーク")}</option>
-      </select>
-    </label>
   </nav>`;
 }
 
@@ -195,6 +187,8 @@ function NumberRow({ label, name, values, set, limits, unit, special }) {
 
 export function OptionsForm({ options, close }) {
   const [values, setValues] = useState({ ...options.values });
+  // 表示テーマは見た目の好みなので、プロジェクトや ini ではなく、この画面だけに覚えておく
+  const [theme, setTheme] = useState(options.theme);
   const set = (name, value) => setValues((v) => ({ ...v, [name]: value }));
   const { limits } = options;
   const dayCount = { work: tr("営業日（休業日を除く）"), calendar: tr("暦日（休業日を含む）") };
@@ -205,6 +199,12 @@ export function OptionsForm({ options, close }) {
             ${options.languages.map((l) => html`<option value=${l.code}>${l.label}</option>`)}
           </select></div>
         <div class="hint">${tr("再起動後に反映")}</div>
+        <div class="row"><label for="theme">${tr("表示テーマ")}</label>
+          <select id="theme" value=${theme} onChange=${(e) => setTheme(e.target.value)}>
+            <option value="auto">${tr("システムに合わせる")}</option>
+            <option value="light">${tr("ライト")}</option>
+            <option value="dark">${tr("ダーク")}</option>
+          </select></div>
         <${NumberRow} label=${tr("Undoに使うメモリの上限")} name="undo_memory_limit_mb" unit="MB"
           values=${values} set=${set} limits=${limits} />
       </fieldset>
@@ -236,9 +236,9 @@ export function OptionsForm({ options, close }) {
       <div class="hint">${tr("保存先: {path}", { path: options.path })}</div>
     </div>
     <div class="buttons">
-      <button class="btn left" onClick=${() => setValues({ ...options.defaults })}>${tr("既定値に戻す")}</button>
+      <button class="btn left" onClick=${() => { setValues({ ...options.defaults }); setTheme("auto"); }}>${tr("既定値に戻す")}</button>
       <button class="btn" onClick=${() => close(null)}>${tr("キャンセル")}</button>
-      <button class="btn primary" onClick=${() => close(values)}>OK</button>
+      <button class="btn primary" onClick=${() => close({ values, theme })}>OK</button>
     </div>`;
 }
 
