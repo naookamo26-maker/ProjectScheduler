@@ -27,7 +27,7 @@ Artifactの保存容量に上限があり、pushのたびに自動ビルドす�
 
 | ファイル | 内容 |
 | --- | --- |
-| `ProjectSchedulerGUI.exe` | アプリ本体（依存ライブラリ・plotly.min.js等はすべて実行ファイル内に埋め込まれている） |
+| `ProjectSchedulerGUI.exe` | アプリ本体（依存ライブラリはすべて実行ファイル内に埋め込まれている） |
 | `user_guide_ja.pdf` | 利用者ガイド（`docs/user_guide/`） |
 
 利用者ガイドは、`.exe` とは別のジョブ（`build-user-guide`、`ubuntu-latest`）で
@@ -48,7 +48,7 @@ pyinstaller packaging\ProjectSchedulerGUI.spec
 ```
 
 `dist\ProjectSchedulerGUI.exe` の1ファイルのみが生成される
-（`--onefile` 構成。依存ライブラリ・plotly.min.js等の同梱データも実行ファイル
+（`--onefile` 構成。依存ライブラリの同梱データも実行ファイル
 内に埋め込まれ、フォルダごと配布する必要はない）。この `.exe` 1つを配布・
 コピーするだけで実行できる（起動時に一時フォルダへ自己展開するぶん、
 複数ファイル構成の `--onedir` よりわずかに起動が遅くなる）。
@@ -56,12 +56,9 @@ pyinstaller packaging\ProjectSchedulerGUI.spec
 ## spec ファイルの構成（`packaging/ProjectSchedulerGUI.spec`）
 
 - エントリポイントは `run_gui.py`。
-- `pandas`/`plotly` を `hiddenimports` に明示している（通常は
+- `pandas` を `hiddenimports` に明示している（通常は
   `pyinstaller-hooks-contrib` 同梱のフックで自動検出されるが、検出漏れ時の
-  切り分けを容易にするため）。特に `plotly` はガントチャートHTML生成に
-  `plotly.min.js`（パッケージ内データファイル）を埋め込むため、この
-  データファイルが確実に同梱されることを開発時に確認済み
-  （`plotly/package_data/plotly.min.js` が `_internal/` 配下に含まれる）。
+  切り分けを容易にするため）。
 - `console=False` によりGUIアプリとしてコンソールウィンドウを表示しない。
 - `icon=` に起動用アイコン `assets/icon/app_icon.ico` を指定している（エクスプローラー・
   ショートカットに出る）。同じファイルを `datas` でも同梱し、実行時に
@@ -93,9 +90,8 @@ pyinstaller packaging\ProjectSchedulerGUI.spec
 本リポジトリのLinux開発環境では、以下をビルドが通ることで確認済み
 （Windows実機での最終確認はGitHub Actions側で行う）:
 
-- PySide6・pandas・plotly を含む依存グラフ全体が解析エラーなく
+- PySide6・pandas を含む依存グラフ全体が解析エラーなく
   ビルドできること
-- `plotly.min.js` がデータファイルとして正しく同梱されること
 - ビルドされた実行ファイルが実際に起動し、（オフスクリーンQtプラットフォーム
   上で）クラッシュせずGUIイベントループに入ること
 

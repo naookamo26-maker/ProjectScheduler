@@ -10,8 +10,6 @@ end-to-endで検証するスモークテスト。PySide6のQGraphicsシーン等
     pytest tests/test_gui_gantt_smoke.py -v
 """
 
-import json
-import re
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -35,10 +33,15 @@ from gui.db import (  # noqa: E402
 from gui.gantt_generator import (  # noqa: E402
     build_frames,
     compute_schedule_from_frames,
-    generate_gantt,
+    compute_schedule,
     validate_for_generation,
 )
 from project_scheduler import ResourceOverflowError, SchedulingError  # noqa: E402
+
+def _compute(db, **kwargs):
+    """スケジューリングだけを実行して結果のDataFrameを返す。"""
+    return compute_schedule(db, verbose=False, **kwargs)[0]
+
 
 SAMPLE_DB = Path(__file__).resolve().parent.parent / "data" / "Project_Schedule_Sample_GameDev_v22.pschedule"
 
@@ -880,19 +883,17 @@ def test_validate_for_generation_passes_minimal_project(tmp_path):
     db.close()
 
 
-def test_generate_gantt_minimal_project(tmp_path):
+def test_compute_schedule_minimal_project(tmp_path):
     db = _build_minimal_project(tmp_path / "project.pschedule")
-    html_path = tmp_path / "schedule_gantt.html"
 
-    result_df = generate_gantt(db, plotly_output_path=str(html_path), verbose=False)
+    result_df = _compute(db)
 
     assert len(result_df) == 2
-    assert html_path.exists() and html_path.stat().st_size > 0
-    assert "デザイン" in html_path.read_text(encoding="utf-8")
+    assert "デザイン" in set(result_df["Task_Name"])
     db.close()
 
 
-def test_generate_gantt_rejects_circular_dependency(tmp_path):
+def test_compute_schedule_rejects_circular_dependency(tmp_path):
     db = ProjectDatabase.create_new(str(tmp_path / "project.pschedule"))
     db.set_project("循環依存テスト", "2026-01-01")
     team_id = db.add_team("チームA", 1)
@@ -908,7 +909,7 @@ def test_generate_gantt_rejects_circular_dependency(tmp_path):
     db.add_job("ジョブ1", wf_id, ms_id, 1)
 
     with pytest.raises(SchedulingError):
-        generate_gantt(db, verbose=False)
+        _compute(db)
     db.close()
 
 
@@ -929,7 +930,7 @@ def test_circular_dependency_message_names_the_tasks_in_the_cycle(tmp_path):
     db.add_job("ジョブ1", wf_id, ms_id, 1)
 
     with pytest.raises(SchedulingError) as excinfo:
-        generate_gantt(db, verbose=False)
+        _compute(db)
     message = str(excinfo.value)
     assert "ジョブ1 / タスク1" in message
     assert "ジョブ1 / タスク2" in message
@@ -950,7 +951,7 @@ def test_no_slot_message_names_the_task_and_team(tmp_path):
     db.add_job("ボス戦", wf_id, ms_id, 1)
 
     with pytest.raises(ResourceOverflowError) as excinfo:
-        generate_gantt(db, verbose=False)
+        _compute(db)
     message = str(excinfo.value)
     assert "ボス戦 / 爆発" in message
     assert "エフェクト" in message
@@ -970,7 +971,7 @@ def test_overbooked_pin_violation_names_the_team(tmp_path):
         job_id = db.add_job(name, wf_id, ms_id, 1)
         db.upsert_job_task_override(job_id, task_id, start_pin_date="2026-01-06")
 
-    result_df = generate_gantt(db, verbose=False)
+    result_df = _compute(db)
     violations = [v for v in result_df["Constraint_Violation"] if v]
     assert violations
     assert all("「モーション」" in v and "TEAM_" not in v for v in violations)
@@ -992,7 +993,7 @@ def test_job_without_milestone_uses_latest_milestone_as_deadline(tmp_path):
     db.add_workflow_task(wf_id, "タスク1", team_id, 3)
     db.add_job("ジョブ1", wf_id, None, 1)  # マイルストーン未指定
 
-    result_df = generate_gantt(db, verbose=False)
+    result_df = _compute(db)
     assert len(result_df) == 1
     row = result_df.iloc[0]
     assert row["Milestone_ID"] == f"MS_{latest_ms_id:03d}"
@@ -1014,7 +1015,7 @@ def test_job_without_milestone_and_no_milestones_at_all_uses_five_year_fallback(
         wf_id = db.add_workflow("WF1")
         db.add_workflow_task(wf_id, "タスク1", team_id, task_days)
         db.add_job("ジョブ1", wf_id, None, 1)
-        result_df = generate_gantt(db, verbose=False, distribution_ratio=0.0)
+        result_df = _compute(db, distribution_ratio=0.0)
         assert len(result_df) == 1
         db.close()
         return result_df.iloc[0]["Deadline_Overrun_Days"]
@@ -1062,7 +1063,7 @@ def test_higher_priority_job_wins_contended_capacity(tmp_path):
         db.add_workflow_task(wf_id, "タスク", team_id, 5)
         db.add_job(name, wf_id, ms_id, priority)
 
-    result_df = generate_gantt(db, verbose=False, distribution_ratio=0.0)
+    result_df = _compute(db, distribution_ratio=0.0)
 
     order = list(result_df.sort_values("Start_Date")["Priority"])
     assert order == sorted(order), f"優先度の高い順に並んでいない: {order}"
@@ -1077,7 +1078,7 @@ def test_constant_low_team_capacity_reports_deadline_overrun(tmp_path):
     1タスクでも入らないと結果が一切得られない（＝何がどれだけ間に合わないのか
     すら分からない）状態を避けるための契約なので、回帰テストで固定しておく。"""
     db, _team_id = _build_tight_single_team_project(tmp_path / "project.pschedule", team_max_lines=1)
-    result_df = generate_gantt(db, verbose=False)
+    result_df = _compute(db)
 
     assert len(result_df) == 3
     overruns = result_df[result_df["Deadline_Overrun_Days"] > 0]
@@ -1106,28 +1107,7 @@ def test_team_with_no_working_days_fails_with_clear_error(tmp_path):
         db.add_holiday(day.isoformat(), None)
 
     with pytest.raises(SchedulingError):
-        generate_gantt(db, verbose=False)
-    db.close()
-
-
-def test_html_output_marks_overrun_tasks(tmp_path):
-    """締切超過タスクが、HTMLガントチャート側でも識別できる形で出力されること。
-
-    バーの枠線を赤く太くする判定はブラウザ側のJavaScriptが `overrun` を見て
-    行うため、埋め込まれるタスクデータにその値が入っていることを確認する。"""
-    db, _team_id = _build_tight_single_team_project(tmp_path / "project.pschedule", team_max_lines=1)
-    html_path = tmp_path / "schedule_gantt.html"
-    result_df = generate_gantt(db, plotly_output_path=str(html_path), verbose=False)
-
-    overruns = result_df[result_df["Deadline_Overrun_Days"] > 0]
-    assert not overruns.empty
-    html = html_path.read_text(encoding="utf-8")
-    tasks_json = re.search(r"const TASKS = (\[.*?\]);\n", html, re.S).group(1)
-    tasks = json.loads(tasks_json)
-    assert sum(1 for t in tasks if t["overrun"] > 0) == len(overruns)
-    # 超過件数の注意書きと、強調に使う色の定義がページに含まれていること
-    assert "締切に間に合わないタスク" in html
-    assert "OVERRUN_BORDER_COLOR" in html
+        _compute(db)
     db.close()
 
 
@@ -1139,7 +1119,7 @@ def test_team_capacity_change_relieves_overflow_from_its_start_date(tmp_path):
     db, team_id = _build_tight_single_team_project(tmp_path / "project.pschedule", team_max_lines=1)
     db.add_team_capacity_change(team_id, "2026-01-05", 3)
 
-    result_df = generate_gantt(db, verbose=False)
+    result_df = _compute(db)
     assert len(result_df) == 3
     assert (result_df["Deadline_Overrun_Days"] == 0).all()
     db.close()
@@ -1152,13 +1132,11 @@ def test_sample_pschedule_generates_full_schedule(tmp_path):
     db = ProjectDatabase.open_existing(str(SAMPLE_DB))
     assert validate_for_generation(db) == []
 
-    html_path = tmp_path / "schedule_gantt.html"
-    result_df = generate_gantt(db, plotly_output_path=str(html_path), verbose=False)
+    result_df = _compute(db)
 
     # 移行元のExcelサンプル（削除済み）を旧CLIで実行した場合と同じ340行になる
     # ことを確認する（DB移行・GUI側の変換で欠落/重複が無いこと）。
     assert len(result_df) == 340
-    assert html_path.stat().st_size > 0
     db.close()
 
 
