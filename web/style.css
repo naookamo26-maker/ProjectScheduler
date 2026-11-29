@@ -693,6 +693,7 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; backg
 .atable { border-collapse: collapse; width: 100%; font-size: 13px; table-layout: fixed; }
 .atable col.first { width: 180px; }
 .atable td:first-child { white-space: normal; overflow-wrap: anywhere; }
+.atable td.c { text-align: center; }
 .atable th { background: var(--surface-2); text-align: center; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 12px; color: var(--text-muted); padding: 7px 8px; white-space: nowrap; border-bottom: 1px solid var(--border); }
 .atable td { padding: 6px 10px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .atable tbody tr:last-child td { border-bottom: 0; }

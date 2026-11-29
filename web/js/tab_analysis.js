@@ -43,7 +43,7 @@ function Kpis({ k }) {
   </div>`;
 }
 
-// 列: {label, cell(row), alert(row), bar(row)}。見出しは中央、セルは左に寄せる。bar があれば、セルの後ろに値の大きさの棒を薄く描く
+// 列: {label, cell(row), alert(row), bar(row), hasBar}。見出しは中央。セルは、名前の列と棒のある列（bar・hasBar: 自前で棒を描く列）は左、ほかは中央に寄せる。bar があれば、セルの後ろに値の大きさの棒を薄く描く
 // （最大は合計の行〈boldFirst〉を除いた行で求める）。0・「—」のセルは薄く出す
 function Table({ columns, rows, selected, onSelect, rowKey, boldFirst }) {
   const body = boldFirst ? rows.slice(1) : rows;
@@ -59,7 +59,7 @@ function Table({ columns, rows, selected, onSelect, rowKey, boldFirst }) {
         const text = c.cell(r);
         const muted = text === "—" || text === "0";
         const showBar = c.bar && !(boldFirst && i === 0);
-        return html`<td title=${typeof text === "string" ? text : null} class=${(c.alert && c.alert(r) ? "alert " : "") + (muted ? "muted " : "") + (showBar ? "has-bar" : "")}>
+        return html`<td title=${typeof text === "string" ? text : null} class=${(ci > 0 && !c.bar && !c.hasBar ? "c " : "") + (c.alert && c.alert(r) ? "alert " : "") + (muted ? "muted " : "") + (showBar ? "has-bar" : "")}>
           ${showBar && html`<span class="cbar" style=${{ width: `${(100 * (Number(c.bar(r)) || 0)) / maxes[ci]}%` }}></span>`}<span class="cval">${text}</span></td>`;
       })}</tr>`)}</tbody>
   </table></div>`;
@@ -86,7 +86,7 @@ function MilestoneSection({ d, a, setA }) {
   const dateText = (v) => v || "—";
   const columns = [
     { label: tr("マイルストーン"), cell: (r) => r.name },
-    { label: tr("進捗"), cell: (r) => html`<span class="pbar"><i style=${{ width: `${Math.min(100, Math.max(0, r.progress))}%` }}></i></span>${r.progress}%` },
+    { label: tr("進捗"), cell: (r) => html`<span class="pbar"><i style=${{ width: `${Math.min(100, Math.max(0, r.progress))}%` }}></i></span>${r.progress}%`, hasBar: true },
     { label: tr("締切日"), cell: (r) => dateText(r.due) },
     { label: tr("最終終了日"), cell: (r) => dateText(r.last_end) },
     { label: tr("スラック"), cell: (r) => (r.slack == null ? "—" : r.slack >= 0 ? tr("+{slack}日", { slack: r.slack }) : tr("{slack}日", { slack: r.slack })), alert: (r) => r.slack != null && r.slack < 0 },
