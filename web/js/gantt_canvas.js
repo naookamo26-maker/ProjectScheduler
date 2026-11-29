@@ -38,6 +38,7 @@ export function createGantt(host, {
     d0: 0, d1: 0, ppd: 3, rows: [], rowTop: new Float64Array(1), jobRow: null, contentH: 0,
     selection: new Set(), primary: -1, hover: -1, arrows: "selected", focusTeams: new Set(), pan: null,
     drag: null, band: null, highlight: new Set(), modDown: false,
+    label: { name: true, days: true, slack: false, period: false, team: false, milestone: false, dayCount: "work" },
   };
   let raf = 0;
   const textCache = new Map();
@@ -70,6 +71,8 @@ export function createGantt(host, {
       S: Int32Array.from(t.s), E: Int32Array.from(t.e), ES: Int32Array.from(t.es), T: Int16Array.from(t.t),
       J: Int32Array.from(t.j), O: Int32Array.from(t.o), ST: Int8Array.from(t.st), P: Int8Array.from(t.p),
       M: Int16Array.from(t.m), V: Int8Array.from(t.v),
+      // 確定した日程（計画が確定済み／変更案のときだけ。-1000000 は確定行が無い＝未確定のタスク）
+      CS: data.plan_on && t.cs ? Int32Array.from(t.cs) : null, CE: data.plan_on && t.ce ? Int32Array.from(t.ce) : null,
       byJob: Array.from({ length: data.jobs.length }, () => []),
       lane: new Int16Array(n), keyIndex: new Map(), holidays: new Set(data.holidays),
       teamHolidays: new Map(Object.entries(data.team_holidays || {}).map(([k, v]) => [Number(k), new Set(v)])),
@@ -217,6 +220,7 @@ export function createGantt(host, {
         if (G.O[i] > 0 || G.V[i]) { ctx.strokeStyle = C.danger; ctx.lineWidth = 1.8; } // 締切超過・固定日の矛盾は赤く太い枠
         else { ctx.strokeStyle = "rgba(0,0,0,.22)"; ctx.lineWidth = 1; }
         ctx.stroke();
+        if (G.CS) drawPlanMark(i, x1, y, w, X);
         // 状態（進行中・完了）は、バーの右端の灰色の区画に白い記号。小さいバーでは細い帯だけ
         let textRight = x1 + w;
         if (G.ST[i] > 0 && w >= 6 && BAR >= 6) {
@@ -238,10 +242,7 @@ export function createGantt(host, {
             textLeft = x1 + 11;
           } else if (w >= 6) { ctx.fillStyle = "#d1453b"; ctx.fillRect(x1, y, 3, BAR); }
         }
-        if (w > 26) {
-          const s = fitText(names[nameCol[i]], textRight - Math.max(textLeft, NAME_W + 5) - 4);
-          if (s) { ctx.fillStyle = C.barText; ctx.fillText(s, Math.max(textLeft, NAME_W + 5), y + BAR / 2 + 0.5); }
-        }
+        if (w > 26) drawBarLabel(i, textLeft, textRight, y);
         if (view.highlight.has(i)) { // 編集で動いたタスク（編集したもの以外）の黄色の内枠
           ctx.strokeStyle = "#f5c400"; ctx.lineWidth = 2; ctx.globalAlpha = 1;
           ctx.beginPath(); ctx.roundRect(x1 + 1.5, y + 1.5, Math.max(1, w - 3), BAR - 3, 2); ctx.stroke();
@@ -414,6 +415,75 @@ export function createGantt(host, {
     return { row: r, job: j };
   }
 
+  // 計画の確定との差: 未確定のバーは斜線、確定の位置と違うバーは、確定の位置に細い線を引く
+  const NO_CONFIRMED = -1000000;
+  function drawPlanMark(i, x1, y, w, X) {
+    const cs = G.CS[i];
+    if (cs === NO_CONFIRMED) {
+      ctx.save(); ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, 3); ctx.clip();
+      ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 1.5; ctx.beginPath();
+      for (let k = -BAR; k < w; k += 6) { ctx.moveTo(x1 + k, y + BAR); ctx.lineTo(x1 + k + BAR, y); }
+      ctx.stroke(); ctx.restore();
+    } else if (cs !== G.S[i] || G.CE[i] !== G.E[i]) {
+      const bx1 = X(cs); const bx2 = X(G.CE[i]);
+      ctx.strokeStyle = C.muted; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(bx1, y + BAR + 2.5); ctx.lineTo(Math.max(bx1 + 2, bx2 - 1), y + BAR + 2.5); ctx.stroke();
+    }
+  }
+
+  // バーの中の文言（gui/gantt_view.py の BarLabelInfo・compose_bar_label と同じ規則）:
+  // タスク名が最優先。名前が1行に収まるときだけ、項目を前から順に、丸ごと収まるものを添える
+  function extraTexts(i) {
+    const o = view.label; const calendar = o.dayCount === "calendar"; const out = [];
+    const count = (s, e) => (calendar ? Math.max(0, e - s) : countWork(s, e, G.T[i]));
+    if (o.days) { const n = count(G.S[i], G.E[i]); out.push(calendar ? tr("{days}日", { days: n }) : tr("{days}営業日", { days: n })); }
+    if (o.slack) {
+      if (G.O[i] > 0) out.push(tr("超過{days}日", { days: G.O[i] }));
+      else if (G.M[i] >= 0) {
+        const n = count(G.E[i], G.data.milestones[G.M[i]].day);
+        out.push(calendar ? tr("余裕{days}日", { days: n }) : tr("余裕{days}営業日", { days: n }));
+      }
+    }
+    if (o.period) {
+      const last = G.E[i] - 1;
+      out.push(last <= G.S[i] ? mmdd(G.S[i]) : tr("{start:%m/%d}〜{end:%m/%d}", { start: mmdd(G.S[i]), end: mmdd(last) }));
+    }
+    if (o.team) out.push(G.data.teams[G.T[i]].name);
+    if (o.milestone && G.M[i] >= 0) out.push(G.data.milestones[G.M[i]].name);
+    return out;
+  }
+
+  function drawBarLabel(i, textLeft, textRight, y) {
+    const o = view.label; const left = Math.max(textLeft, NAME_W + 5); const avail = textRight - left - 4;
+    const name = o.name ? G.data.names[G.data.tasks.n[i]] : "";
+    const extras = (o.days || o.slack || o.period || o.team || o.milestone) ? extraTexts(i) : [];
+    if (!name && !extras.length) return;
+    const SEP = " · ";
+    const fitExtras = (prefix, width) => {
+      let text = null;
+      for (const e of extras) {
+        const cand = (text ? text + SEP : prefix) + e;
+        if (ctx.measureText(cand).width > width) break;
+        text = cand;
+      }
+      return text;
+    };
+    ctx.fillStyle = C.barText;
+    const spare = avail - 10;
+    if (!name) { const s = fitExtras("", spare); if (s) ctx.fillText(s, left, y + BAR / 2 + 0.5); return; }
+    if (ctx.measureText(name).width > avail) { const s = fitText(name, avail); if (s) ctx.fillText(s, left, y + BAR / 2 + 0.5); return; }
+    if (extras.length) {
+      if (BAR >= 28) { // 縦に2行ぶんの余裕があるときは、2行目に添える
+        const second = fitExtras("", spare);
+        if (second) { ctx.fillText(name, left, y + BAR / 2 - 7); ctx.fillText(second, left, y + BAR / 2 + 7); return; }
+      } else {
+        const joined = fitExtras(name + SEP, spare);
+        if (joined) { ctx.fillText(joined, left, y + BAR / 2 + 0.5); return; }
+      }
+    }
+    ctx.fillText(name, left, y + BAR / 2 + 0.5);
+  }
+
   function tooltipText(i) {
     const { jobs, teams, workflows, milestones, names } = G.data;
     const job = jobs[G.J[i]];
@@ -425,6 +495,15 @@ export function createGantt(host, {
     if (G.M[i] >= 0 && G.O[i] === 0) { /* 締切に間に合っているときは、締切は出さない（今のガントと同じ） */ }
     if (G.P[i]) text += tr("\n📍 開始固定日: {date:%Y-%m-%d}", { date: iso(G.S[i]) });
     if (G.ST[i] === 2) text += tr("\n✔ 完了"); else if (G.ST[i] === 1) text += tr("\n▶ 進行中");
+    if (G.CS) {
+      const cs = G.CS[i];
+      const rg = (s, e) => ({ start: mmdd(s), end: mmdd(Math.max(s, e - 1)) });
+      if (cs === NO_CONFIRMED) text += tr("\n未確定");
+      else {
+        text += tr("\n確定: {start:%m/%d}〜{end:%m/%d}", rg(cs, G.CE[i]));
+        if (cs !== G.S[i] || G.CE[i] !== G.E[i]) text += tr(" → 変更案: {start:%m/%d}〜{end:%m/%d}", rg(G.S[i], G.E[i]));
+      }
+    }
     return text;
   }
 
@@ -740,6 +819,9 @@ export function createGantt(host, {
     get primary() { return view.primary; },
     setSelection, toggleSelect, selectAll: () => { if (G) setSelection(view.rows.flatMap((j) => G.byJob[j].filter((i) => G.vis[i]))); },
     setHighlight(set) { view.highlight = set; schedule(); },
+    get labelOptions() { return view.label; },
+    tooltipText,
+    setLabelOptions(o) { view.label = { ...view.label, ...o }; schedule(); },
     // バーの位置（スクロール領域の左上からの px）。自動テスト用
     barRect(i) {
       const r = view.jobRow[G.J[i]]; if (r < 0 || !G.vis[i]) return null;

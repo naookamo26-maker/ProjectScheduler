@@ -343,3 +343,13 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; backg
 .ctx-sub { position: relative; }
 .ctx-submenu { position: absolute; top: -4px; left: 100%; margin-left: 2px; z-index: 61; }
 .ctx-submenu.flip { left: auto; right: 100%; margin: 0 2px 0 0; }
+
+/* ---- 計画の状態帯のボタン ---- */
+.plan-band { min-height: 38px; }
+.plan-band .detail { flex: 1; min-width: 0; }
+.band-buttons { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.plan-band .btn.small { background: var(--surface); color: inherit; border-color: currentColor; }
+.plan-band .btn.small:hover:not(:disabled) { filter: brightness(.96); }
+.plan-band .btn.small:disabled { opacity: .45; }
+.replan-preview { margin: 8px 0; } .replan-preview > div { margin: 2px 0; }
+.dialog .body .hint { white-space: pre-line; }

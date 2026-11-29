@@ -641,3 +641,71 @@ def test_the_side_panel_can_be_collapsed_and_resized_and_is_remembered(page, ids
     page.click(".side-toggle")
     select_bars(page, ("ジョブ1", "設計"))
     assert page.evaluate("window.__ps.gantt.selected.length") == 1
+
+
+# ---- 計画の確定・変更案（P3-c） ----------------------------------------------------------------
+
+def wait_band(page, status):
+    page.wait_for_function("s => { const t = document.querySelector('.plan-band .title'); return t && t.dataset.x !== 1 && "
+                           "document.querySelector('.plan-band').dataset.status === s; }", arg=status)
+    page.wait_for_function("() => ![...document.querySelectorAll('.plan-band .btn')].some((b) => b.disabled && b.classList.contains('band-confirm'))")
+
+
+def test_the_band_buttons_show_only_on_the_gantt_tab_and_confirm_and_clear_the_plan(page, ids):
+    assert page.locator(".plan-band .btn").count() == 0  # ジョブ作成タブなど、ガント以外では出さない
+    open_gantt(page)
+    assert page.inner_text(".plan-band .title") == "未確定"
+    page.click(".band-confirm")
+    wait_band(page, "confirmed")
+    assert page.locator(".band-confirm").count() == 0
+    assert page.locator(".band-replan").count() == 1 and page.locator(".band-clear").count() == 1
+    # 確定したら、全部のバーに確定位置があり、斜線（未確定の印）は無い
+    page.wait_for_function("() => { const m = window.__ps.gantt.model; return m.CS && !Array.from(m.CS).includes(-1000000); }")
+    page.click(".band-clear")
+    page.click(".dialog .btn.primary")
+    wait_band(page, "unconfirmed")
+    page.keyboard.press("Control+z")
+    wait_band(page, "confirmed")
+
+
+def test_a_move_makes_a_draft_that_can_be_discarded_and_the_tooltip_tells_both_positions(page, ids):
+    open_gantt(page)
+    page.evaluate("() => { window.__m0 = window.__ps.gantt.model; }")
+    page.click(".band-confirm")
+    wait_band(page, "confirmed")
+    # 確定後の結果が届くのを待つ（届くと表示が作り直され、バーの位置が変わる）
+    page.wait_for_function("() => window.__ps.gantt.model !== window.__m0 && window.__ps.gantt.model.CS")
+    page.wait_for_timeout(1500)
+    page.click("button:has-text('日単位')")
+    idx = select_bars(page, ("ジョブ1", "設計"))
+    page.evaluate("l => window.__ps.gantt.setSelection(l)", idx)
+    b = bar(page, "ジョブ1", "設計")
+    x = (b["x1"] + b["x2"]) / 2
+    drag(page, x, b["y"], x + 34 * 2, b["y"])
+    wait_band(page, "draft")
+    assert page.locator(".band-confirm_selected").is_disabled() is False
+    tip = page.evaluate("() => { const g = window.__ps.gantt; return g.tooltipText(g.selected[0]); }")
+    assert "確定:" in tip and "変更案:" in tip
+    page.click(".band-discard")
+    page.click(".dialog .btn.primary")
+    wait_band(page, "confirmed")
+
+
+def test_the_full_replan_dialog_previews_counts_and_confirms_the_base_date(page, ids):
+    open_gantt(page)
+    page.click(".band-confirm")
+    wait_band(page, "confirmed")
+    page.click(".band-replan")
+    page.wait_for_selector("#replan-base")
+    assert "置き直します" in page.inner_text(".replan-preview")
+    page.fill("#replan-base", "2099-01-04")
+    page.wait_for_function("document.querySelector('.replan-preview').innerText.includes('01/04')")
+    page.click(".dialog .btn.primary")
+    wait_band(page, "draft")
+
+
+def test_the_bar_label_options_add_days_and_period_to_the_bar_text(page, ids, app):
+    open_gantt(page)
+    app.api.call("set_options", [{"gantt_bar_show_days": True, "gantt_bar_show_period": True}])
+    page.wait_for_function("window.__ps.gantt.labelOptions && window.__ps.gantt.labelOptions.period")
+    assert page.evaluate("() => window.__ps.gantt.labelOptions.days")

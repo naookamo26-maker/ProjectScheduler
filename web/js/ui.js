@@ -5,6 +5,7 @@ import {
 } from "./actions.js";
 import { menuLabel, tr } from "./i18n.js";
 import { GanttTab } from "./tab_gantt.js";
+import { runPlanAction, useCanConfirmSelected } from "./plan_actions.js";
 import { JobsTab } from "./tab_jobs.js";
 import { state, update, useStore } from "./store.js";
 
@@ -64,13 +65,29 @@ export function MenuBar() {
 
 // ---- 計画の状態帯・タブ・空の状態 ---------------------------------------------------------------------
 
+// 計画の状態帯。操作ボタンはガントチャートタブを開いているときだけ出し、計算中は押せない。
+// ボタンの有無で帯の高さが変わらないよう、ボタンが無いときもボタンぶんの高さを取る
+const PLAN_BUTTONS = {
+  unconfirmed: ["confirm"], confirmed: ["replan", "clear"],
+  draft: ["confirm", "confirm_selected", "discard", "replan", "clear"],
+};
+
 export function PlanBand() {
   const s = useStore();
   const band = s.app && s.app.plan_band;
+  const onGantt = s.tab === 3;
+  const canSelected = useCanConfirmSelected(!!band && band.status === "draft" && onGantt && band.ready);
   if (!band) return null;
   const titles = { unconfirmed: tr("未確定"), confirmed: tr("確定済み"), draft: tr("変更案") };
+  const labels = {
+    confirm: band.status === "draft" ? tr("変更を確定") : tr("確定する"), confirm_selected: tr("選択した変更を確定"),
+    discard: tr("変更を破棄"), replan: tr("全面再計画…"), clear: tr("未確定に戻す"),
+  };
+  const buttons = onGantt ? PLAN_BUTTONS[band.status] : [];
   return html`<div class="plan-band" data-status=${band.status}>
     <span class="title">${titles[band.status]}</span><span class="detail">${band.detail}</span>
+    <span class="band-buttons">${buttons.map((a) => html`<button class=${"btn small band-" + a} key=${a}
+      disabled=${!band.ready || (a === "confirm_selected" && !canSelected)} onClick=${() => runPlanAction(a)}>${labels[a]}</button>`)}</span>
   </div>`;
 }
 

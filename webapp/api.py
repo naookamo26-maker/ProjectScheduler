@@ -131,7 +131,8 @@ class Api:
         worker = self.worker.status() if self.worker is not None else {"state": "stale", "message": None}
         band = None
         if self.session.is_open:
-            band = plan_band_summary(self.session.db, ready=worker["state"] == "fresh")
+            band = plan_band_summary(self.session.db, ready=worker["state"] == "fresh", worker=self.worker,
+                                     threshold=self.settings.get("full_replan_threshold_percent"))
         return {
             "version": APP_VERSION,
             "language": i18n.current_language(),

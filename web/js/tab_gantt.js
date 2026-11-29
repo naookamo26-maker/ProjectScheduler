@@ -128,7 +128,15 @@ export function GanttTab() {
 
   // バーをドラッグするときに押すキー（オプション）
   useEffect(() => {
-    const load = () => call("get_options").then((o) => { modifierRef.current = o.values.gantt_drag_modifier; }).catch(() => {});
+    const load = () => call("get_options").then((o) => {
+      const v = o.values; modifierRef.current = v.gantt_drag_modifier;
+      if (ganttRef.current) {
+        ganttRef.current.setLabelOptions({
+          name: v.gantt_bar_show_name, days: v.gantt_bar_show_days, slack: v.gantt_bar_show_slack, period: v.gantt_bar_show_period,
+          team: v.gantt_bar_show_team, milestone: v.gantt_bar_show_milestone, dayCount: v.gantt_bar_day_count,
+        });
+      }
+    }).catch(() => {});
     load();
     return onEvent((e) => { if (e.type === "settings_changed") load(); });
   }, []);

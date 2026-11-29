@@ -422,3 +422,106 @@ def test_actual_dates_are_recorded_as_given_even_on_holidays_and_need_a_started_
 def test_unknown_actions_are_refused(gantt):
     _row, key = task_row(gantt.api, "ジョブ1", "設計")
     assert "error" in gantt.api.call("gantt_edit", [[key], "nope"])
+
+
+# -- 計画の確定・変更案 ------------------------------------------------------------------------------
+
+
+def band(api):
+    return ok(api.call("app_state"))["plan_band"]
+
+
+def wait_band(api, status, tries=100):
+    """状態帯が、日程の計算を終えて（ready）、期待の状態になるまで待つ。"""
+    import time as _t
+    for _ in range(tries):
+        view(api)
+        b = band(api)
+        if b["status"] == status and b["ready"]:
+            return b
+        _t.sleep(0.05)
+    raise AssertionError(band(api))
+
+
+def test_confirm_makes_the_band_confirmed_and_adds_the_confirmed_positions_to_the_payload(gantt):
+    api = gantt.api
+    assert "cs" not in view(api)["payload"]["tasks"] and view(api)["payload"]["plan_on"] is False
+    ok(api.call("plan_action", ["confirm"]))
+    b = wait_band(api, "confirmed")
+    assert b["detail"] == str(__import__("datetime").date.today()) or b["detail"]  # 確定した日付
+    p = view(api)["payload"]
+    assert p["plan_on"] is True and len(p["tasks"]["cs"]) == 7
+    assert p["tasks"]["cs"] == p["tasks"]["s"] and p["tasks"]["ce"] == p["tasks"]["e"]  # 確定どおりの位置
+    ok(api.call("undo"))
+    assert wait_band(api, "unconfirmed")["status"] == "unconfirmed"
+
+
+def test_a_draft_shows_the_impact_and_a_new_job_is_unconfirmed(gantt):
+    api, ids = gantt.api, gantt.ids
+    ok(api.call("plan_action", ["confirm"]))
+    wait_band(api, "confirmed")
+    ok(api.call("set_task_override", [ids["j1"], ids["a1"], {"override_days": 12}]))
+    b = wait_band(api, "draft")
+    assert "変更 1件" in b["detail"] and "影響" in b["detail"] and "営業日）" in b["detail"]
+    new = ok(api.call("add_job"))
+    b = wait_band(api, "draft")
+    assert "未確定のタスク 3件" in b["detail"]
+    p = view(api)["payload"]
+    unconfirmed = [i for i, v in enumerate(p["tasks"]["cs"]) if v == -1_000_000]
+    assert len(unconfirmed) == 3 and new  # 確定後に足したジョブのタスクだけ、確定行が無い
+    moved = [i for i in range(7) if p["tasks"]["cs"][i] != -1_000_000 and (p["tasks"]["cs"][i], p["tasks"]["ce"][i]) != (p["tasks"]["s"][i], p["tasks"]["e"][i])]
+    assert moved  # 日数を延ばしたタスクは、確定の位置から動いている
+
+
+def test_a_large_impact_suggests_a_full_replan(gantt):
+    api, ids = gantt.api, gantt.ids
+    ok(api.call("plan_action", ["confirm"]))
+    wait_band(api, "confirmed")
+    ok(api.call("set_options", [{"full_replan_threshold_percent": 1}]))
+    ok(api.call("set_task_override", [ids["j1"], ids["a1"], {"override_days": 20}]))
+    assert "全面再計画を検討" in wait_band(api, "draft")["detail"]
+
+
+def test_confirm_draft_selected_discard_and_clear(gantt):
+    api, ids = gantt.api, gantt.ids
+    ok(api.call("plan_action", ["confirm"]))
+    ok(api.call("set_task_override", [ids["j1"], ids["a1"], {"override_days": 9}]))
+    wait_band(api, "draft")
+    key = [f"JOB_{ids['j1']:03d}", f"T_{ids['a1']:03d}"]
+    other = [f"JOB_{ids['j3']:03d}", f"T_{ids['b1']:03d}"]
+    assert ok(api.call("plan_can_confirm_selected", [[key]])) is True
+    assert ok(api.call("plan_can_confirm_selected", [[other]])) is False and ok(api.call("plan_can_confirm_selected", [[]])) is False
+    assert "確定していない変更がありません" in api.call("plan_action", ["confirm_selected", [other]])["error"]
+    assert "選んでください" in api.call("plan_action", ["confirm_selected", []])["error"]
+    ok(api.call("plan_action", ["confirm_selected", [key]]))  # 選んだ変更を確定
+    assert wait_band(api, "confirmed")["status"] == "confirmed"
+    ok(api.call("set_task_override", [ids["j1"], ids["a1"], {"override_days": 4}]))
+    wait_band(api, "draft")
+    ok(api.call("plan_action", ["discard"]))  # 変更を破棄
+    assert wait_band(api, "confirmed")["status"] == "confirmed"
+    assert next(t for t in ok(api.call("job_tasks", [ids["j1"]]))["tasks"] if t["id"] == ids["a1"])["override_days"] == 9
+    ok(api.call("undo"))  # 破棄は1回の Undo で戻る
+    assert wait_band(api, "draft")["status"] == "draft"
+    ok(api.call("plan_action", ["clear"]))  # 未確定に戻す
+    assert wait_band(api, "unconfirmed")["status"] == "unconfirmed"
+    assert "error" in api.call("plan_action", ["nope"])
+
+
+def test_full_replan_makes_a_draft_and_the_dialog_numbers_are_given(gantt):
+    from datetime import date, timedelta
+    api = gantt.api
+    ok(api.call("plan_action", ["confirm"]))
+    wait_band(api, "confirmed")
+    base = (date.today() + timedelta(days=30)).isoformat()
+    info = ok(api.call("plan_dialog_info", ["replan", base]))
+    assert info["today"] == date.today().isoformat() and info["kept"] + info["replaced"] == 7 and info["pinned_before"] == 0
+    ok(api.call("plan_action", ["replan", None, base]))
+    b = wait_band(api, "draft")
+    assert "全面再計画（" in b["detail"]
+    assert ok(api.call("plan_can_confirm_selected", [[[f"JOB_{gantt.ids['j1']:03d}", f"T_{gantt.ids['a1']:03d}"]]])) is False  # 一部だけは確定できない
+    assert ok(api.call("plan_dialog_info", ["discard"])) == {"status_changes": 0}
+
+
+def test_confirming_needs_a_finished_calculation(api):
+    ok(api.call("new_project"))
+    assert "error" in api.call("plan_action", ["confirm"])

@@ -17,6 +17,8 @@ from datetime import date, timedelta
 
 from gui.db import normalize_tags, parse_tags
 from gui.gantt_edit import WorkDayCalendar, format_entity_id, parse_entity_id
+from gui.plan_confirmation import UNCONFIRMED, PlanState, successor_map
+from gui.plan_actions import confirm_all, confirm_selected, pushed_tasks, selected_targets
 from gui.gantt_row_order import GROUP_ALL, GROUPINGS, ORDER_START, ORDERS, sort_job_ids
 from i18n import N_, tr
 from webapp.api import handler
@@ -24,6 +26,7 @@ from webapp.session import ApiError
 
 _STATUS_CODE = {"in_progress": 1, "done": 2}
 _STARTED = ("in_progress", "done")  # 実績の日付で置く。動かさない
+NO_CONFIRMED = -1_000_000  # 確定行の無いタスクの印（payload の cs / ce）
 
 
 def result_summary(result_df):
@@ -47,7 +50,7 @@ def result_summary(result_df):
     return tr("{total}件のタスクを生成しました。", total=len(result_df)), "".join(notes)
 
 
-def build_payload(db, df, display):
+def build_payload(db, df, display, worker_state=None):
     """描画に要るものだけを、列ごとの配列にしてまとめる。"""
     project = db.get_project()
     start = date.fromisoformat(project["start_date"])
@@ -108,6 +111,17 @@ def build_payload(db, df, display):
         if a is not None and b is not None:
             edges += [a, b, 1 if violated else 0]
 
+    # 計画の確定: タスクごとの確定した位置（開始・終了。起点からの日数）。確定行の無いタスクは NO_CONFIRMED。
+    # 確定していないファイルでは出さない（全部が未確定になるだけで、情報が無いため）
+    state = worker_state
+    plan_on = state is not None and state.status != UNCONFIRMED
+    if plan_on:
+        cs, ce = [], []
+        for j, k in zip(cols["j"], cols["k"]):
+            row = state.confirmed.get((parse_entity_id(job_keys[j]), parse_entity_id(k)))
+            cs.append(date.fromisoformat(row["start_date"]).toordinal() - base if row else NO_CONFIRMED)
+            ce.append(date.fromisoformat(row["end_date"]).toordinal() - base if row else NO_CONFIRMED)
+        cols["cs"], cols["ce"] = cs, ce
     holidays = sorted({d.toordinal() - base for d in (display["common_holiday_dates"] | display["jp_holiday_dates"])})
     # チーム別の休業日（ドラッグ中の見込みを、保存したあとの位置に近づけるため）。チームの番号 → 日の並び
     team_holidays = {str(team_index[k]): sorted(d.toordinal() - base for d in days if -400 < d.toordinal() - base < 8000)
@@ -122,7 +136,7 @@ def build_payload(db, df, display):
         "milestones": [{"key": k, "name": n, "day": day(ts)} for k, n, ts in display["milestone_markers"]],
         "holidays": [h for h in holidays if -400 < h < 8000], "team_holidays": team_holidays,
         "jobs": jobs, "names": names, "tasks": cols, "edges": edges,
-        "ratio": project["distribution_ratio"], "confirmed": db.has_confirmation(),
+        "ratio": project["distribution_ratio"], "confirmed": db.has_confirmation(), "plan_on": plan_on,
     }
 
 
@@ -153,7 +167,7 @@ def gantt_view(api, known_revision=None, grouping=GROUP_ALL, order=ORDER_START, 
     if known_revision == revision:
         result["unchanged"] = True
     else:
-        result["payload"] = build_payload(db, df, display)
+        result["payload"] = build_payload(db, df, display, worker.plan_state)
     return result
 
 
@@ -448,4 +462,61 @@ def gantt_fact(api, job_key, task_key, start, end=None):
         days = max(1, calendar.count(start_d, last + timedelta(days=1), pos[2]))
     db.update_task_fact(parse_entity_id(job_key), parse_entity_id(task_key), start_d.isoformat(),
                         (last + timedelta(days=1)).isoformat() if last else None, days)
+    return {"rev": db.revision}
+
+
+# -- 計画の確定・変更案（docs/roadmap.md §8） ---------------------------------------------------------
+#
+# 状態帯のボタンの処理。いずれも1回の Undo で戻せる（DB のメソッドが @undoable）。
+
+def _ids(keys):
+    return {(parse_entity_id(j), parse_entity_id(k)) for j, k in keys}
+
+
+@handler("plan_can_confirm_selected")
+def plan_can_confirm_selected(api, keys):
+    """選んでいるタスクに、確定していない変更（またはその影響）があるか（「選択した変更を確定」を押せるか）。"""
+    db = api.session.require_open()
+    state = PlanState(db)
+    if state.status != "draft" or not keys or state.pending_replan:
+        return False  # 全面再計画は、全体として組み直した結果なので、一部だけは確定できない
+    return bool(selected_targets(state, _ids(keys), successor_map(db), pushed_tasks(api.worker.plan_info)))
+
+
+@handler("plan_dialog_info")
+def plan_dialog_info(api, kind, base_date=None):
+    """確認ダイアログに出す件数。discard: 確定のあとに状態を変えたタスクの数。replan: 基準日を選んだときの件数。"""
+    db = api.session.require_open()
+    if kind == "discard":
+        return {"status_changes": db.status_changes_since_base()}
+    from gui.plan_confirmation import replan_preview
+    today = date.today().isoformat()
+    return {"today": today, **replan_preview(db, base_date or today, today)}
+
+
+@handler("plan_action")
+def plan_action(api, action, keys=None, base_date=None, restore_statuses=False):
+    """action: confirm（確定する・変更を確定）・confirm_selected（keys）・replan（base_date）・
+    discard（restore_statuses）・clear（未確定に戻す）。確認は画面で済ませてから呼ぶ。"""
+    db = api.session.require_open()
+    if action in ("confirm", "confirm_selected"):
+        if not _wait_fresh(api):
+            raise ApiError(tr("計算が終わってから操作してください。"))
+        df = api.worker.result_df
+        if action == "confirm":
+            confirm_all(db, df)
+        else:
+            ids = _ids(keys or [])
+            if not ids:
+                raise ApiError(tr("ガントチャートで、確定したいタスクを選んでください。"))
+            if confirm_selected(db, df, ids, successor_map(db), pushed_tasks(api.worker.plan_info)) == 0:
+                raise ApiError(tr("選んだタスクには、確定していない変更がありません。"))
+    elif action == "replan":
+        db.start_full_replan(base_date, date.today().isoformat())
+    elif action == "discard":
+        db.discard_draft(restore_statuses=bool(restore_statuses))
+    elif action == "clear":
+        db.clear_confirmation()
+    else:
+        raise ApiError(f"unknown action: {action}")
     return {"rev": db.revision}
