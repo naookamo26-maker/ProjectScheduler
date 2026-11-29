@@ -5,6 +5,7 @@ import { html, useEffect, useState } from "../vendor/preact-htm.module.js";
 import { call } from "./bridge.js";
 import { infoDialog, refresh, showDialog, showError } from "./actions.js";
 import { tr } from "./i18n.js";
+import { DateField } from "./date_field.js";
 import { state } from "./store.js";
 
 async function confirmBox(title, text, details, okLabel, extra) {
@@ -40,7 +41,7 @@ function ReplanDialog({ options, close }) {
   return html`<div class="body">
       <p>${tr("未着手のタスクを、基準日以降に全体として組み直します。結果は変更案として表示し、「変更を確定」で確定します。")}</p>
       <div class="row"><label for="replan-base">${tr("新しい計画が始まる日（基準日）")}</label>
-        <input id="replan-base" type="date" value=${base} onChange=${(e) => e.target.value && setBase(e.target.value)} /></div>
+        <${DateField} id="replan-base" value=${base} onChange=${(v) => (v ? setBase(v) : false)} /></div>
       <div class="replan-preview">
         ${info.kept ? html`<div>${tr("{date} より前に開始予定の未着手タスク {n}件は、今の確定のまま残します。", { date: md, n: info.kept })}</div>` : null}
         <div>${tr("未着手タスク {n}件を {date} 以降に置き直します。", { n: info.replaced, date: md })}</div>

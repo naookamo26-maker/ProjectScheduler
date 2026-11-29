@@ -1,8 +1,9 @@
 // ガントチャートの「タスクの編集」（右の欄）と右クリックメニュー。gui/gantt_task_editor.py の置き換え。
 // 値の判断（進行中・完了では効かない欄を書かない、開始固定日の休業日補正など）は Python 側
 // （webapp/gantt.py の gantt_edit）にある。ここは、選んだタスクの今の値を見せて、操作を送るだけ。
-import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import { tr } from "./i18n.js";
+import { DateField } from "./date_field.js";
 import { CommitInput, Select } from "./tab_jobs.js";
 
 const MIXED = "__mixed__";
@@ -48,8 +49,8 @@ export function TaskEditor({ data, edit, saveFact, shift, askTags, onClear }) {
       <h3>${tr("タスクの編集")}</h3>
       <${Row} label=${tr("計算上の日程")}>${r.start ? tr("{start:%Y-%m-%d} 〜 {last_day:%Y-%m-%d}（{working_days}営業日）", { start: r.start, last_day: r.last_day, working_days: r.working_days }) : tr("（計算中）")}</${Row}>
       <${Row} label=${tr("開始固定日")}>
-        <input type="date" class="e-pin" value=${r.start_pin_date || ""} disabled=${started} title=${started ? lockTip : ""}
-          onChange=${(e) => edit("set_pin", e.target.value || null)} />
+        <${DateField} class="e-pin" value=${r.start_pin_date} disabled=${started} title=${started ? lockTip : ""}
+          onChange=${(v) => edit("set_pin", v || null)} />
         <button class="btn small e-pin-now" disabled=${started || !r.start} onClick=${() => edit("pin")}>${tr("今の開始日で固定")}</button></${Row}>
       <${Row} label=${tr("日数")}>
         <${CommitInput} class="e-days" type="number" min="0" max="9999" value=${r.override_days} disabled=${done} title=${done ? lockTip : ""}
@@ -63,9 +64,9 @@ export function TaskEditor({ data, edit, saveFact, shift, askTags, onClear }) {
       <${Row} label=${tr("状態")}>
         <${Select} className="e-status" value=${r.status} options=${statusOptions()} onChange=${(v) => edit("status", v === "" ? null : v)} /></${Row}>
       ${started ? html`<${Row} label=${tr("実績の開始日")}>
-        <input type="date" class="e-fact-start" value=${r.fact_start || ""} onChange=${(e) => e.target.value && saveFact(e.target.value, done ? r.fact_last_day : null)} /></${Row}>` : null}
+        <${DateField} class="e-fact-start" value=${r.fact_start} onChange=${(v) => (v ? saveFact(v, done ? r.fact_last_day : null) : false)} /></${Row}>` : null}
       ${done ? html`<${Row} label=${tr("実績の終了日")}>
-        <input type="date" class="e-fact-end" value=${r.fact_last_day || ""} onChange=${(e) => e.target.value && saveFact(r.fact_start, e.target.value)} /></${Row}>` : null}
+        <${DateField} class="e-fact-end" value=${r.fact_last_day} onChange=${(v) => (v ? saveFact(r.fact_start, v) : false)} /></${Row}>` : null}
       ${started ? html`<div class="hint e-note">${note}${holiday}</div>` : null}
       <${Row} label=${tr("有効")}>
         <label><input type="checkbox" class="e-active" checked=${r.is_active} disabled=${started}
@@ -122,7 +123,8 @@ function TriCheck({ value, disabled, onChange }) {
 // ---- 右クリックメニュー --------------------------------------------------------------------------
 
 export function ContextMenu({ at, data, edit, openEditor, askDays, close }) {
-  useEffect(() => {
+  // 出したらすぐ Esc・外のクリックで閉じられるよう、描いた直後（画面に出る前）に受け付けを始める
+  useLayoutEffect(() => {
     const away = (e) => { if (!e.target.closest(".ctxmenu")) close(); };
     const esc = (e) => { if (e.key === "Escape") close(); };
     document.addEventListener("mousedown", away, true);

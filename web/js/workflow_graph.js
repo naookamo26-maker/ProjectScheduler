@@ -159,7 +159,21 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
   const markerY = allBoxes.length ? Math.min(...allBoxes.map((b) => b.y)) - 40 : 0;
   const mx0 = taskBoxes.length ? Math.min(...taskBoxes.map((b) => b.x)) : 0;
   const mx1 = taskBoxes.length ? Math.max(...taskBoxes.map((b) => b.x + NODE_W)) : 0;
-  const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+  // 枠の幅に収まるように切る（全角は半角のおよそ2倍の幅として見積もる。文字数で切ると全角の名前がはみ出す）
+  const clip = (s, maxPx, fontPx) => {
+    const w = (ch) => (/[\u0000-\u00ff\uff61-\uff9f]/.test(ch) ? 0.58 : 1) * fontPx;
+    let total = 0;
+    const chars = [...(s || "")];
+    for (let i = 0; i < chars.length; i += 1) {
+      total += w(chars[i]);
+      if (total > maxPx) {
+        let out = chars.slice(0, i); let width = total - w(chars[i]);
+        while (out.length && width + fontPx > maxPx) { width -= w(out[out.length - 1]); out = out.slice(0, -1); }
+        return out.join("") + "…";
+      }
+    }
+    return s || "";
+  };
 
   return html`<div class="wgraph" ref=${box}>
     <svg ref=${svgRef} tabindex="0" class=${"wsvg" + (drag && drag.type === "pan" && drag.moved ? " panning" : "")}
@@ -188,21 +202,24 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
         ${g.nodes.map((n) => {
           const q = place("t", n); const on = selSet.has(keyOf("t", n.id));
           return html`<g key=${"t" + n.id} class=${"wnode" + (on ? " selected" : "")} transform=${`translate(${q.x},${q.y})`}>
-            <rect width=${NODE_W} height=${NODE_H} rx="6" fill=${n.color} class="wnode-body" data-k="t" data-id=${n.id} />
-            <text x="10" y="22" class="wnode-name" pointer-events="none">${clip(n.name, 20)}</text>
-            <text x="10" y="40" class="wnode-sub" pointer-events="none">${clip(n.team_name, 16)}</text>
-            <text x="10" y="55" class="wnode-sub" pointer-events="none">${tr("{default_days}日", { default_days: n.days })}</text>
+            <title>${n.name}\n${n.team_name} · ${tr("{default_days}日", { default_days: n.days })}</title>
+            <rect width=${NODE_W} height=${NODE_H} rx="8" fill=${n.color} class="wnode-body" data-k="t" data-id=${n.id} />
+            <text x="12" y="24" class="wnode-name" pointer-events="none">${clip(n.name, NODE_W - 22, 13)}</text>
+            <text x="12" y="46" class="wnode-sub" pointer-events="none">${clip(n.team_name, NODE_W - 70, 11)}</text>
+            <rect x=${NODE_W - 50} y="34" width="40" height="17" rx="8.5" class="wnode-days-bg" pointer-events="none" />
+            <text x=${NODE_W - 30} y="46.5" text-anchor="middle" class="wnode-days" pointer-events="none">${tr("{default_days}日", { default_days: n.days })}</text>
             <circle cx="0" cy=${NODE_H / 2} r=${ANCHOR_R} class="wanchor" pointer-events="none" />
             <circle cx=${NODE_W} cy=${NODE_H / 2} r=${ANCHOR_R} class="wanchor out" data-k="anchor" data-id=${n.id} /></g>`;
         })}
         ${g.templates.map((t) => {
           const q = place("p", t); const on = selSet.has(keyOf("p", t.id));
           return html`<g key=${"tp" + t.id} class=${"wtpl" + (on ? " selected" : "")} transform=${`translate(${q.x},${q.y})`}>
+            <title>${tr("依存テンプレート")}\n${t.workflow_name}\n${t.target_name}</title>
             <rect width=${NODE_W} height=${NODE_H} fill=${TPL_FILL} stroke=${TPL_COLOR} stroke-dasharray="5 3" class="wtpl-body" data-k="p" data-id=${t.id} />
             <rect width=${NODE_W} height=${HEADER_H} fill=${TPL_COLOR} pointer-events="none" />
             <text x="8" y="14" class="wtpl-head" pointer-events="none">${tr("依存テンプレート")}</text>
-            <text x="8" y="36" class="wtpl-text" pointer-events="none">${clip(t.workflow_name, 22)}</text>
-            <text x="8" y="53" class="wtpl-text" pointer-events="none">${clip(t.target_name, 22)}</text></g>`;
+            <text x="8" y="36" class="wtpl-text" pointer-events="none">${clip(t.workflow_name, NODE_W - 16, 12)}</text>
+            <text x="8" y="53" class="wtpl-text" pointer-events="none">${clip(t.target_name, NODE_W - 16, 12)}</text></g>`;
         })}
         ${drag && drag.type === "connect" && html`<line x1=${drag.x0} y1=${drag.y0} x2=${drag.at.x} y2=${drag.at.y} class="wconnect" />`}
       </g>

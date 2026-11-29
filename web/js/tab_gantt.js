@@ -360,7 +360,8 @@ export function GanttTab() {
   useEffect(() => {
     if (!s.selectedTasks.length) { setEditData(null); return undefined; }
     let live = true;
-    call("gantt_task_rows", [s.selectedTasks]).then((d) => { if (live) setEditData(d); }).catch(() => {});
+    // どの選択の内容かを覚えておく（選択を変えた直後に、前の選択の内容を出さないため）
+    call("gantt_task_rows", [s.selectedTasks]).then((d) => { if (live) setEditData({ ...d, key: selectionKey }); }).catch(() => {});
     return () => { live = false; };
   }, [selectionKey, view, tick]);
 
@@ -411,8 +412,8 @@ export function GanttTab() {
     const taskItems = [...taskTags].sort().map((x) => ({ key: x, label: x }));
     if (noTaskTag) taskItems.push({ key: NONE, label: tr("（タスク タグなし）") });
     return {
-      workflow: payload.workflows.map((w, n) => ({ key: n, label: html`<span class="sw" style=${{ background: w.color }}></span> ${w.name}` })),
-      team: payload.teams.map((t, n) => ({ key: n, label: html`<span class="sw" style=${{ background: t.color }}></span> ${t.name}` })),
+      workflow: payload.workflows.map((w, n) => ({ key: n, label: w.name, color: w.color })),
+      team: payload.teams.map((t, n) => ({ key: n, label: t.name, color: t.color })),
       tag: tagItems, taskTag: taskItems,
     };
   }, [view]);
@@ -430,14 +431,22 @@ export function GanttTab() {
   const zoom = (ppd) => g && g.setZoom(ppd);
 
   return html`<div class="gantt-tab">
-    <div class="gbar">
+    <div class="gbar card">
       <div class="gcontrols">
+        <input id="gantt-q" type="search" class="job-search" placeholder=${tr("ジョブ名で探す")} value=${filter.q}
+          onInput=${(e) => setFilter({ ...filter, q: e.target.value })} />
+        <button class=${"collapse-head btn small" + (filtered ? " active" : "")} aria-expanded=${filterOpen} onClick=${() => setFilterOpen(!filterOpen)}>
+          <span class="caret">${filterOpen ? "▼" : "▶"}</span> <span class="filter-title-text">${filterTitle}</span></button>
+        <label class=${"filter-item chip late-only" + (filter.late ? " on" : "")}>
+          <input type="checkbox" checked=${filter.late} onChange=${(e) => setFilter({ ...filter, late: e.target.checked })} />
+          ${tr("間に合わないジョブのみ表示")}</label>
+        <div class="gright">
         <fieldset class="gpanel"><legend>${tr("並び")}</legend>
           ${prefs && sel("grouping", prefs.grouping, [["all", tr("全体")], ["workflow", tr("ワークフロー別")], ["dependency", tr("依存のつながり")]])}
           ${prefs && sel("order", prefs.order, [["start", tr("開始日順")], ["end", tr("終了日順")], ["milestone", tr("マイルストーン順")], ["priority", tr("優先度順")]])}
           <button class="btn small sort-dir" title=${prefs && prefs.descending ? tr("降順") : tr("昇順")}
             onClick=${() => setPref({ descending: !prefs.descending })}>${prefs && prefs.descending ? "▼" : "▲"}</button>
-          <button class=${"btn small resort" + (stale ? " stale" : "")}             title=${tr("編集などで、行が選んだ並び順どおりではなくなっています。押すと並べ直します。")}
+          <button class=${"btn small resort" + (stale ? " stale" : "")} title=${tr("編集などで、行が選んだ並び順どおりではなくなっています。押すと並べ直します。")}
             onClick=${() => setResortTick((n) => n + 1)}>${tr("並べ直す")}</button>
         </fieldset>
         <fieldset class="gpanel"><legend>${tr("依存の矢印")}</legend>
@@ -452,30 +461,25 @@ export function GanttTab() {
           <input type="number" class="ratio-number" min="0" max="100" value=${ratio == null ? "" : ratio} disabled=${!ready}
             onInput=${(e) => setRatio(e.target.value === "" ? null : Number(e.target.value))}
             onBlur=${(e) => { const v = Math.min(100, Math.max(0, Number(e.target.value))); setRatio(v); commitRatio(v); }}
-            onKeyDown=${(e) => { if (e.key === "Enter") e.target.blur(); }} />%
+            onKeyDown=${(e) => { if (e.key === "Enter") e.target.blur(); }} /><span class="end-label">%</span>
         </fieldset>
         <fieldset class="gpanel"><legend>${tr("表示")}</legend>
-          <button class="btn small" onClick=${() => g && g.fit()}>${tr("全体")}</button>
-          <button class="btn small" onClick=${() => zoom(3)}>${tr("月単位")}</button>
-          <button class="btn small" onClick=${() => zoom(14)}>${tr("週単位")}</button>
-          <button class="btn small" onClick=${() => zoom(34)}>${tr("日単位")}</button>
+          <span class="seg">
+            <button class="btn small" onClick=${() => g && g.fit()}>${tr("全体")}</button>
+            <button class="btn small" onClick=${() => zoom(3)}>${tr("月単位")}</button>
+            <button class="btn small" onClick=${() => zoom(14)}>${tr("週単位")}</button>
+            <button class="btn small" onClick=${() => zoom(34)}>${tr("日単位")}</button>
+          </span>
           <button class="btn small" onClick=${() => g && g.goToday()}>${tr("今日")}</button>
         </fieldset>
+        </div>
       </div>
-      <section class="section filters">
-        <button class="collapse-head" aria-expanded=${filterOpen} onClick=${() => setFilterOpen(!filterOpen)}>
-          <span class="caret">${filterOpen ? "▼" : "▶"}</span> <span class="filter-title-text">${filterTitle}</span></button>
-        ${filterOpen && filterItems && html`<div class="filter-body">
-          <${FilterRow} title=${tr("ワークフロー")} items=${filterItems.workflow} hidden=${filter.workflow} onChange=${(v) => setFilter({ ...filter, workflow: v })} />
-          <${FilterRow} title=${tr("チーム")} items=${filterItems.team} hidden=${filter.team} onChange=${(v) => setFilter({ ...filter, team: v })} />
-          <${FilterRow} title=${tr("ジョブ タグ")} items=${filterItems.tag} hidden=${filter.tag} onChange=${(v) => setFilter({ ...filter, tag: v })} />
-          <${FilterRow} title=${tr("タスク タグ")} items=${filterItems.taskTag} hidden=${filter.taskTag} onChange=${(v) => setFilter({ ...filter, taskTag: v })} />
-          <div class="filter-row"><label class="filter-title" for="gantt-q">${tr("ジョブ名で絞り込み:")}</label>
-            <input id="gantt-q" type="search" value=${filter.q} onInput=${(e) => setFilter({ ...filter, q: e.target.value })} />
-            <label class="filter-item"><input type="checkbox" checked=${filter.late} onChange=${(e) => setFilter({ ...filter, late: e.target.checked })} />
-              ${tr("間に合わないジョブのみ表示")}</label></div>
-        </div>`}
-      </section>
+      ${filterOpen && filterItems && html`<div class="filter-body">
+        <${FilterRow} title=${tr("ワークフロー")} items=${filterItems.workflow} hidden=${filter.workflow} onChange=${(v) => setFilter({ ...filter, workflow: v })} />
+        <${FilterRow} title=${tr("チーム")} items=${filterItems.team} hidden=${filter.team} onChange=${(v) => setFilter({ ...filter, team: v })} />
+        <${FilterRow} title=${tr("ジョブ タグ")} items=${filterItems.tag} hidden=${filter.tag} onChange=${(v) => setFilter({ ...filter, tag: v })} />
+        <${FilterRow} title=${tr("タスク タグ")} items=${filterItems.taskTag} hidden=${filter.taskTag} onChange=${(v) => setFilter({ ...filter, taskTag: v })} />
+      </div>`}
     </div>
     ${errorText ? html`<div class="galert" role="alert">${errorText}</div>` : null}
     <div class=${"gmain" + (side.collapsed ? " side-collapsed" : "")} style=${{ "--side-w": `${side.collapsed ? 30 : side.width}px` }}>
@@ -488,7 +492,7 @@ export function GanttTab() {
             <div class="side-bar"><button class="side-toggle" title=${tr("右の欄をたたむ")} onClick=${() => saveSide({ ...side, collapsed: true })}>»</button></div>
             <${Side} gantt=${g} selected=${selected} focusTeams=${focusTeams} setFocusTeams=${setFocusTeams}
               onSelectTask=${(i) => g.setSelection([i], { reveal: true })} onClear=${() => g.setSelection([])}
-              editor=${html`<${TaskEditor} data=${editData} edit=${editAction} saveFact=${saveFact} shift=${shiftSelected} askTags=${askTags} />`} />
+              editor=${html`<${TaskEditor} data=${editData && editData.key === selectionKey ? editData : null} edit=${editAction} saveFact=${saveFact} shift=${shiftSelected} askTags=${askTags} />`} />
           </aside>`}
     </div>
     ${menu ? html`<${ContextMenu} at=${menu.at} data=${menu.data} edit=${editAction} askDays=${askDays} close=${() => setMenu(null)}

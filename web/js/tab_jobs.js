@@ -4,6 +4,7 @@ import { html, useEffect, useMemo, useRef, useState } from "../vendor/preact-htm
 import { call } from "./bridge.js";
 import { confirmDialog, infoDialog, showDialog, showError } from "./actions.js";
 import { tr } from "./i18n.js";
+import { DateField } from "./date_field.js";
 import { state, update, useStore } from "./store.js";
 import { VirtualList } from "./vlist.js";
 
@@ -24,6 +25,9 @@ async function attempt(fn, title) {
 // （連続して値が変わる入力を1回の Undo にまとめる。docs/web_migration_plan.md 2-2）。
 // onCommit が false を返したとき（保存を断られた）は、入力した文字を捨てて元の値に戻す。
 export function CommitInput({ value, onCommit, disabled, title, type = "text", ...rest }) {
+  if (type === "date") {
+    return html`<${DateField} live=${false} value=${value} onChange=${onCommit} disabled=${disabled} title=${title} ...${rest} />`;
+  }
   const shown = value == null ? "" : String(value);
   const [text, setText] = useState(shown);
   const latest = useRef(shown);
@@ -307,8 +311,8 @@ function TaskRow({ task, data, teams, onSet }) {
     <td><${Select} className=${(task.team_id != null ? "ovr" : "") + (plan && plan.team_tip ? " changed" : "")} value=${task.team_id} options=${teamOptions}
       disabled=${!!lock.team_id} title=${lock.team_id || (plan && plan.team_tip) || ""}
       onChange=${(v) => onSet(task.id, { team_id: v === "" ? null : Number(v) })} /></td>
-    <td><input type="date" class=${"t-pin" + (task.start_pin_date ? " ovr" : "")} value=${task.start_pin_date || ""} disabled=${!!lock.start_pin_date}
-      title=${lock.start_pin_date || ""} onChange=${(e) => onSet(task.id, { start_pin_date: e.target.value || null })} /></td>
+    <td><${DateField} class=${"t-pin" + (task.start_pin_date ? " ovr" : "")} value=${task.start_pin_date} disabled=${!!lock.start_pin_date}
+      title=${lock.start_pin_date || ""} onChange=${(v) => onSet(task.id, { start_pin_date: v || null })} /></td>
     <td><${Select} className=${"t-status" + (task.status ? " ovr st-" + task.status : "")} value=${task.status} options=${statusOptions} disabled=${!!lock.status} title=${lock.status || ""}
       onChange=${(v) => onSet(task.id, { status: v === "" ? null : v })} /></td>
     <td><${CommitInput} class="t-tags" value=${task.tags} onCommit=${(v) => onSet(task.id, { tags: v })} /></td>

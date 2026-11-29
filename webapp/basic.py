@@ -16,6 +16,7 @@ from datetime import date
 
 from gui.db import MAX_SUPPORTED_DATE, normalize_name
 from i18n import tr
+from project_scheduler import _TEAM_COLOR_OVERFLOW, _TEAM_COLOR_PALETTE
 from webapp.api import handler
 from webapp.jobs import _db, _unique_default_name, _with_milestone_repair
 from webapp.session import ApiError
@@ -47,11 +48,13 @@ def _lines(value):
 def basic_data(api):
     db = _db(api)
     project = db.get_project()
+    # チームの色は、ガントチャートのチームの色と同じ（登録順に固定のパレット）
     teams = [{
         "id": t["id"], "name": t["name"], "max_lines": t["max_lines"],
+        "color": _TEAM_COLOR_PALETTE[i] if i < len(_TEAM_COLOR_PALETTE) else _TEAM_COLOR_OVERFLOW,
         "changes": [{"id": c["id"], "start_date": c["start_date"], "lines": c["lines"]}
                     for c in db.list_team_capacity_changes(t["id"])],
-    } for t in db.list_teams()]
+    } for i, t in enumerate(db.list_teams())]
     return {
         "project": {"name": project["project_name"], "start_date": project["start_date"]},
         "milestones": [{"id": m["id"], "name": m["name"], "end_date": m["end_date"], "note": m["note"]}

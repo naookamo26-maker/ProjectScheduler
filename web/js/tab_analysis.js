@@ -61,7 +61,7 @@ function MilestoneSection({ d, a, setA }) {
   const dateText = (v) => v || "—";
   const columns = [
     { label: tr("マイルストーン"), cell: (r) => r.name },
-    { label: tr("進捗"), cell: (r) => `${r.progress}%`, right: true },
+    { label: tr("進捗"), cell: (r) => html`<span class="pbar"><i style=${{ width: `${Math.min(100, Math.max(0, r.progress))}%` }}></i></span>${r.progress}%`, right: true },
     { label: tr("締切日"), cell: (r) => dateText(r.due) },
     { label: tr("最終終了日"), cell: (r) => dateText(r.last_end) },
     { label: tr("スラック"), cell: (r) => (r.slack == null ? "—" : r.slack >= 0 ? tr("+{slack}日", { slack: r.slack }) : tr("{slack}日", { slack: r.slack })), right: true, alert: (r) => r.slack != null && r.slack < 0 },
