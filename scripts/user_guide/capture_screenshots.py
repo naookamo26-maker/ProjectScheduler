@@ -71,6 +71,7 @@ class Shooter:
         self.page, self.api, self.tmp, self.lang = page, api, Path(tmp), lang
         self.project = None
         self.out = Path()
+        self.pins = {}
 
     # -- 基本の操作 --
     def reload(self):
@@ -143,6 +144,39 @@ class Shooter:
         self.page.wait_for_selector(".kpi-row")
         self.page.click(f".asubtab:has-text('{section}')")
         self.settle(700)
+
+    # -- 注釈の丸（本文の <span class="pin">）の位置。撮った画面の要素から求めて、画像の幅・高さに対する % で出す --
+    def pin_point(self, name, number, x, y):
+        left, top = x / WINDOW_SIZE["width"] * 100, y / WINDOW_SIZE["height"] * 100
+        self.pins.setdefault(name, {})[number] = (round(left, 1), round(top, 1))
+
+    def pin_el(self, name, number, locator, where="center"):
+        """要素の位置に丸を置く。where: center（中央）/ right（右の外）/ leftout（左の外）/ top（上端）/ topleft（左上）。
+        文字や部品に重ならないよう、説明する要素の脇に置く。"""
+        box = self.page.locator(locator).first.bounding_box()
+        cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        x, y = {"center": (cx, cy), "right": (box["x"] + box["width"] + 16, cy), "leftout": (box["x"] - 16, cy),
+                "top": (cx, box["y"]), "topleft": (box["x"] + 14, box["y"])}[where]
+        self.pin_point(name, number, x, y)
+
+    def pin_text_end(self, name, number, locator):
+        """要素の文字の終わりの右に丸を置く（要素が横幅いっぱいでも、文字のすぐ脇に置ける）。"""
+        x, y = self.page.evaluate("""(sel) => { const el = document.querySelector(sel); const r = document.createRange(); r.selectNodeContents(el);
+          const b = r.getBoundingClientRect(); return [b.right + 16, b.top + b.height / 2]; }""", locator)
+        self.pin_point(name, number, x, y)
+
+    def bar_pos(self, job, task):
+        """バーの位置（ページの座標）。選択もスクロールもしない（撮る画面を動かさない）。"""
+        return self.page.evaluate("""([job, task]) => { const g = window.__ps.gantt, m = g.model;
+          for (let i = 0; i < m.n; i++) if (m.data.jobs[m.J[i]].name === job && m.data.names[m.data.tasks.n[i]] === task) {
+            const r = g.barRect(i); const b = document.querySelector('.gscroll').getBoundingClientRect();
+            return {i, x1: b.left + r.x1, x2: b.left + r.x2, y: b.top + r.y, h: r.h};
+          } return null; }""", [job, task])
+
+    def pin_bar(self, name, number, job, task, where="center"):
+        b = self.bar_pos(job, task)
+        x = (b["x1"] + b["x2"]) / 2 if where == "center" else (b["x1"] if where == "left" else b["x2"])
+        self.pin_point(name, number, x, b["y"] + b["h"] / 2)
 
     def dialog_shot(self, path):
         self.page.evaluate(_HIDE_JS, [str(self.project or "\0"), "", str(self.tmp)])
@@ -263,6 +297,9 @@ def _gantt_drag(job, task, days):
         s.settle(400)
         box = s.page.locator(".gscroll").bounding_box()
         s.page.screenshot(path=str(path), clip={"x": box["x"], "y": box["y"], "width": box["width"], "height": 230})
+        # 注釈の丸（画像は切り出しなので、切り出した範囲に対する %）
+        for number, px in ((1, b["x1"]), (2, b["x1"] + days * ppd)):
+            s.pins.setdefault("gantt_drag", {})[number] = (round((px - box["x"]) / box["width"] * 100, 1), round((y - box["y"]) / 230 * 100, 1))
         # 見本: 選択の青い枠（元のバー）と、ドラッグ中の影（動かした先）
         s.swatch("swatch_selected", b["x1"], b["x2"], b["y"], b["h"])
         s.swatch("swatch_drag_shadow", b["x1"] + days * ppd, b["x2"] + days * ppd, b["y"], b["h"])
@@ -278,6 +315,11 @@ def _gantt_after_edit(s, path):
     s.page.wait_for_function("() => window.__ps.gantt && window.__ps.gantt.model && !document.querySelector('.statusbar').innerText.includes('計算中')")
     s.settle(900)
     moved = s.page.evaluate("window.__ps.gantt.highlighted")
+    s.pin_bar("gantt_after_edit", 1, "新キャラクター", "確認", "left")
+    if moved:
+        b = s.bar_at(moved[0])
+        s.pin_point("gantt_after_edit", 2, b["x1"], b["y"] + b["h"] / 2)
+    s.pin_text_end("gantt_after_edit", 3, ".gstatus")
     if moved:  # 見本: 編集で動いた（編集したもの以外の）バーの黄色の内枠
         b = s.bar_at(moved[0])
         s.swatch("swatch_moved", b["x1"], b["x2"], b["y"], b["h"])
@@ -345,6 +387,17 @@ def _zoom(job, task, before, after, swatch=None):
         s.settle(400)
         if swatch:
             s.swatch_bar(swatch, job, task, below=10)
+    return setup
+
+
+def _jobs_plan(name):
+    """変更案のジョブ作成タブ。「確定」列の見出しで並べ替え、変更のあるジョブ・未確定のジョブを上に集めてから選ぶ。"""
+    def setup(s, path):
+        s.tab(TAB_JOBS)
+        s.page.wait_for_selector(".jheader")
+        s.page.locator(".jheader >> text=/^確定$/").first.click()
+        s.settle(400)
+        s.select_job(name)
     return setup
 
 
@@ -520,6 +573,23 @@ def _legend_swatches(s, path):
     return "done"  # 見本の画像だけを保存する（この場面自体の画像は無い）
 
 
+def _status_swatches(s, path):
+    """完了・進行中の見本（バーの右端の灰色の区画）。バーの見た目の場面のサンプルで、状態を記録してから切り出す。"""
+    def mutate(db):
+        job = next(j for j in db.list_jobs() if j["name"] == "通常のタスク")
+        tasks = {x["name"]: x["id"] for x in db.list_workflow_tasks(job["workflow_id"])}
+        db.update_job_task_override_fields(job["id"], tasks["仕様作成"], status="done")
+        db.update_job_task_override_fields(job["id"], tasks["制作"], status="in_progress")
+    s.on_db(mutate)
+    s.reload()
+    s.gantt()
+    s.page.click("button:has-text('日単位')")
+    s.settle(500)
+    s.swatch_bar("swatch_done", "通常のタスク", "仕様作成")
+    s.swatch_bar("swatch_in_progress", "通常のタスク", "制作")
+    return "done"
+
+
 # (画像の名前, 開くサンプル, 場面を作る関数)。撮りたい場面はここに足す。
 # 開くサンプルは、ファイルのパス・一時フォルダを受けてパスを返す関数・None（何も開いていない起動直後）のいずれか。
 # 場面の関数が "done" を返したときは、関数の中で画像を保存している（ダイアログや一部分だけを撮る場面）。
@@ -549,6 +619,7 @@ SHOTS = [
     ("tutorial_5_gantt", _tutorial(5), _show(TAB_GANTT)),
     ("gantt_legend", _bar_legend, _show(TAB_GANTT)),
     ("gantt_legend_swatches", _bar_legend, _legend_swatches),
+    ("status_swatches", _bar_legend, _status_swatches),
     # 8章B アップデートの制作（確定してから、進み具合を記録した状態を見せる）
     ("update_plan_gantt", _copy_of(UPDATE, "冬のアップデートの制作.pschedule", ("update_plan",)), _plan_confirm),
     ("update_plan_jobs", _copy_of(UPDATE, "冬のアップデートの制作.pschedule", ("update_plan",)), _jobs_of("新キャラクター", wide=True)),
@@ -562,12 +633,84 @@ SHOTS = [
     ("plan_draft", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _plan_changes(_mutate_draft)),
     ("plan_draft_changed", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _zoom("魔王", "組み込み", 40, 40, "swatch_baseline")),
     ("plan_draft_new", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _zoom("村人", "モデル制作", 50, 60, "swatch_unconfirmed")),
-    ("plan_draft_jobs", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _jobs_of("魔王")),
+    ("plan_draft_jobs", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _jobs_plan("魔王")),
     ("plan_draft_large", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _plan_changes(_mutate_large)),
     ("plan_draft_large_zoom", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _zoom("魔王", "モーション制作", 130, 70)),
     ("plan_replan_dialog", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _replan_dialog),
     ("plan_replanned", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _plan_replanned),
 ]
+
+
+# 本文の注釈の丸（番号つき）の位置。場面ごとに、画面の要素から位置を求める。結果は撮影の最後に表示する
+# （それを 04〜08 章の `<span class="pin" style="left:…;top:…">` に写す。画面を変えたら、ここを実行し直して写し直す）
+def _pins_gantt_tab(s):
+    n = "gantt_tab"
+    s.pin_el(n, 1, ".menubar .menu > button:has-text('ヘルプ')", "right")  # メニューの並びの右端（メニュー全体を指す）
+    s.pin_el(n, 2, ".plan-band .title", "right")
+    s.pin_el(n, 3, ".band-confirm", "leftout")
+    s.pin_el(n, 4, ".tab:has-text('ガントチャート')", "top")
+    s.pin_text_end(n, 5, ".filters .collapse-head")  # タブの中身（絞り込みの段を指す）
+    s.pin_text_end(n, 6, ".statusbar .path bdi")
+
+
+def _pins_legend(s):
+    n = "gantt_legend"
+    s.pin_el(n, 1, ".galert", "topleft")
+    box = s.page.locator(".gscroll").bounding_box()
+    ms = s.page.evaluate("window.__ps.gantt.model.data.milestones.map((m) => [m.name, m.day])")
+    day = next(d for name, d in ms if name == "締切")
+    s.pin_point(n, 2, s.page.evaluate("(d) => window.__ps.gantt.pageX(d)", day), box["y"] + 120)
+    s.pin_bar(n, 3, "通常のタスク", "制作", "left")
+    s.pin_bar(n, 4, "締切に間に合わない", "制作", "left")
+    s.pin_bar(n, 5, "固定どおりに置けない", "制作", "left")
+    s.pin_bar(n, 6, "開始日を固定", "仕様作成", "left")
+
+
+def _pins_plan_confirmed(s):
+    s.pin_el("plan_confirmed", 1, ".plan-band .title", "right")
+    s.pin_el("plan_confirmed", 2, ".band-buttons", "leftout")
+
+
+def _pins_plan_draft(s):
+    s.pin_text_end("plan_draft", 1, ".plan-band .detail")
+    s.pin_el("plan_draft", 2, ".band-buttons", "leftout")
+
+
+def _pins_changed(s):
+    s.pin_bar("plan_draft_changed", 1, "魔王", "確認", "right")
+    b = s.bar_pos("魔王", "組み込み")
+    s.pin_point("plan_draft_changed", 2, (b["x1"] + b["x2"]) / 2, b["y"] + b["h"] + 3)
+
+
+def _pins_jobs_draft(s):
+    n = "plan_draft_jobs"
+    s.pin_text_end(n, 1, ".plan-band .detail")
+    s.pin_el(n, 2, "th:has-text('確定日程')")
+    s.pin_el(n, 3, ".jrow:has(.plan-unconfirmed) .c-plan")
+    s.pin_el(n, 4, ".jrow:has(.plan-changed) .c-plan")
+
+
+def _pins_large_zoom(s):
+    s.pin_bar("plan_draft_large_zoom", 1, "魔王", "組み込み", "left")
+    b = s.bar_pos("魔王", "モーション制作")
+    s.pin_point("plan_draft_large_zoom", 2, b["x1"] + (b["x2"] - b["x1"]) * 0.5, b["y"] + b["h"] + 3)
+
+
+def _pins_tutorial_4(s):
+    n = "tutorial_4_gantt"
+    for number, job in ((1, "新キャラクター"), (2, "新ステージ"), (3, "新アイテム")):
+        s.pin_bar(n, number, job, "仕様作成", "left")
+
+
+def _pins_update_plan(s):
+    s.pin_bar("update_plan_gantt", 1, "イベントクエスト", "仕様作成", "left")
+
+
+PIN_RULES = {
+    "gantt_tab": _pins_gantt_tab, "gantt_legend": _pins_legend, "plan_confirmed": _pins_plan_confirmed, "plan_draft": _pins_plan_draft,
+    "plan_draft_changed": _pins_changed, "plan_draft_jobs": _pins_jobs_draft, "plan_draft_large_zoom": _pins_large_zoom,
+    "tutorial_4_gantt": _pins_tutorial_4, "update_plan_gantt": _pins_update_plan,
+}
 
 
 # チャートの部分だけを切り出す場面（配置コントロールの比較。画面全体だと見比べにくい）
@@ -600,6 +743,33 @@ def _hide_temp_path(s, tmp):
         s.page.evaluate(_HIDE_JS, [str(s.project), s.project.name, str(tmp)])
 
 
+def _write_pins(language, all_pins):
+    """求めた丸の位置を、本文（docs/user_guide/<言語>/*.md）の <span class="pin" style="left:…;top:…"> に書き戻す。
+    画像 images/<名前>.png を載せている <div class="annotated"> の中の、同じ番号の丸だけを書き換える。"""
+    import re
+    for md in sorted((ROOT / "docs" / "user_guide" / language).glob("*.md")):
+        text = md.read_text(encoding="utf-8")
+        original = text
+        for name, pins in all_pins.items():
+            start = text.find(f"images/{name}.png")
+            if start < 0:
+                continue
+            # 画像を載せている注釈つきの図（<div class="annotated"> … </div>）の中だけを対象にする
+            block = text.rfind('<div class="annotated">', 0, start)
+            end = text.find("</div>", start)
+            if block < 0 or "</div>" in text[block:start] or end < 0:
+                continue  # この画像は、注釈の丸の無い図に載せている
+            start = block
+            segment = text[start:end]
+            for number, (x, y) in pins.items():
+                pattern = r'(<span class="pin" style=")left:[\d.]+%;top:[\d.]+%(">' + str(number) + r'</span>)'
+                segment = re.sub(pattern, lambda m: f"{m.group(1)}left:{x}%;top:{y}%{m.group(2)}", segment)
+            text = text[:start] + segment + text[end:]
+        if text != original:
+            md.write_text(text, encoding="utf-8")
+            print(f"updated pins in {md.relative_to(ROOT)}")
+
+
 def capture(language, only=None):
     from playwright.sync_api import sync_playwright
 
@@ -629,7 +799,7 @@ def capture(language, only=None):
             s.out = out_dir
             opened = None
             for name, sample, setup in SHOTS:
-                if only and name not in only and not (name == "gantt_legend_swatches" and "gantt_legend" in only):
+                if only and name not in only and not (name in ("gantt_legend_swatches", "status_swatches") and "gantt_legend" in only):
                     continue
                 key = getattr(sample, "key", sample)
                 if sample is not None and key != opened:
@@ -637,6 +807,8 @@ def capture(language, only=None):
                     opened = key
                 path = out_dir / f"{name}.png"
                 result = setup(s, path)
+                if name in PIN_RULES:
+                    PIN_RULES[name](s)
                 if result != "done":
                     s.settle(300)
                     _hide_temp_path(s, tmp)
@@ -649,6 +821,8 @@ def capture(language, only=None):
                 print(f"saved {path.relative_to(ROOT)}")
             context.close()
             browser.close()
+            if s.pins:
+                _write_pins(language, s.pins)
         finally:
             server.shutdown()
             server.server_close()

@@ -119,6 +119,7 @@ export function GanttTab() {
       onResize: (r) => actionsRef.current.resize(r),
       onBodyPressed: () => actionsRef.current.clearHighlight(),
       onContextMenu: (at) => actionsRef.current.contextMenu(at),
+      onOpen: () => actionsRef.current.openEditor(),
       getModifier: () => modifierRef.current,
     });
     ganttRef.current = g;
@@ -158,6 +159,14 @@ export function GanttTab() {
       sideRef.current = next; setSide(next);
     }).catch(() => {});
   }, []);
+  // 編集の欄を開く（たたんでいれば広げて）、最初の入力欄へ移る
+  const openEditor = () => {
+    if (side.collapsed) saveSide({ ...side, collapsed: false });
+    setTimeout(() => {
+      const el = document.querySelector(".gside .editor input:not(:disabled), .gside .editor select:not(:disabled)");
+      if (el) el.focus();
+    }, 60);
+  };
   const saveSide = (next) => {
     sideRef.current = next; setSide(next);
     call("set_ui_prefs", [{ "gantt/side_width": String(Math.round(next.width)), "gantt/side_collapsed": String(next.collapsed) }]).catch(() => {});
@@ -283,6 +292,7 @@ export function GanttTab() {
   // 書き込む（1回の操作が1回の Undo）。成功したら、再計算の結果を受け取って後始末する
   const selectedKeys = () => state.selectedTasks;
   actionsRef.current = {
+    openEditor: () => openEditor(),
     clearHighlight() { const g = ganttRef.current; if (g) g.setHighlight(new Set()); setNote(""); },
     async move({ indices, n, skipped }) {
       const g = ganttRef.current; const m = g.model;
@@ -482,7 +492,7 @@ export function GanttTab() {
           </aside>`}
     </div>
     ${menu ? html`<${ContextMenu} at=${menu.at} data=${menu.data} edit=${editAction} askDays=${askDays} close=${() => setMenu(null)}
-      openEditor=${() => { const el = document.querySelector(".gside .editor input:not(:disabled), .gside .editor select:not(:disabled)"); if (el) el.focus(); }} />` : null}
+      openEditor=${openEditor} />` : null}
     <div class="gstatus">${ready ? view.summary + note + (filtered ? tr("絞り込みで{shown}件を表示しています。", { shown: shown.tasks }) : "") : ""}</div>
   </div>`;
 }

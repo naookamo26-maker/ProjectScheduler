@@ -39,9 +39,9 @@
 <figure>
 <div class="annotated">
 <img src="images/tutorial_4_gantt.png" alt="優先度の順に進む仕様作成">
-<span class="pin" style="left:22%;top:32.8%">1</span>
-<span class="pin" style="left:27.3%;top:50.6%">2</span>
-<span class="pin" style="left:53.5%;top:68.5%">3</span>
+<span class="pin" style="left:28.2%;top:37.8%">1</span>
+<span class="pin" style="left:30.2%;top:41.8%">2</span>
+<span class="pin" style="left:40.4%;top:45.8%">3</span>
 </div>
 <figcaption>プランナーのライン数が 1 のとき（「クイックスタート」の手順4）</figcaption>
 </figure>
@@ -57,7 +57,7 @@
 
 ## 配置
 
-ガントチャートタブの右上にある**配置**で、タスクを「いつ始めるか」の基準を決めます。
+ガントチャートタブの上部にある**配置**で、タスクを「いつ始めるか」の基準を決めます。
 
 - **最速（0%）**: 始められるようになったら、すぐに始めます。
 - **ギリギリ（100%）**: 締切に間に合う範囲で、できるだけ遅く始めます。

@@ -22,7 +22,7 @@ const MIN_PPD = 0.15, MAX_PPD = 60;
 const EMPTY = new Set();
 
 export function createGantt(host, {
-  onSelect = () => {}, onMove = () => {}, onResize = () => {}, onBodyPressed = () => {}, onContextMenu = () => {}, getModifier = () => "shift",
+  onSelect = () => {}, onMove = () => {}, onResize = () => {}, onBodyPressed = () => {}, onContextMenu = () => {}, onOpen = () => {}, getModifier = () => "shift",
 } = {}) {
   host.innerHTML = '<div class="gscroll"><div class="gspacer"></div></div><canvas class="gcanvas"></canvas><div class="gtip" hidden></div>';
   const sc = host.querySelector(".gscroll");
@@ -275,7 +275,14 @@ export function createGantt(host, {
       if (m.key === "PROJECT_START") continue;
       const x = Math.round(X(m.day)) + 0.5; ctx.moveTo(x, HEAD_H); ctx.lineTo(x, H);
     }
-    ctx.stroke(); ctx.setLineDash([]);
+    ctx.stroke();
+    // プロジェクトの開始（開発開始日）は、黒い縦の破線
+    const start = milestones.find((m) => m.key === "PROJECT_START");
+    if (start) {
+      const x = Math.round(X(start.day)) + 0.5;
+      ctx.strokeStyle = C.text; ctx.beginPath(); ctx.moveTo(x, HEAD_H); ctx.lineTo(x, H); ctx.stroke();
+    }
+    ctx.setLineDash([]);
     if (G.data.today > view.d0 && G.data.today < view.d1) {
       const x = Math.round(X(G.data.today)) + 0.5;
       ctx.strokeStyle = C.today; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x, HEAD_H); ctx.lineTo(x, H); ctx.stroke();
@@ -768,6 +775,13 @@ export function createGantt(host, {
     if (i >= 0) showTip(i, px, py); else tip.hidden = true;
   });
   sc.addEventListener("mouseleave", () => { if (!view.drag) tip.hidden = true; if (view.hover >= 0) { view.hover = -1; schedule(); } });
+  // ダブルクリック: バーの上なら、そのタスクの編集（右の欄）を開く
+  sc.addEventListener("dblclick", (e) => {
+    if (!G) return;
+    const [px, py] = local(e);
+    const h = hit(px, py);
+    if (h && h.i !== undefined) onOpen(h.i);
+  });
   sc.addEventListener("mousedown", (e) => {
     if (!G) return;
     const [px, py] = local(e);
@@ -914,6 +928,8 @@ export function createGantt(host, {
       if (i != null && i >= 0) { const r = view.jobRow[G.J[i]]; if (r >= 0) sc.scrollTop = Math.max(0, view.rowTop[r] - 40); }
       schedule();
     },
+    // 日付（起点からの日数）の、ページ上の x 座標（利用者ガイドの注釈の位置を求める）
+    pageX: (day) => sc.getBoundingClientRect().left + NAME_W + (day - view.d0) * view.ppd - sc.scrollLeft,
     get highlighted() { return [...view.highlight]; },
     get hiddenEnds() { return view.hiddenEnds || []; },
     tooltipText,

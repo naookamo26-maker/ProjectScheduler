@@ -767,3 +767,15 @@ def test_an_arrow_to_a_hidden_task_ends_in_a_white_circle_that_names_the_other_t
     page.mouse.move(b["x"] + ends[0]["x"], b["y"] + ends[0]["y"])
     page.wait_for_function("document.querySelector('.gtip').textContent.includes('絞り込みで非表示')")
     assert "ジョブ3" in page.inner_text(".gtip")
+
+
+def test_double_clicking_a_bar_opens_the_editor_even_when_the_side_panel_is_collapsed(page, ids):
+    open_gantt(page)
+    page.click("button.side-toggle[title*='たたむ']")
+    page.wait_for_selector(".gside.collapsed")
+    page.click("button:has-text('日単位')")
+    b = bar(page, "ジョブ1", "設計")
+    page.mouse.dblclick((b["x1"] + b["x2"]) / 2, b["y"])
+    page.wait_for_selector(".gside .editor")
+    assert page.locator(".gside.collapsed").count() == 0
+    page.wait_for_function("document.activeElement && document.activeElement.closest('.editor')")
