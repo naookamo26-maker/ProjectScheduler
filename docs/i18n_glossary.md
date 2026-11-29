@@ -88,6 +88,7 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | プロジェクト分析 | Project analysis | Phân tích dự án | 项目分析 |
 | 状態帯 | status bar | thanh trạng thái | 状态栏 |
 | 絞り込み | Filter | Lọc | 筛选 |
+| チップ（絞り込みで押して表示／非表示を切り替える小さなボタン。タグと区別する） | chip | nút chọn | 选项 |
 | 並び（ガントのジョブの並び順） | Order | Thứ tự | 顺序 |
 | 並べ直す | Re-sort | Sắp xếp lại | 重新排序 |
 | 昇順 / 降順 | Ascending / Descending | Tăng dần / Giảm dần | 升序 / 降序 |
@@ -96,6 +97,7 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | オプション | Options | Tùy chọn | 选项 |
 | ヘルプ | Help | Trợ giúp | 帮助 |
 | バージョン情報 / バージョン | About / Version | Giới thiệu / Phiên bản | 关于 / 版本 |
+| サードパーティのライセンス（同梱している第三者のソフトウェアのライセンス文） | Third-party licenses | Giấy phép bên thứ ba | 第三方许可 |
 | キャンセル | Cancel | Hủy | 取消 |
 | はい / いいえ | Yes / No | Có / Không | 是 / 否 |
 | 保存 / 保存しない | Save / Don't save | Lưu / Không lưu | 保存 / 不保存 |

@@ -1,5 +1,5 @@
 """
-スケジューリング結果のキャッシュと、別スレッドでの計算（`gui/schedule_cache.py` の
+スケジューリング結果のキャッシュと、別スレッドでの計算（旧デスクトップ版の schedule_cache.py の
 `ScheduleCache` と同じ役割を、Qt を使わずに行う。docs/web_migration_plan.md 2-1 の3）。
 
 今の `ScheduleCache` が守っている規約をそのまま引き継ぐ。

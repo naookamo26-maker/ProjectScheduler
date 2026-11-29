@@ -1,4 +1,4 @@
-// ワークフロー設計タブ（gui/tab_workflows.py の置き換え。データと規則は webapp/workflows.py）。
+// ワークフロー設計タブ（旧デスクトップ版の tab_workflows.py の置き換え。データと規則は webapp/workflows.py）。
 // 左にワークフローの一覧、右に「ノードビュー」「テーブルビュー」。どちらも同じデータへの入り口で、一方の編集は他方にも反映される。
 // 選んでいるワークフロー・ビュー・選択中の項目は state.workflows に持ち、Undo で戻す UI 状態に含める。
 import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
@@ -8,6 +8,7 @@ import { tr } from "./i18n.js";
 import { state, update, useStore } from "./store.js";
 import { Select, RepairDialog } from "./tab_jobs.js";
 import { NodeView, keyOf } from "./workflow_graph.js";
+import { Icon } from "./icons.js";
 
 const NEW_TEAM = "__new_team__";
 
@@ -249,36 +250,66 @@ export function WorkflowsTab() {
   const selectedRow = (kind) => sel.find((k) => k.startsWith(kind + ":"));
   const nodeName = (id) => (g.nodes.find((n) => n.id === id) || {}).name || "";
 
-  const tableView = g && html`<div class="wtables">
-    <section class="bpanel"><header><h3>${tr("タスク一覧（上流→下流の順に表示）")}</h3><div class="toolbar">
-      <button class="btn small" onClick=${() => taskFlow(null)}>${tr("＋ 追加")}</button>
-      <button class="btn small" onClick=${() => { const k = selectedRow("t"); k ? open("t", Number(k.slice(2))) : infoDialog(tr("編集"), tr("編集する行を選択してください。")); }}>${tr("編集...")}</button>
-      <button class="btn small" onClick=${() => { const k = selectedRow("t"); k ? deleteSelected([k]) : infoDialog(tr("削除"), tr("削除する行を選択してください。")); }}>${tr("－ 削除")}</button></div></header>
-      <div class="bbody"><table class="btable"><thead><tr><th>${tr("タスク名")}</th><th>${tr("担当チーム")}</th><th>${tr("所要日数")}</th><th>${tr("先行タスク")}</th></tr></thead>
-        <tbody>${g.rows.map((r) => { const n = g.nodes.find((x) => x.id === r.id); return html`<tr key=${r.id} class=${"task-row" + (sel.includes(keyOf("t", r.id)) ? " selected" : "")}
-          onClick=${() => setSel([keyOf("t", r.id)])} onDblClick=${() => open("t", r.id)}>
-          <td>${n.name}</td><td>${n.team_name}</td><td>${tr("{default_days}日", { default_days: n.days })}</td><td>${r.preds.join(tr("、"))}</td></tr>`; })}</tbody></table></div></section>
-    <section class="bpanel"><header><h3>${tr("依存テンプレート（このワークフローが他のワークフローに依存する場合の既定タスク対応）")}</h3><div class="toolbar">
-      <button class="btn small" onClick=${() => templateFlow(null)}>${tr("＋ 追加")}</button>
-      <button class="btn small" onClick=${() => { const k = selectedRow("p"); k ? open("p", Number(k.slice(2))) : infoDialog(tr("編集"), tr("編集する行を選択してください。")); }}>${tr("編集...")}</button>
-      <button class="btn small" onClick=${() => { const k = selectedRow("p"); k ? deleteSelected([k]) : infoDialog(tr("削除"), tr("削除する行を選択してください。")); }}>${tr("－ 削除")}</button></div></header>
-      <div class="bbody"><table class="btable"><thead><tr><th>${tr("このワークフローのタスク")}</th><th>${tr("依存先ワークフロー")}</th><th>${tr("依存先タスク")}</th></tr></thead>
-        <tbody>${g.templates.map((t) => html`<tr key=${t.id} class=${"tpl-row" + (sel.includes(keyOf("p", t.id)) ? " selected" : "")}
-          onClick=${() => setSel([keyOf("p", t.id)])} onDblClick=${() => open("p", t.id)}>
-          <td>${nodeName(t.task_id)}</td><td>${t.workflow_name}</td><td>${t.target_name}</td></tr>`)}</tbody></table></div></section></div>`;
+  // 表の上の操作（追加・編集・削除）。kind: "t"（タスク）/ "p"（依存テンプレート）。行を選んでいないときは編集・削除を押せない
+  const tableTools = (kind, add) => {
+    const k = selectedRow(kind);
+    return html`<div class="toolbar">
+      <button class="btn small primary" onClick=${add}><${Icon} name="plus" size=${13} />${tr("追加")}</button>
+      <button class="btn small" disabled=${!k} onClick=${() => k && open(kind, Number(k.slice(2)))}><${Icon} name="edit" size=${13} />${tr("編集...")}</button>
+      <button class="btn small danger" disabled=${!k} onClick=${() => k && deleteSelected([k])}><${Icon} name="trash" size=${13} />${tr("削除")}</button></div>`;
+  };
+  // 表の見出し: 題・件数のラベル・薄い説明の2段
+  const panelHead = (title, n, note, tools, tpl) => html`<header class="wt-head">
+    <div class="wt-title"><h3>${title}<span class=${"wt-count" + (tpl ? " tpl" : "")}>${n}</span></h3><p>${note}</p></div>${tools}</header>`;
+  const wfColor = (id) => ((list || []).find((w) => w.id === id) || {}).color;
 
+  const tableView = g && html`<div class="wtables">
+    <section class="bpanel">${panelHead(tr("タスク一覧"), g.nodes.length, tr("上流→下流の順に表示"), tableTools("t", () => taskFlow(null)))}
+      <div class="bbody"><table class="btable wtable"><colgroup><col class="w-no" /><col class="w-name" /><col class="w-team" /><col class="w-days" /><col /></colgroup>
+        <thead><tr><th class="c">#</th><th>${tr("タスク名")}</th><th>${tr("担当チーム")}</th><th class="c">${tr("所要日数")}</th><th>${tr("先行タスク")}</th></tr></thead>
+        <tbody>${g.rows.length === 0 ? html`<tr class="wt-empty"><td colspan="5">${tr("タスクはありません")}</td></tr>`
+          : g.rows.map((r, i) => { const n = g.nodes.find((x) => x.id === r.id); return html`<tr key=${r.id} class=${"task-row" + (sel.includes(keyOf("t", r.id)) ? " selected" : "")}
+          style=${{ "--tc": n.color }} onClick=${() => setSel([keyOf("t", r.id)])} onDblClick=${() => open("t", r.id)}>
+          <td class="c"><span class="wt-no">${i + 1}</span></td>
+          <td class="strong">${n.name}</td>
+          <td><span class="wt-team" title=${n.team_name}><i class="dot"></i><span class="t">${n.team_name}</span></span></td>
+          <td class="c"><span class="wt-days">${tr("{default_days}日", { default_days: n.days })}</span></td>
+          <td class="wt-preds">${r.preds.length ? r.preds.map((p) => html`<span class="wt-pred">${p}</span>`) : html`<span class="wt-none">—</span>`}</td></tr>`; })}</tbody></table></div></section>
+    <section class="bpanel tpl">${panelHead(tr("依存テンプレート"), g.templates.length, tr("他のワークフローに依存するときの、既定のタスクの対応"), tableTools("p", () => templateFlow(null)), true)}
+      <div class="bbody"><table class="btable wtable tpl"><colgroup><col class="w-name2" /><col class="w-arrow" /><col /><col /></colgroup>
+        <thead><tr><th>${tr("このワークフローのタスク")}</th><th></th><th>${tr("依存先ワークフロー")}</th><th>${tr("依存先タスク")}</th></tr></thead>
+        <tbody>${g.templates.length === 0 ? html`<tr class="wt-empty"><td colspan="4">${tr("依存テンプレートはありません")}</td></tr>`
+          : g.templates.map((t) => html`<tr key=${t.id} class=${"tpl-row" + (sel.includes(keyOf("p", t.id)) ? " selected" : "")}
+          onClick=${() => setSel([keyOf("p", t.id)])} onDblClick=${() => open("p", t.id)}>
+          <td class="strong">${nodeName(t.task_id)}</td>
+          <td class="c wt-arrow"><${Icon} name="arrow_left" size=${14} /></td>
+          <td><span class="wt-wf" title=${t.workflow_name}><i class="dot" style=${{ background: wfColor(t.workflow_id) }}></i><span class="t">${t.workflow_name}</span></span></td>
+          <td class="strong">${t.target_name}</td></tr>`)}</tbody></table></div></section></div>`;
+
+  const current = list.find((w) => w.id === wfId);
   return html`<div class="workflows">
-    <aside class="wlist"><div class="wlist-tools">
-      <button class="btn small" onClick=${addWorkflow}>${tr("＋追加")}</button><button class="btn small" onClick=${duplicateWorkflow}>${tr("複製")}</button>
-      <button class="btn small" onClick=${deleteWorkflow}>${tr("－削除")}</button></div>
+    <aside class="wlist section card"><header class="section-head list-head">
+      <h3>${tr("ワークフロー")}</h3><span class="count">${list.length}</span>
+      <div class="toolbar">
+        <button class="btn primary" onClick=${addWorkflow} title=${tr("追加")}><${Icon} name="plus" size=${15} /></button>
+        <button class="btn" onClick=${duplicateWorkflow} title=${tr("複製")}><${Icon} name="copy" size=${15} /></button>
+        <button class="btn danger" onClick=${deleteWorkflow} title=${tr("削除")}><${Icon} name="trash" size=${15} /></button></div></header>
       <ul>${list.map((w) => html`<li key=${w.id} class=${"wl-item" + (w.id === wfId ? " selected" : "")} draggable="true"
         onClick=${() => setWs({ wf: w.id, sel: [] })} onDblClick=${() => renameWorkflow(w)}
-        onDragStart=${() => setDragId(w.id)} onDragOver=${(e) => e.preventDefault()} onDrop=${() => dropOn(w.id)}>${w.name}</li>`)}</ul></aside>
-    <section class="wmain">
+        onDragStart=${() => setDragId(w.id)} onDragOver=${(e) => e.preventDefault()} onDrop=${() => dropOn(w.id)}>
+        <i class="dot" style=${{ background: w.color }}></i>
+        <span class="wl-text"><span class="wl-name">${w.name}</span>
+          <span class="wl-meta">${tr("{tasks} タスク", { tasks: w.tasks })} · ${tr("{n} ジョブ", { n: w.jobs })}</span></span></li>`)}</ul></aside>
+    <section class="wmain section card">
       ${wfId == null || !g ? html`<div class="empty-state"><h2>${tr("ワークフロー設計")}</h2><p class="wguide">${tr("左のリストからワークフローを選択するか、「＋追加」で新規作成してください。")}</p></div>`
-        : html`<div class="wviews" role="tablist">
-            ${[["node", tr("ノードビュー")], ["table", tr("テーブルビュー")]].map(([v, label]) => html`<button role="tab" class=${"asubtab" + (view === v ? " active" : "")} aria-selected=${view === v}
-              onClick=${() => setWs({ view: v })}>${label}</button>`)}</div>
+        : html`<header class="wmain-head">
+            <h2><i class="dot" style=${{ background: current && current.color }}></i>${current && current.name}</h2>
+            <span class="chip static"><${Icon} name="layers" size=${12} />${tr("{tasks} タスク", { tasks: g.nodes.length })}</span>
+            ${g.nodes.length > 0 && html`<span class="chip static"><${Icon} name="clock" size=${12} />${tr("最短{days}日", { days: g.min_duration })}</span>`}
+            ${g.templates.length > 0 && html`<span class="chip static tpl"><${Icon} name="workflow" size=${12} />${tr("依存テンプレート")} ${g.templates.length}</span>`}
+            <div class="wviews seg" role="tablist">
+            ${[["node", tr("ノードビュー"), "workflow"], ["table", tr("テーブルビュー"), "jobs"]].map(([v, label, icon]) => html`<button role="tab" class=${"asubtab" + (view === v ? " active" : "")} aria-selected=${view === v}
+              onClick=${() => setWs({ view: v })}><${Icon} name=${icon} size=${13} />${label}</button>`)}</div></header>
           ${view === "node"
             ? html`<${NodeView} g=${g} sel=${sel} onSelect=${setSel} onConnect=${connect} onOpen=${open} onMenu=${showMenu} onDelete=${() => deleteSelected()} onFitKey=${fitRef} />`
             : tableView}`}

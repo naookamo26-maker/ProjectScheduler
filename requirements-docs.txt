@@ -2,3 +2,4 @@
 # 手順は docs/user_guide/README.md を参照。
 markdown>=3.5
 playwright>=1.40
+pypdf>=4.0

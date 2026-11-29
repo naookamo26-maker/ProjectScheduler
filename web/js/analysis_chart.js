@@ -1,4 +1,4 @@
-// プロジェクト分析のグラフ（SVG）。gui/analysis_charts.py の置き換え。
+// プロジェクト分析のグラフ（SVG）。旧デスクトップ版の analysis_charts.py の置き換え。
 // 積み上げ（全チーム・全ワークフロー）と単体（塗り＋折れ線、設定上限の破線）の2種類を、同じ軸・罫線・
 // マイルストーンの縦線・ツールチップで描く。1点＝1期間（週次・月次・日次）で、点と点は直線で結ぶ。
 import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";

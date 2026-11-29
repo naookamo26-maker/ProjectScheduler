@@ -1,5 +1,5 @@
 """
-ガントチャートタブの表示データ（`gui/tab_gantt.py` の置き換えの、表示の部分。
+ガントチャートタブの表示データ（旧デスクトップ版の tab_gantt.py の置き換えの、表示の部分。
 docs/web_migration_plan.md P3）。
 
 画面（`web/js/tab_gantt.js`）は、日程の計算を `request_schedule` で頼み、`schedule_updated` の知らせを
@@ -112,7 +112,7 @@ def build_payload(db, df, display, worker_state=None):
             edges += [a, b, 1 if violated else 0]
 
     # ドラッグ中の注意書き用: 確実に言える先行タスク（ラグが0以上のワークフロー内の依存と、有効なジョブ間の依存）。
-    # [後のタスク, 前のタスク, 1ならSS] の3つ組を並べる（今のアプリの _build_predecessors と同じ範囲）
+    # [後のタスク, 前のタスク, 1ならSS] の3つ組を並べる（旧デスクトップ版の _build_predecessors と同じ範囲）
     hints = []
     job_workflows = {j["id"]: j["workflow_id"] for j in db.list_jobs()}
     deps_by_workflow = {}

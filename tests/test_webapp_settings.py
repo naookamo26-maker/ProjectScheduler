@@ -96,55 +96,19 @@ def test_settings_path_follows_the_environment_variable(monkeypatch, tmp_path):
     assert ws.default_settings_path() == str(tmp_path / "x.ini")
 
 
-# -- 今のアプリ（Qt）との互換 ---------------------------------------------------------------
+# -- 旧デスクトップ版（PySide6。v2.0.0 で削除）が書いた設定ファイルとの互換 ------------------------
+
+# 旧デスクトップ版（gui/app_settings.py、QSettings の INI）が書き出した中身そのもの（削除の前に取り出した）。
+# 移行した利用者の設定ファイルを、そのまま読めることを確かめる
+QT_WRITTEN_INI = "[app]\nlanguage=zh_CN\nundo_memory_limit_mb=300\n\n[gantt]\nbar_show_team=true\ndrag_modifier=alt\n\n[ui]\nnote=日本語 x\n"
 
 
-@pytest.fixture
-def qt_settings_class():
-    pytest.importorskip("PySide6")
-    from gui.app_settings import AppSettings
-    return AppSettings
-
-
-def test_options_match_the_current_app(qt_settings_class):
-    from gui import app_settings as qs
-
-    assert set(ws.OPTIONS) == set(qs.OPTIONS)
-    for name, mine in ws.OPTIONS.items():
-        theirs = qs.OPTIONS[name]
-        assert (mine.key, mine.kind, mine.choices, mine.minimum, mine.maximum) == (
-            theirs.key, theirs.kind, theirs.choices, theirs.minimum, theirs.maximum), name
-        if not callable(mine.default):
-            assert mine.default == theirs.default, name
-
-
-def test_reads_what_the_current_app_wrote(qt_settings_class, tmp_path):
-    path = str(tmp_path / "qt.ini")
-    qt = qt_settings_class(path)
-    qt.set("language", "zh_CN")
-    qt.set("undo_memory_limit_mb", 300)
-    qt.set("gantt_bar_show_team", True)
-    qt.set("gantt_drag_modifier", "alt")
-    qt.set_ui_state("note", "日本語 x")
-    qt.sync()
-    mine = ws.AppSettings(path)
+def test_reads_what_the_old_desktop_app_wrote(tmp_path):
+    path = tmp_path / "qt.ini"
+    path.write_text(QT_WRITTEN_INI, encoding="utf-8")
+    mine = ws.AppSettings(str(path))
     assert mine.get("language") == "zh_CN"
     assert mine.get("undo_memory_limit_mb") == 300
     assert mine.get("gantt_bar_show_team") is True
     assert mine.get("gantt_drag_modifier") == "alt"
     assert mine.get_ui_state("note") == "日本語 x"
-
-
-def test_the_current_app_reads_what_this_wrote(qt_settings_class, tmp_path):
-    path = str(tmp_path / "web.ini")
-    mine = ws.AppSettings(path)
-    mine.set("language", "vi")
-    mine.set("undo_memory_limit_mb", 200)
-    mine.set("gantt_bar_show_period", True)
-    mine.set("moved_bar_highlight_seconds", 5)
-    mine.sync()
-    qt = qt_settings_class(path)
-    assert qt.get("language") == "vi"
-    assert qt.get("undo_memory_limit_mb") == 200
-    assert qt.get("gantt_bar_show_period") is True
-    assert qt.get("moved_bar_highlight_seconds") == 5

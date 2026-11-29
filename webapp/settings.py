@@ -1,16 +1,16 @@
 """
-オプション設定の読み書き（Qt を使わない版。`gui/app_settings.py` の置き換え）。
+オプション設定の読み書き（Qt を使わない版。旧デスクトップ版の app_settings.py の置き換え）。
 
-docs/web_migration_plan.md 2-6。**保存先とキー名は今のアプリと同じ**にして、利用者の設定を
-引き継ぐ（今のアプリで保存した ini をそのまま読み、ここで書いた ini を今のアプリが読める）。
+docs/web_migration_plan.md 2-6。**保存先とキー名は旧デスクトップ版と同じ**にして、利用者の設定を
+引き継ぐ（旧デスクトップ版で保存した ini をそのまま読み、ここで書いた ini を旧デスクトップ版が読める）。
 
 - ini は QSettings の IniFormat と同じ形で読み書きする。セクション名はキーの `/` の前
   （`[gantt]`）、キー中の `/` は `\\`、値に記号などを含むときは `"…"` で囲む。
   キーを `general/…` にしないのは、Qt が `[%General]` と書き、読み直すと別のキー（`General/…`）に
-  なるため（`gui/app_settings.py` の同名の注意）。
+  なるため（旧デスクトップ版と同じ注意）。
 - 読み書きしない項目（ウィンドウの位置の `@ByteArray(…)` など）も、書き戻すときに消さない。
-- 項目・既定値・取りうる値は OPTIONS に集める。今のアプリの `gui.app_settings.OPTIONS` と
-  一致していることを `tests/test_webapp_settings.py` が確かめる（移行の間、二重に持つため）。
+- 項目・既定値・取りうる値は OPTIONS に集める。旧デスクトップ版（PySide6、v2.0.0 で削除）が書いた
+  設定ファイルもそのまま読めることを `tests/test_webapp_settings.py` が確かめる。
 """
 
 import ctypes
@@ -78,7 +78,7 @@ def system_language():
     return FALLBACK_LANGUAGE
 
 
-# -- 項目の定義（gui/app_settings.py の OPTIONS と同じ） ---------------------------------
+# -- 項目の定義（旧デスクトップ版の app_settings.py の OPTIONS と同じ） ---------------------------------
 
 @dataclass(frozen=True)
 class _Option:
@@ -152,7 +152,7 @@ def _user_config_dir():
 
 
 def default_settings_path():
-    """設定ファイルの保存先（規則は gui/app_settings.py と同じ）。
+    """設定ファイルの保存先（規則は 旧デスクトップ版の app_settings.py と同じ）。
     環境変数 → .exe と同じフォルダ（書けるなら） → 利用者ごとのフォルダ。"""
     override = os.environ.get(SETTINGS_PATH_ENV)
     if override:
@@ -230,7 +230,7 @@ def _render_ini(values):
 
 class AppSettings:
     """オプション設定の読み書き。値の型・範囲は OPTIONS で検証する。
-    `gui.app_settings.AppSettings` と同じ get / set / default / reset_to_defaults / sync。"""
+    get / set / default / reset_to_defaults / sync を持つ。"""
 
     def __init__(self, path=None):
         self.path = path or default_settings_path()

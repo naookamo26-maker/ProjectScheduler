@@ -66,14 +66,16 @@
 
 作業の流れの型（ワークフロー）を作るタブです。
 左側にワークフローの一覧、右側に選んだワークフローの中身が表示されます。
+右側の上には、ワークフロー名と、タスクの数・最短日数・依存テンプレートの数が出ます。
 
 ### ワークフローの一覧
 
-- 「＋追加」で新しいワークフローを作ります（名前を入力する画面が開きます）。
-- 「複製」で、選んだワークフローをタスクや依存ごとコピーします。似た流れの型を作るときに便利です。
+- 一覧の各行には、ワークフローの色（ジョブ作成タブ・ガントチャートと同じ色）と、タスクの数・使っているジョブの数が出ます。
+- 一覧の上の「＋」（追加）のボタンで新しいワークフローを作ります（名前を入力する画面が開きます）。
+- その右の「複製」のボタンで、選んだワークフローをタスクや依存ごとコピーします。似た流れの型を作るときに便利です。
 - 名前をダブルクリックすると、名前を変えられます。
 - ドラッグで一覧の並び順を変えられます。
-- 「－削除」で削除します。ジョブで使われているワークフローは削除できません。
+- ごみ箱の「削除」のボタンで削除します。ジョブで使われているワークフローは削除できません。
 
 ### ノードビュー
 
@@ -130,7 +132,8 @@
 ### テーブルビュー
 
 同じ内容を表で見られます。上流のタスクほど上に並びます。
-「＋追加」「編集」「－削除」は、ノードビューと同じ画面で行います（表の行をダブルクリックしても編集できます）。
+表の上の「追加」「編集...」「削除」は、ノードビューと同じ画面で行います（表の行をダブルクリックしても編集できます）。
+「編集...」「削除」は、行を選んでいるときだけ押せます。
 
 <figure>
 <img src="images/workflows_table.png" alt="ワークフロー設計タブのテーブルビュー">
@@ -154,7 +157,7 @@
 - ノードビューの何もないところを右クリック →「依存テンプレートを追加」で登録します。
   テーブルビューの下の表からも登録できます。
 - 登録では、「このワークフローのどのタスク」が「どのワークフローのどのタスク」を待つかを選びます。
-- ノードビューでは、ピンクの破線の枠と点線の矢印で表示されます。
+- ノードビューでは、ピンクの破線の枠と、ピンクの破線の矢印で表示されます。
 - ワークフロー同士が輪になって待ち合う登録はできません。
 
 ## ジョブ作成
@@ -262,12 +265,12 @@ Delete キーで固定を外せます。
 <figure>
 <div class="annotated">
 <img src="images/gantt_legend.png" alt="バーの見た目の例">
-<span class="pin" style="left:1.7%;top:28.4%">1</span>
-<span class="pin" style="left:54.6%;top:51.6%">2</span>
-<span class="pin" style="left:30.2%;top:45.8%">3</span>
-<span class="pin" style="left:30.2%;top:49.8%">4</span>
-<span class="pin" style="left:28.8%;top:56.6%">5</span>
-<span class="pin" style="left:33.6%;top:60.6%">6</span>
+<span class="pin" style="left:2.0%;top:24.0%">1</span>
+<span class="pin" style="left:52.5%;top:47.9%">2</span>
+<span class="pin" style="left:29.7%;top:42.1%">3</span>
+<span class="pin" style="left:29.7%;top:46.1%">4</span>
+<span class="pin" style="left:28.5%;top:52.9%">5</span>
+<span class="pin" style="left:32.9%;top:56.9%">6</span>
 </div>
 <figcaption>バーの見た目の例</figcaption>
 </figure>
@@ -453,8 +456,8 @@ Ctrl を押しながらクリックすると追加で選べます（Shift を押
 <figure>
 <div class="annotated">
 <img src="images/gantt_drag.png" alt="バーをドラッグしているところ">
-<span class="pin" style="left:42.9%;top:32.2%">1</span>
-<span class="pin" style="left:78.1%;top:32.2%">2</span>
+<span class="pin" style="left:43.8%;top:32.2%">1</span>
+<span class="pin" style="left:80.8%;top:32.2%">2</span>
 </div>
 <figcaption>「新キャラクター」の確認を Shift ＋ドラッグで後ろへ動かしているところ</figcaption>
 </figure>
@@ -473,9 +476,9 @@ Ctrl を押しながらクリックすると追加で選べます（Shift を押
 <figure>
 <div class="annotated">
 <img src="images/gantt_after_edit.png" alt="動かした後のガントチャート">
-<span class="pin" style="left:59.6%;top:37.8%">1</span>
-<span class="pin" style="left:27.7%;top:45.8%">2</span>
-<span class="pin" style="left:28.8%;top:94.7%">3</span>
+<span class="pin" style="left:59.0%;top:33.4%">1</span>
+<span class="pin" style="left:27.1%;top:41.4%">2</span>
+<span class="pin" style="left:29.1%;top:94.2%">3</span>
 </div>
 <figcaption>動かした後。新キャラクターの確認を後ろにずらしたので、その間プランナーの手が空き、新アイテムが前に詰まりました</figcaption>
 </figure>

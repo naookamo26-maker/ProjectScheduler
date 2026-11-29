@@ -1,7 +1,7 @@
 """
 開いているプロジェクトの管理（docs/web_migration_plan.md 1-1）。
 
-今の `gui/main.py`（MainWindow）が持っている、プロジェクトの新規作成・開く・保存・名前を付けて
+旧デスクトップ版の main.py（MainWindow）が持っている、プロジェクトの新規作成・開く・保存・名前を付けて
 保存・未保存の管理・Undo の配線を、画面（Qt）から切り離したもの。ダイアログは出さない。
 確認が要る場面（未保存の変更を捨てる・既存ファイルを上書きする）は `ApiError` の `code` で
 画面に知らせ、画面が確認したうえで `force=True`・`overwrite=True` で呼び直す。
@@ -115,7 +115,7 @@ class Session:
         # 判定される）。既存ファイルを開いた直後は保存済み、新規は未保存。
         opened_clean = not db.is_dirty()
         # 依存テンプレートから導かれる内容を、開いた時点で揃える（Undo 履歴・未保存の印には
-        # 含めない。理由は gui/main.py の _open_database）。
+        # 含めない。理由は 旧デスクトップ版の main.py の _open_database）。
         db.sync_dependency_templates()
         self.db = db
         db.on_change = self._db_changed

@@ -29,7 +29,7 @@ def test_windows_version_tuple_has_four_numbers():
 
 def test_spec_and_user_guide_read_the_single_definition():
     # 番号を書き写さず、app_version.py から読むこと（上げ忘れ・食い違いを防ぐ）
-    spec = (ROOT / "packaging" / "ProjectSchedulerGUI.spec").read_text(encoding="utf-8")
+    spec = (ROOT / "packaging" / "ProjectScheduler.spec").read_text(encoding="utf-8")
     assert "from app_version import" in spec
     assert "version=VERSION_FILE" in spec
     guide = (ROOT / "scripts" / "user_guide" / "build_pdf.py").read_text(encoding="utf-8")

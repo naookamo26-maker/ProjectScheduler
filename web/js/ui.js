@@ -1,8 +1,9 @@
 // 画面の共通部品: メニュー・タブ・計画の状態帯・ダイアログ・トースト・空の状態の案内・オプション画面。
 import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import {
-  TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, showAbout, showOptions, undo,
+  TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, setThemeMode, showAbout, showOptions, undo,
 } from "./actions.js";
+import { Icon } from "./icons.js";
 import { menuLabel, tr } from "./i18n.js";
 import { WorkflowsTab } from "./tab_workflows.js";
 import { BasicTab } from "./tab_basic.js";
@@ -27,6 +28,41 @@ function Menu({ id, label, items, openId, setOpenId }) {
           </button>`)}
     </div>`}
   </div>`;
+}
+
+const THEME_NEXT = { auto: "light", light: "dark", dark: "auto" };
+
+// 上部バー: ロゴ・ファイル名・メニュー・タブ・Undo/Redo・保存・表示テーマ。
+export function AppBar() {
+  const s = useStore();
+  const project = s.app && s.app.project;
+  const isOpen = !!(project && project.open);
+  const themeTitle = { auto: tr("システムに合わせる"), light: tr("ライト"), dark: tr("ダーク") };
+  const themeIcon = { auto: "auto", light: "sun", dark: "moon" };
+  return html`<header class="appbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"><${Icon} name="gantt" size=${16} /></span>
+      <span class="doc" title=${isOpen ? (project.path || "") : ""}>
+        ${isOpen ? (project.name || tr("無題（未保存）")) : "Project Scheduler"}
+        ${isOpen && project.dirty && html`<span class="dirty" title=${tr("未保存の変更があります")}>●</span>`}
+      </span>
+    </div>
+    <${MenuBar} />
+    <${TabStrip} />
+    <div class="appbar-actions">
+      <button class="icon-btn" disabled=${!(isOpen && project.can_undo)} onClick=${undo}
+        title=${isOpen && project.undo_label ? tr("元に戻す: {label}", { label: project.undo_label }) : tr("元に戻す")}
+        aria-label=${tr("元に戻す")}><${Icon} name="undo" /></button>
+      <button class="icon-btn" disabled=${!(isOpen && project.can_redo)} onClick=${redo}
+        title=${isOpen && project.redo_label ? tr("やり直す: {label}", { label: project.redo_label }) : tr("やり直す")}
+        aria-label=${tr("やり直す")}><${Icon} name="redo" /></button>
+      <button class=${"btn save-btn" + (isOpen && project.dirty ? " primary" : "")} disabled=${!isOpen}
+        onClick=${save} title="Ctrl+S"><${Icon} name="save" size=${14} />${tr("保存")}</button>
+      <button class="icon-btn" onClick=${() => setThemeMode(THEME_NEXT[s.themeMode] || "auto")}
+        title=${tr("表示テーマ") + ": " + themeTitle[s.themeMode || "auto"]} aria-label=${tr("表示テーマ")}>
+        <${Icon} name=${themeIcon[s.themeMode || "auto"]} /></button>
+    </div>
+  </header>`;
 }
 
 export function MenuBar() {
@@ -57,7 +93,7 @@ export function MenuBar() {
     "-",
     { label: menuLabel(tr("オプション(&O)...")), run: () => showOptions(OptionsForm) },
   ];
-  const help = [{ label: menuLabel(tr("バージョン情報(&A)...")), run: showAbout, disabled: !s.app }];
+  const help = [{ label: menuLabel(tr("バージョン情報(&A)...")), run: () => showAbout(LicensesView), disabled: !s.app }];
   const common = { openId, setOpenId };
   return html`<nav class="menubar">
     <${Menu} id="file" label=${menuLabel(tr("ファイル(&F)"))} items=${file} ...${common} />
@@ -101,29 +137,48 @@ export function EmptyState({ title, text, note }) {
 // タブの一覧。タブごとの中身は、段階（P2〜P6）で移すときに panel を差し替える。
 export function tabDefinitions() {
   return [
-    { title: tr("基本情報設定"), panel: BasicTab },
-    { title: tr("ワークフロー設計"), panel: WorkflowsTab },
-    { title: tr("ジョブ作成"), panel: JobsTab },
-    { title: tr("ガントチャート"), panel: GanttTab },
-    { title: tr("プロジェクト分析"), panel: AnalysisTab },
+    { title: tr("基本情報設定"), panel: BasicTab, icon: "basic" },
+    { title: tr("ワークフロー設計"), panel: WorkflowsTab, icon: "workflow" },
+    { title: tr("ジョブ作成"), panel: JobsTab, icon: "jobs" },
+    { title: tr("ガントチャート"), panel: GanttTab, icon: "gantt" },
+    { title: tr("プロジェクト分析"), panel: AnalysisTab, icon: "analysis" },
   ];
 }
 
-export function Tabs() {
+// タブの切り替え（上部バーの中）。Ctrl+1〜5 でも切り替えられる（app.js）
+export function TabStrip() {
   const s = useStore();
-  const tabs = tabDefinitions();
   const isOpen = !!(s.app && s.app.project.open);
-  const Panel = tabs[s.tab].panel;
-  return html`<div class="tabs" role="tablist">
-      ${tabs.map((t, i) => html`<button class="tab" role="tab" key=${i} disabled=${!isOpen}
-        aria-selected=${s.tab === i} onClick=${() => update({ tab: i })}>${t.title}</button>`)}
+  return html`<nav class="tabs" role="tablist">
+    ${tabDefinitions().map((t, i) => html`<button class="tab" role="tab" key=${i} disabled=${!isOpen}
+      aria-selected=${s.tab === i} title=${"Ctrl+" + (i + 1)} onClick=${() => update({ tab: i })}>
+      <${Icon} name=${t.icon} /><span class="tab-label">${t.title}</span></button>`)}
+  </nav>`;
+}
+
+export function TabPanel() {
+  const s = useStore();
+  const isOpen = !!(s.app && s.app.project.open);
+  const Panel = tabDefinitions()[s.tab].panel;
+  return html`<main class="tab-panel" role="tabpanel">
+    ${isOpen ? html`<${Panel} key=${s.tab} />` : html`<${Welcome} />`}
+  </main>`;
+}
+
+// プロジェクトを開いていないときの案内（新規作成・開くをその場で押せる）
+function Welcome() {
+  return html`<div class="welcome">
+    <div class="welcome-card">
+      <span class="logo big" aria-hidden="true"><${Icon} name="gantt" size=${28} /></span>
+      <h2>${tr("プロジェクトスケジューラー")}</h2>
+      <p>${tr("プロジェクトファイルを新規作成するか、開いてください")}</p>
+      <div class="welcome-actions">
+        <button class="btn primary" onClick=${newProject}>${menuLabel(tr("新規プロジェクト(&N)..."))}</button>
+        <button class="btn" onClick=${() => openProject()}>${menuLabel(tr("プロジェクトを開く(&O)..."))}</button>
+      </div>
+      <p class="note">${tr(".pschedule ファイルを窓へドラッグ＆ドロップしても開けます")}</p>
     </div>
-    <div class="tab-panel" role="tabpanel">
-      ${isOpen
-        ? html`<${Panel} key=${s.tab} />`
-        : html`<${EmptyState} title=${tr("プロジェクトスケジューラー")}
-            text=${tr("プロジェクトファイルを新規作成するか、開いてください")} />`}
-    </div>`;
+  </div>`;
 }
 
 export function StatusBar() {
@@ -133,10 +188,14 @@ export function StatusBar() {
     ? tr("開いているプロジェクト: {path}", { path: project.path || tr("無題（未保存）") })
     : tr("プロジェクトファイルを新規作成するか、開いてください");
   const schedule = s.app && s.app.schedule;
-  return html`<div class="statusbar">
+  const pending = schedule && schedule.state === "pending";
+  return html`<footer class="statusbar">
     <span class="path" title=${text}><bdi>${text}</bdi></span>
-    ${schedule && schedule.state === "pending" && html`<span>${tr("計算中")}</span>`}
-  </div>`;
+    ${project && project.open && html`<span class=${"save-state" + (project.dirty ? " dirty" : "")}>
+      ${project.dirty ? tr("未保存の変更があります") : tr("保存済み")}</span>`}
+    ${pending && html`<span class="busy"><i class="spinner"></i>${tr("計算中")}</span>`}
+    ${s.app && html`<span class="ver">v${s.app.version}</span>`}
+  </footer>`;
 }
 
 // ---- ダイアログ・トースト ---------------------------------------------------------------------------
@@ -162,7 +221,7 @@ export function DialogHost() {
   const choose = (value) => dialog.resolve(value === "__input__" ? (inputRef.current ? inputRef.current.value : "") : value);
   const Component = dialog.component;
   return html`<div class="backdrop" role="presentation">
-    <div class="dialog" role="dialog" aria-modal="true" aria-label=${dialog.title}>
+    <div class=${"dialog" + (dialog.wide ? " wide" : "")} role="dialog" aria-modal="true" aria-label=${dialog.title}>
       <h2>${dialog.title}</h2>
       ${Component
         ? html`<${Component} options=${dialog.options} close=${dialog.resolve} />`
@@ -171,11 +230,20 @@ export function DialogHost() {
               onKeyDown=${(e) => { if (e.key === "Enter") choose("__input__"); }} />`}
           </div>
           <div class="buttons">
-            ${dialog.buttons.map((b, i) => html`<button class=${"btn" + (b.primary ? " primary" : "")} key=${i}
+            ${dialog.buttons.map((b, i) => html`<button class=${"btn" + (b.primary ? " primary" : "") + (b.left ? " left" : "")} key=${i}
               onClick=${() => choose(b.value)}>${b.label}</button>`)}
           </div>`}
     </div>
   </div>`;
+}
+
+// 第三者のソフトウェアのライセンス文（バージョン情報から開く。文面は英語のまま）
+function LicensesView({ options, close }) {
+  return html`<div class="body licenses">
+      <p class="hint">${tr("配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。")}</p>
+      <pre class="licenses-text" tabindex="0">${options.text}</pre>
+    </div>
+    <div class="buttons"><button class="btn primary" onClick=${() => close(true)}>${tr("閉じる")}</button></div>`;
 }
 
 export function ToastHost() {
@@ -185,7 +253,7 @@ export function ToastHost() {
   </div>`;
 }
 
-// ---- オプション画面（gui/options_dialog.py と同じ項目） ----------------------------------------------
+// ---- オプション画面（旧デスクトップ版の options_dialog.py と同じ項目） ----------------------------------------------
 
 const BAR_LABEL_CHECKS = () => [
   ["gantt_bar_show_name", tr("タスク名")],

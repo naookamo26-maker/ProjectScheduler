@@ -7,11 +7,11 @@ import {
 } from "./actions.js";
 import { setCatalog, tr } from "./i18n.js";
 import { state, update } from "./store.js";
-import { DialogHost, MenuBar, PlanBand, StatusBar, Tabs, ToastHost } from "./ui.js";
+import { AppBar, DialogHost, PlanBand, StatusBar, TabPanel, ToastHost } from "./ui.js";
 
 function App() {
   return html`<div class="app">
-    <${MenuBar} /><${PlanBand} /><${Tabs} /><${StatusBar} /><${DialogHost} /><${ToastHost} />
+    <${AppBar} /><${PlanBand} /><${TabPanel} /><${StatusBar} /><${DialogHost} /><${ToastHost} />
   </div>`;
 }
 
@@ -25,6 +25,13 @@ function installShortcuts() {
     const key = e.key.toLowerCase();
     const project = state.app && state.app.project;
     if (key === "s" && project && project.open) { e.preventDefault(); (e.shiftKey ? saveAs : save)(); return; }
+    // Ctrl+1〜5: タブの切り替え
+    if (/^[1-5]$/.test(e.key) && !e.shiftKey && !e.altKey && project && project.open) {
+      // 入力欄で打っている途中なら、先にフォーカスを外して確定させる（外さずにタブを消すと、打った値が失われる）
+      e.preventDefault();
+      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+      update({ tab: Number(e.key) - 1 }); return;
+    }
     // 入力欄の中では、文字入力そのものの元に戻す・やり直しを妨げない
     if (isTextField(e.target)) return;
     if (key === "z" && !e.shiftKey) { e.preventDefault(); undo(); }

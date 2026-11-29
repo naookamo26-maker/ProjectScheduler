@@ -5,7 +5,6 @@ import json
 import pytest
 
 from test_webapp_jobs import jobs, api, ok  # noqa: F401 - fixture を使う
-from webapp import workflows as wf
 
 pytestmark = pytest.mark.webapi
 
@@ -35,21 +34,6 @@ def test_the_graph_lays_out_by_depth_and_gives_the_table_order_the_shortest_days
     assert g["rows"][1]["preds"] == ["設計"]
     assert g["min_duration"] == 3 + 5 + 2  # FS・ラグ0の直列
     assert by["設計"]["color"] != by["検証"]["color"] and {e["label"] for e in g["edges"]} == {""}
-
-
-def test_the_layout_functions_match_the_current_apps_when_qt_is_available(jobs):
-    pytest.importorskip("PySide6")
-    from gui import node_canvas as nc
-    db_tasks = [{"id": 1, "name": "b", "default_days": 3}, {"id": 2, "name": "a", "default_days": 2}, {"id": 3, "name": "c", "default_days": 4}]
-    deps = [{"predecessor_task_id": 1, "successor_task_id": 3, "dep_type": "SS", "lag_days": 2},
-            {"predecessor_task_id": 2, "successor_task_id": 3, "dep_type": "FS", "lag_days": -1}]
-    tpl = [{"id": 9, "workflow_task_id": 3, "depends_on_workflow_name": "X", "depends_on_task_name": "y"}]
-    assert wf.compute_combined_layout(db_tasks, deps, tpl) == nc.compute_combined_layout(db_tasks, deps, tpl)
-    assert wf.compute_workflow_min_duration(db_tasks, deps) == nc.compute_workflow_min_duration(db_tasks, deps)
-    assert wf.compute_task_depths(db_tasks, deps) == nc.compute_task_depths(db_tasks, deps)
-    assert [wf.format_dependency_kind(t, l) for t, l in (("FS", 0), ("SS", 0), ("FS", 2), ("SS", -1))] == \
-        [nc.format_dependency_kind(t, l) for t, l in (("FS", 0), ("SS", 0), ("FS", 2), ("SS", -1))]
-    assert wf.team_color_map([{"id": 5}, {"id": 6}]) == nc.team_color_map([{"id": 5}, {"id": 6}])
 
 
 def test_workflows_are_added_renamed_duplicated_reordered_and_a_used_one_cannot_be_deleted(jobs):

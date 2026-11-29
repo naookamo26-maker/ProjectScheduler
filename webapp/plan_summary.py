@@ -1,5 +1,5 @@
 """
-計画の状態帯に出す内容（`gui/tab_gantt.py` の `plan_band_summary` の置き換え）。
+計画の状態帯に出す内容（旧デスクトップ版の tab_gantt.py の `plan_band_summary` の置き換え）。
 
 全タブの上に1本だけ出す帯の、状態（未確定・確定済み・変更案）と、状態名の右に添える事実。
 文言は事実だけを短く書く（docs/roadmap.md §8-9）。

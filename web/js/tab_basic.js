@@ -1,11 +1,12 @@
-// 基本情報設定タブ（gui/tab_basic_info.py の置き換え。データと規則は webapp/basic.py）。
+// 基本情報設定タブ（旧デスクトップ版の tab_basic_info.py の置き換え。データと規則は webapp/basic.py）。
 // 上段にプロジェクト概要、下段にマイルストーン／チーム／休業日を横に3つ並べる。
 // 入力欄は、フォーカスが外れたとき（Enter でも）に1回だけ保存する（1回の入力が1回の Undo）。
 // 選んでいる行（マイルストーン・チーム／変動点・休業日）は state.basic に持ち、Undo で戻す UI 状態に含める。
-import { html, useEffect, useState } from "../vendor/preact-htm.module.js";
+import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import { call } from "./bridge.js";
 import { infoDialog, showDialog, showError } from "./actions.js";
-import { tr } from "./i18n.js";
+import { currentLanguage, tr } from "./i18n.js";
+import { DateField } from "./date_field.js";
 import { state, update, useStore } from "./store.js";
 import { CommitInput, Select } from "./tab_jobs.js";
 import { RepairDialog } from "./tab_jobs.js";
@@ -21,16 +22,21 @@ async function attempt(fn, title) {
 // submit(values) が失敗したら、ダイアログを閉じずに理由を出して、入力し直せる
 function FormDialog({ options, close }) {
   const [values, setValues] = useState(() => Object.fromEntries(options.fields.map((f) => [f.key, f.value == null ? "" : f.value])));
+  // OK は最新の値で送る（日付欄で Enter を押すと、欄の確定と OK が同じ操作の中で続くため、描き直しを待たない）
+  const latest = useRef(values);
   const [error, setError] = useState("");
-  const set = (key, v) => setValues((cur) => ({ ...cur, [key]: v }));
+  const set = (key, v) => { latest.current = { ...latest.current, [key]: v }; setValues(latest.current); };
   const ok = async () => {
-    try { await options.submit(values); close(true); } catch (e) { setError(e.message); }
+    try { await options.submit(latest.current); close(true); } catch (e) { setError(e.message); }
   };
   return html`<div class="body">
       ${options.fields.map((f) => html`<div class="row" key=${f.key}><label for=${"f-" + f.key}>${f.label}</label>
         ${f.type === "select"
           ? html`<${Select} value=${values[f.key]} options=${f.options} onChange=${(v) => set(f.key, v)} />`
-          : html`<input id=${"f-" + f.key} type=${f.type === "date" ? "date" : f.type === "lines" ? "number" : "text"} value=${values[f.key]}
+          : f.type === "date"
+            ? html`<${DateField} id=${"f-" + f.key} value=${values[f.key]} min=${MIN_DATE} max=${MAX_DATE} onChange=${(v) => set(f.key, v)}
+                onKeyDown=${(e) => { if (e.key === "Enter") { e.target.blur(); ok(); } }} />`
+            : html`<input id=${"f-" + f.key} type=${f.type === "date" ? "date" : f.type === "lines" ? "number" : "text"} value=${values[f.key]}
               min=${f.type === "date" ? MIN_DATE : f.type === "lines" ? 0 : undefined} max=${f.type === "date" ? MAX_DATE : f.type === "lines" ? 999 : undefined}
               placeholder=${f.type === "lines" ? tr("指定なし") : ""}
               onInput=${(e) => set(f.key, e.target.value)} onKeyDown=${(e) => { if (e.key === "Enter") ok(); }} />`}</div>`)}
@@ -43,9 +49,41 @@ function FormDialog({ options, close }) {
 const linesValue = (text) => (text === "" || text == null ? null : Number(text));
 const teamValue = (v) => (v === "" || v == null ? null : Number(v));
 
-function Panel({ title, toolbar, children, className }) {
-  return html`<section class=${"bpanel " + (className || "")}><header><h3>${title}</h3><div class="toolbar">${toolbar}</div></header>
+function Panel({ title, count, toolbar, children, className }) {
+  return html`<section class=${"bpanel " + (className || "")}><header><h3>${title}${count != null && html`<span class="count">${count}</span>`}</h3>
+    <div class="toolbar">${toolbar}</div></header>
     <div class="bbody">${children}</div></section>`;
+}
+
+const DAY_MS = 86400000;
+const parseDay = (text) => (text ? Date.parse(text + "T00:00:00Z") : NaN);
+const todayText = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+// 曜日の短い表記（表示言語に合わせる。訳の辞書は使わず、ブラウザの書式に任せる）
+function weekday(text) {
+  const t = parseDay(text);
+  if (Number.isNaN(t)) return "";
+  const lang = currentLanguage().replace("_", "-");
+  try { return new Intl.DateTimeFormat(lang, { weekday: "short", timeZone: "UTC" }).format(new Date(t)); } catch (e) { return ""; }
+}
+
+// 開発開始日からマイルストーンまでの道のり（今日の位置も出す）
+function Timeline({ start, milestones }) {
+  const s0 = parseDay(start);
+  const points = milestones.map((m) => ({ ...m, t: parseDay(m.end_date) })).filter((m) => !Number.isNaN(m.t)).sort((a, b) => a.t - b.t);
+  if (Number.isNaN(s0) || points.length === 0) return null;
+  const end = Math.max(s0 + DAY_MS, points[points.length - 1].t);
+  const pos = (t) => `${Math.min(100, Math.max(0, ((t - s0) / (end - s0)) * 100))}%`;
+  const today = parseDay(todayText());
+  const days = (t) => Math.round((t - today) / DAY_MS);
+  return html`<div class="btimeline" aria-hidden="true">
+    <div class="bt-line"></div>
+    ${today >= s0 && today <= end && html`<div class="bt-today" style=${{ left: pos(today) }}><span>${tr("今日")}</span></div>`}
+    <div class="bt-point start" style=${{ left: "0%" }}><i></i><span class="bt-label"><b>${tr("開発開始日")}</b><small>${start}</small></span></div>
+    ${points.map((m, i) => html`<div key=${m.id} class=${"bt-point" + (i % 2 ? " below" : "") + (i === points.length - 1 ? " last" : "") + (m.t < today ? " past" : "")}
+        style=${{ left: pos(m.t) }} title=${m.name + " " + m.end_date}>
+      <i></i><span class="bt-label"><b>${m.name}</b><small>${m.end_date}${m.t >= today ? " · " + tr("あと{n}日", { n: days(m.t) }) : ""}</small></span></div>`)}
+  </div>`;
 }
 
 export function BasicTab() {
@@ -77,16 +115,19 @@ export function BasicTab() {
 
   // ---- プロジェクト概要 ----
   const project = html`<section class="bproject"><h3>${tr("プロジェクト概要")}</h3>
-    <div class="row"><label for="p-name">${tr("プロジェクト名")}</label>
-      <${CommitInput} id="p-name" value=${data.project.name} onCommit=${(v) => run(() => call("set_project", [{ name: v }]))} /></div>
-    <div class="row"><label for="p-start">${tr("開発開始日")}</label>
-      <${CommitInput} id="p-start" type="date" min=${MIN_DATE} max=${MAX_DATE} value=${data.project.start_date}
-        onCommit=${(v) => run(() => call("set_project", [{ start_date: v }]))} /></div></section>`;
+    <div class="bproject-fields">
+      <div class="row"><label for="p-name">${tr("プロジェクト名")}</label>
+        <${CommitInput} id="p-name" class="p-name" value=${data.project.name} onCommit=${(v) => run(() => call("set_project", [{ name: v }]))} /></div>
+      <div class="row"><label for="p-start">${tr("開発開始日")}</label>
+        <${CommitInput} id="p-start" type="date" min=${MIN_DATE} max=${MAX_DATE} value=${data.project.start_date}
+          onCommit=${(v) => run(() => call("set_project", [{ start_date: v }]))} /></div>
+    </div>
+    <${Timeline} start=${data.project.start_date} milestones=${data.milestones} /></section>`;
 
   // ---- マイルストーン ----
   const addMilestone = () => form(tr("マイルストーンを追加"), [
     { key: "name", label: tr("マイルストーン名"), type: "text", value: "" },
-    { key: "end_date", label: tr("締切日"), type: "date", value: new Date().toISOString().slice(0, 10) },
+    { key: "end_date", label: tr("締切日"), type: "date", value: todayText() },
   ], async (v) => { const id = await call("add_milestone", [v.name || null, v.end_date]); setSel({ ms: id }); await reload(); });
   const deleteMilestone = async () => {
     if (sel.ms == null) return infoDialog(tr("削除"), tr("削除する行を選択してください。"));
@@ -100,7 +141,7 @@ export function BasicTab() {
     }
     return withRepair("delete_milestone", [sel.ms]).then((done) => { if (done) setSel({ ms: null }); });
   };
-  const milestones = html`<${Panel} title=${tr("マイルストーン")} className="p-ms" toolbar=${html`
+  const milestones = html`<${Panel} title=${tr("マイルストーン")} count=${data.milestones.length} className="p-ms" toolbar=${html`
       <button class="btn small" onClick=${addMilestone}>${tr("＋ 追加")}</button>
       <button class="btn small" onClick=${deleteMilestone}>${tr("－ 削除")}</button>`}>
     <table class="btable"><thead><tr><th>${tr("マイルストーン")}</th><th>${tr("締切日")}</th><th>${tr("備考")}</th></tr></thead>
@@ -140,13 +181,14 @@ export function BasicTab() {
     return undefined;
   };
   const isSel = (kind, teamId, changeId) => team && team.kind === kind && team.team_id === teamId && (changeId == null || team.change_id === changeId);
-  const teams = html`<${Panel} title=${tr("チーム")} className="p-team" toolbar=${html`
+  const teams = html`<${Panel} title=${tr("チーム")} count=${data.teams.length} className="p-team" toolbar=${html`
       <button class="btn small" onClick=${addTeam}>${tr("＋ チーム")}</button><button class="btn small" onClick=${deleteTeam}>${tr("－ チーム")}</button>
       <button class="btn small" onClick=${addChange}>${tr("＋ 変動点")}</button><button class="btn small" onClick=${deleteChange}>${tr("－ 変動点")}</button>`}>
     <div class="tree"><div class="tree-head"><span>${tr("チーム名 ／ 適用開始日")}</span><span>${tr("ライン数")}</span></div>
     ${data.teams.map((t) => html`<div class="tree-team" key=${t.id}>
       <div class=${"tree-row team" + (isSel("team", t.id) ? " selected" : "")} onClick=${() => setSel({ team: { kind: "team", team_id: t.id } })}>
-        <${CommitInput} value=${t.name} onCommit=${(v) => run(() => call("update_team", [t.id, { name: v }]))} /><span></span></div>
+        <span class="team-name"><i class="sw" style=${{ background: t.color }}></i>
+          <${CommitInput} value=${t.name} onCommit=${(v) => run(() => call("update_team", [t.id, { name: v }]))} /></span><span></span></div>
       <div class=${"tree-row child default" + (isSel("default_capacity", t.id) ? " selected" : "")} onClick=${() => setSel({ team: { kind: "default_capacity", team_id: t.id } })}>
         <span class="fixed-date">${data.project.start_date}</span>
         <${CommitInput} type="number" min="0" max="999" placeholder=${tr("指定なし")} value=${t.max_lines}
@@ -173,11 +215,12 @@ export function BasicTab() {
     if (await run(() => call("delete_holiday", [sel.hol]))) setSel({ hol: null });
     return undefined;
   };
-  const holidays = html`<${Panel} title=${tr("休業日")} className="p-hol" toolbar=${html`
+  const holidays = html`<${Panel} title=${tr("休業日")} count=${data.holidays.length} className="p-hol" toolbar=${html`
       <button class="btn small" onClick=${addHoliday}>${tr("＋ 追加")}</button><button class="btn small" onClick=${deleteHoliday}>${tr("－ 削除")}</button>`}>
     <table class="btable"><thead><tr><th>${tr("日付")}</th><th>${tr("対象チーム")}</th><th>${tr("備考")}</th></tr></thead>
       <tbody>${data.holidays.map((h) => html`<tr key=${h.id} class=${"hol-row" + (sel.hol === h.id ? " selected" : "")} onClick=${() => setSel({ hol: h.id })}>
-        <td><${CommitInput} type="date" min=${MIN_DATE} max=${MAX_DATE} value=${h.date} onCommit=${(v) => run(() => call("update_holiday", [h.id, { date: v }]))} /></td>
+        <td class="hol-date"><${CommitInput} type="date" min=${MIN_DATE} max=${MAX_DATE} value=${h.date} onCommit=${(v) => run(() => call("update_holiday", [h.id, { date: v }]))} />
+          <span class="wd">${weekday(h.date)}</span></td>
         <td><${Select} value=${h.team_id == null ? "" : h.team_id} options=${teamOptions} onChange=${(v) => run(() => call("update_holiday", [h.id, { team_id: teamValue(v) }]))} /></td>
         <td><${CommitInput} value=${h.note} onCommit=${(v) => run(() => call("update_holiday", [h.id, { note: v }]))} /></td></tr>`)}</tbody></table><//>`;
 

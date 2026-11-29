@@ -1,6 +1,7 @@
 """ジョブ作成タブの画面テスト（Playwright）。今の `test_gui_undo_redo.py` などのジョブタブに関わる
 場面（編集・Undo と選択の復元・絞り込み・マイルストーンの整合性・依存ジョブ）を、画面で確かめる。"""
 
+import re
 from unittest.mock import patch
 
 import pytest
@@ -310,9 +311,9 @@ def test_task_pairs_are_added_toggled_and_deleted_and_template_pairs_are_protect
 
 
 def test_dependency_buttons_explain_what_is_missing(page, ids):
-    page.click(".section-head button:has-text('＋ 依存先ジョブ')")
-    assert page.inner_text(".dialog .body") == "先にジョブを選択してください。"
-    page.click(".dialog .btn.primary")
+    # ジョブを選ぶまでは、タスク上書き・依存先ジョブの欄の代わりに案内を出す
+    assert page.is_visible(".jobs-right.empty .placeholder")
+    assert page.locator(".deps-section").count() == 0
     select(page, ids["j1"])
     for button, message in (("－ 依存先ジョブ", "削除する依存先ジョブを選択してください。"),
                             ("＋ タスク対応", "タスク対応を追加する依存先ジョブを選択してください。"),
@@ -352,8 +353,17 @@ def test_a_large_list_renders_only_the_visible_rows(browser, app):
     page.wait_for_selector(".tab:not([disabled])", timeout=20000)
     page.click(".tab:has-text('ジョブ作成')")
     page.wait_for_selector(".jrow:not(.jheader)")
-    total = int(page.inner_text(".toolbar .count"))
+    total = int(re.sub(r"\D", "", page.inner_text(".jobs-section .section-head .count")))
     assert total > 40 and page.locator(".vrow").count() < 60
     page.eval_on_selector(".vlist", "el => { el.scrollTop = el.scrollHeight; }")
     page.wait_for_function("document.querySelectorAll('.vrow').length > 0")
     assert page.locator(".vrow").count() < 60
+
+
+def test_switching_tabs_with_ctrl_number_keeps_a_value_being_typed(page, ids, app):
+    # 入力欄で打っている途中に Ctrl+1〜5 でタブを替えても、打った値は確定してから切り替わる
+    page.fill(f".jrow[data-job-id='{ids['j2']}'] .c-name", "途中で切り替え")
+    page.keyboard.press("Control+1")
+    page.wait_for_selector(".bproject-fields")
+    page.wait_for_function("() => !document.querySelector('.statusbar').innerText.includes('保存済み')")
+    assert on_db(app, lambda db: {j["id"]: j["name"] for j in db.list_jobs()}[ids["j2"]]) == "途中で切り替え"

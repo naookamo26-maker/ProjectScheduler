@@ -14,10 +14,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-# 分類: gui（gui/resource_histogram.py はgui/配下のモジュールのため）。
-pytestmark = pytest.mark.gui
-
-pytest.importorskip("PySide6")
+# 分類: core（Qt・pandas に依存しない純粋関数）
+pytestmark = pytest.mark.core
 
 from gui.resource_histogram import compute_step_segments  # noqa: E402
 

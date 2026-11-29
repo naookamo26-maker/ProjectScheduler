@@ -506,7 +506,7 @@ export function createGantt(host, {
     }
   }
 
-  // バーの中の文言（gui/gantt_view.py の BarLabelInfo・compose_bar_label と同じ規則）:
+  // バーの中の文言（旧デスクトップ版の gantt_view.py の BarLabelInfo・compose_bar_label と同じ規則）:
   // タスク名が最優先。名前が1行に収まるときだけ、項目を前から順に、丸ごと収まるものを添える
   function extraTexts(i) {
     const o = view.label; const calendar = o.dayCount === "calendar"; const out = [];

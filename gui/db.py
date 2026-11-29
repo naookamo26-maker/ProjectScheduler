@@ -1,7 +1,7 @@
 """
 プロジェクトデータの永続化層（SQLite）。
 
-Qt（PySide6）に一切依存しない。GUIのタブ実装やテストから直接呼び出せる
+画面の層（webapp/）やテストから直接呼び出せる
 CRUD一式を ProjectDatabase クラスとして提供する。保存ファイルの拡張子は
 `.pschedule` を推奨するが、実体は標準的なSQLiteファイルであり、中身は
 このモジュールが定義するスキーマそのもの（一般的なSQLiteビューアでも
@@ -911,10 +911,8 @@ class ProjectDatabase:
         if row is None:
             raise ProjectDatabaseError(tr("複製元のワークフローが見つかりません"))
 
-        # 「追加」ボタン連打時の衝突回避（gui/widgets_common.py の
-        # unique_default_name）と同じ考え方だが、db.py はQt非依存を保つため
-        # ここでは同じロジックをそのまま持つ（widgets_common.py はPySide6に
-        # 依存しており、db.py からは import できない）。
+        # 「追加」ボタン連打時の衝突回避（webapp/jobs.py の _unique_default_name）と
+        # 同じ考え方。db.py は画面の層に依存しないよう、ここに同じロジックを持つ。
         existing_names = {
             r["name"] for r in self._conn.execute("SELECT name FROM workflows").fetchall()
         }
@@ -2266,6 +2264,15 @@ class ProjectDatabase:
             "FROM job_dependency_links l JOIN jobs dj ON dj.id = l.depends_on_job_id "
             "WHERE l.job_id = ? ORDER BY dj.name",
             (job_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_all_job_dependency_links(self):
+        """全ジョブ分の依存リンク（job_id, depends_on_job_id）を1回のクエリで返す。
+        ジョブ一覧で「待っている／待たれている」の数を出すため（ジョブ数だけ
+        list_job_dependency_links() を呼ばずに済ませる）。"""
+        rows = self._conn.execute(
+            "SELECT job_id, depends_on_job_id FROM job_dependency_links ORDER BY id"
         ).fetchall()
         return [dict(r) for r in rows]
 

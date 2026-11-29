@@ -615,7 +615,7 @@ def test_the_side_panel_can_be_collapsed_and_resized_and_is_remembered(page, ids
     width = lambda: page.evaluate("document.querySelector('.gside').getBoundingClientRect().width")  # noqa: E731
     chart = lambda: page.evaluate("document.querySelector('.gwrap').getBoundingClientRect().width")  # noqa: E731
     w0, c0 = width(), chart()
-    assert 280 < w0 < 300
+    assert 320 < w0 < 340  # 既定の幅（330px）
     # 境目をドラッグして広げる
     r = page.locator(".side-resizer").bounding_box()
     page.mouse.move(r["x"] + 2, r["y"] + 50); page.mouse.down(); page.mouse.move(r["x"] - 120, r["y"] + 50, steps=5); page.mouse.up()
