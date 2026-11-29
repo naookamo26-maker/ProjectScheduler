@@ -73,7 +73,23 @@ input[type="text"], input[type="number"], input[type="date"], input[type="search
 }
 input:hover:not(:disabled):not(:focus), select:hover:not(:disabled):not(:focus), textarea:hover:not(:disabled):not(:focus) { border-color: var(--border-strong); }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
-input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--accent); }
+input[type="radio"], input[type="range"] { accent-color: var(--accent); }
+/* チェックボックスはトグルスイッチの形に描く（未選択＝灰色の溝・つまみ左、選択＝アクセント色・つまみ右、
+   未確定（indeterminate）＝つまみ中央） */
+input[type="checkbox"] {
+  appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 30px; min-width: 30px; height: 17px; margin: 0 4px 0 0;
+  vertical-align: middle; border-radius: 999px; background: var(--border-strong); border: 0; cursor: pointer; transition: background .15s;
+}
+input[type="checkbox"]::before {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); transition: transform .15s;
+}
+input[type="checkbox"]:checked { background: var(--accent); }
+input[type="checkbox"]:checked::before { transform: translateX(13px); }
+input[type="checkbox"]:indeterminate { background: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); }
+input[type="checkbox"]:indeterminate::before { transform: translateX(6.5px); }
+input[type="checkbox"]:disabled { opacity: .45; cursor: default; }
+input[type="checkbox"]:focus-visible { outline: none; box-shadow: var(--focus); }
 ::placeholder { color: var(--text-muted); opacity: .8; }
 
 /* 日付の入力欄（YYYY-MM-DD の文字欄＋カレンダーのボタン。web/js/date_field.js） */
@@ -374,7 +390,6 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .jobs-main .cell:focus, .jobs-main table.grid input:focus, .jobs-main table.grid select:focus {
   border-color: var(--accent); background-color: var(--field); box-shadow: var(--focus); }
 .jobs-main input:disabled, .jobs-main select:disabled { opacity: .5; }
-.jobs-main input[type="checkbox"] { width: auto; }
 .jobs-main option { background: var(--surface); color: var(--text); }
 
 /* ジョブ一覧 */
@@ -695,7 +710,7 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; backg
 .chart-card .alegend { padding-top: 8px; border-top: 1px solid var(--border); }
 .atable td.muted .cval { color: var(--text-muted); opacity: .7; }
 .atable td.has-bar { position: relative; }
-.atable .cbar { position: absolute; right: 6px; top: 50%; height: 18px; margin-top: -9px; max-width: calc(100% - 12px); border-radius: 4px;
+.atable .cbar { position: absolute; left: 6px; top: 50%; height: 18px; margin-top: -9px; max-width: calc(100% - 12px); border-radius: 4px;
   background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .atable td .cval { position: relative; }
 .achart { display: flex; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); position: relative; box-shadow: var(--shadow-sm); overflow: hidden; }

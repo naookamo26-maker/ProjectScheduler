@@ -240,7 +240,6 @@
  "タスク対応未選択": "No task mapping selected",
  "タスク未登録": "No tasks",
  "ダーク": "Dark",
- "チップを押すと、表示／非表示を切り替えます。項目の中は「いずれか」、項目どうしは「すべて」を満たすものを表示します。": "Click a chip to show or hide it. Within an item, any match is shown; across items, all must match.",
  "チーム": "Team",
  "チーム「{name}」を削除": "Delete team \"{name}\"",
  "チーム「{name}」を変更": "Change team \"{name}\"",

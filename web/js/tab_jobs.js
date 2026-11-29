@@ -104,8 +104,7 @@ export function FilterPopover({ open, setOpen, button, onReset, children }) {
   return html`<div class="filter-anchor" ref=${box}>
     ${button}
     ${open && html`<div class="filter-pop" role="dialog" aria-label=${tr("絞り込み")}>
-      <div class="filter-pop-head"><b>${tr("絞り込み")}</b>
-        <span>${tr("チップを押すと、表示／非表示を切り替えます。項目の中は「いずれか」、項目どうしは「すべて」を満たすものを表示します。")}</span></div>
+      <div class="filter-pop-head"><b>${tr("絞り込み")}</b></div>
       ${children}
       <div class="filter-pop-foot">
         <button class="btn small ghost" onClick=${onReset}>${tr("すべての条件を解除")}</button>
