@@ -11,8 +11,6 @@ export const NODE_W = 170;
 export const NODE_H = 64;
 const HEADER_H = 20;
 const ANCHOR_R = 8;
-const TPL_COLOR = "#c2158c";
-const TPL_FILL = "#fbe6f4";
 
 export const keyOf = (kind, id) => `${kind}:${id}`;
 
@@ -198,17 +196,19 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
         ${g.templates.map((t) => {
           const target = nodeBy.get(t.task_id); if (!target) return null;
           const a = anchorOut("p", t); const b = anchorIn(target);
-          return html`<g key=${"te" + t.id}><path d=${curve(a, b)} class="wtpl-line" /><polygon points=${arrow(b)} fill=${TPL_COLOR} /></g>`;
+          return html`<g key=${"te" + t.id}><path d=${curve(a, b)} class="wtpl-line" /><polygon points=${arrow(b)} class="wtpl-head-arrow" /></g>`;
         })}
         ${g.nodes.map((n) => {
           const q = place("t", n); const on = selSet.has(keyOf("t", n.id));
           return html`<g key=${"t" + n.id} class=${"wnode" + (on ? " selected" : "")} transform=${`translate(${q.x},${q.y})`}>
             <title>${n.name}\n${n.team_name} · ${tr("{default_days}日", { default_days: n.days })}</title>
-            <rect width=${NODE_W} height=${NODE_H} rx="8" fill=${n.color} class="wnode-body" data-k="t" data-id=${n.id} />
-            <text x="12" y="24" class="wnode-name" pointer-events="none">${clip(n.name, NODE_W - 22, 13)}</text>
-            <text x="12" y="46" class="wnode-sub" pointer-events="none">${clip(n.team_name, NODE_W - 70, 11)}</text>
-            <rect x=${NODE_W - 50} y="34" width="40" height="17" rx="8.5" class="wnode-days-bg" pointer-events="none" />
-            <text x=${NODE_W - 30} y="46.5" text-anchor="middle" class="wnode-days" pointer-events="none">${tr("{default_days}日", { default_days: n.days })}</text>
+            <rect width=${NODE_W} height=${NODE_H} rx="10" class="wnode-body" data-k="t" data-id=${n.id} />
+            <rect x="7" y="10" width="4" height=${NODE_H - 20} rx="2" fill=${n.color} class="wnode-strip" pointer-events="none" />
+            <text x="20" y="26" class="wnode-name" pointer-events="none">${clip(n.name, NODE_W - 30, 13)}</text>
+            <circle cx="24" cy="44" r="4" fill=${n.color} class="wnode-dot" pointer-events="none" />
+            <text x="33" y="48" class="wnode-sub" pointer-events="none">${clip(n.team_name, NODE_W - 92, 11)}</text>
+            <rect x=${NODE_W - 52} y="35" width="40" height="18" rx="9" class="wnode-days-bg" pointer-events="none" />
+            <text x=${NODE_W - 32} y="48" text-anchor="middle" class="wnode-days" pointer-events="none">${tr("{default_days}日", { default_days: n.days })}</text>
             <circle cx="0" cy=${NODE_H / 2} r=${ANCHOR_R} class="wanchor" pointer-events="none" />
             <circle cx=${NODE_W} cy=${NODE_H / 2} r=${ANCHOR_R} class="wanchor out" data-k="anchor" data-id=${n.id} /></g>`;
         })}
@@ -216,11 +216,12 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
           const q = place("p", t); const on = selSet.has(keyOf("p", t.id));
           return html`<g key=${"tp" + t.id} class=${"wtpl" + (on ? " selected" : "")} transform=${`translate(${q.x},${q.y})`}>
             <title>${tr("依存テンプレート")}\n${t.workflow_name}\n${t.target_name}</title>
-            <rect width=${NODE_W} height=${NODE_H} fill=${TPL_FILL} stroke=${TPL_COLOR} stroke-dasharray="5 3" class="wtpl-body" data-k="p" data-id=${t.id} />
-            <rect width=${NODE_W} height=${HEADER_H} fill=${TPL_COLOR} pointer-events="none" />
-            <text x="8" y="14" class="wtpl-head" pointer-events="none">${tr("依存テンプレート")}</text>
-            <text x="8" y="36" class="wtpl-text" pointer-events="none">${clip(t.workflow_name, NODE_W - 16, 12)}</text>
-            <text x="8" y="53" class="wtpl-text" pointer-events="none">${clip(t.target_name, NODE_W - 16, 12)}</text></g>`;
+            <rect width=${NODE_W} height=${NODE_H} rx="10" class="wtpl-body" data-k="p" data-id=${t.id} />
+            <path d=${`M0,10 A10,10 0 0 1 10,0 H${NODE_W - 10} A10,10 0 0 1 ${NODE_W},10 V${HEADER_H} H0 Z`} class="wtpl-band" pointer-events="none" />
+            <text x="10" y="14" class="wtpl-head" pointer-events="none">${tr("依存テンプレート")}</text>
+            <text x="10" y="37" class="wtpl-wf" pointer-events="none">${clip(t.workflow_name, NODE_W - 20, 11)}</text>
+            <text x="10" y="55" class="wtpl-text" pointer-events="none">${clip(t.target_name, NODE_W - 20, 12.5)}</text>
+            <circle cx=${NODE_W} cy=${HEADER_H + (NODE_H - HEADER_H) / 2} r="5" class="wtpl-anchor" pointer-events="none" /></g>`;
         })}
         ${drag && drag.type === "connect" && html`<line x1=${drag.x0} y1=${drag.y0} x2=${drag.at.x} y2=${drag.at.y} class="wconnect" />`}
       </g>

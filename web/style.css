@@ -830,24 +830,33 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .wsvg { width: 100%; height: 100%; display: block; outline: none; cursor: grab; user-select: none; touch-action: none; }
 .wsvg.panning { cursor: grabbing; }
 .wempty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-muted); pointer-events: none; }
-.wnode-body { stroke: rgba(0, 0, 0, .22); stroke-width: 1; cursor: move; filter: drop-shadow(0 1px 2px rgba(15, 23, 42, .18)); }
-.wnode:hover .wnode-body { filter: drop-shadow(0 3px 8px rgba(15, 23, 42, .25)); }
-.wnode-days-bg { fill: rgba(255, 255, 255, .6); }
-.wnode-days { font-size: 10.5px; font-weight: 700; fill: #2b3138; }
-.wnode.selected .wnode-body { stroke: var(--accent); stroke-width: 3; }
-.wnode-name { font-size: 13px; font-weight: 600; fill: #1f2328; }
-.wnode-sub { font-size: 11px; fill: #3d444d; }
+/* タスクのノード: カード（面の色・枠・影）。チームの色は左の縦の帯とチーム名の前の点で示す */
+.wnode-body { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1; cursor: move; filter: drop-shadow(0 1px 2px rgba(15, 23, 42, .16)); }
+.wnode:hover .wnode-body { stroke: var(--text-muted); filter: drop-shadow(0 4px 10px rgba(15, 23, 42, .22)); }
+.wnode.selected .wnode-body { stroke: var(--accent); stroke-width: 2.5; }
+.wnode-name { font-size: 13px; font-weight: 700; fill: var(--text); }
+.wnode-sub { font-size: 11px; fill: var(--text-muted); }
+.wnode-days-bg { fill: var(--surface-2); stroke: var(--border); stroke-width: 1; }
+.wnode-days { font-size: 10.5px; font-weight: 700; fill: var(--text); }
 .wgraph { background-color: var(--surface); background-image: radial-gradient(circle, var(--border) 1px, transparent 1.2px); background-size: 22px 22px; }
 .wanchor { fill: var(--surface); stroke: var(--text-muted); stroke-width: 1.5; }
-.wanchor.out { cursor: crosshair; fill: var(--accent); stroke: var(--surface); }
-.wedge-line { fill: none; stroke: var(--text-muted); stroke-width: 2; }
-.wedge-head { fill: var(--text-muted); }
+.wanchor.out { cursor: crosshair; fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.wedge-line { fill: none; stroke: var(--g-arrow); stroke-width: 2; opacity: .75; }
+.wedge-head { fill: var(--g-arrow); opacity: .75; }
 .wedge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
-.wedge.selected .wedge-line { stroke: var(--accent); stroke-width: 3; } .wedge.selected .wedge-head { fill: var(--accent); }
+.wedge.selected .wedge-line { stroke: var(--accent); stroke-width: 3; opacity: 1; } .wedge.selected .wedge-head { fill: var(--accent); opacity: 1; }
 .wedge-label-bg { fill: var(--surface); stroke: var(--border); } .wedge-label { font-size: 11px; fill: var(--text); pointer-events: none; }
-.wtpl-line { fill: none; stroke: #c2158c; stroke-width: 2; stroke-dasharray: 2 4; }
-.wtpl-body { cursor: pointer; stroke-width: 1.5; } .wtpl.selected .wtpl-body { stroke-width: 3; stroke: var(--accent); }
-.wtpl-head { font-size: 11px; font-weight: 700; fill: #fff; } .wtpl-text { font-size: 12px; fill: #5a0a3f; }
+/* 依存テンプレート: 線・矢印・枠・見出しの帯をすべて --tpl の色にそろえる（ダークでは明るいピンク） */
+.wtpl-line { fill: none; stroke: var(--tpl); stroke-width: 2.2; stroke-dasharray: 6 4; }
+.wtpl-head-arrow { fill: var(--tpl); }
+.wtpl-body { cursor: pointer; fill: color-mix(in srgb, var(--tpl) 7%, var(--surface)); stroke: var(--tpl); stroke-width: 1.5; stroke-dasharray: 5 3;
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, .14)); }
+.wtpl.selected .wtpl-body { stroke-width: 3; stroke: var(--accent); stroke-dasharray: none; }
+.wtpl-band { fill: color-mix(in srgb, var(--tpl) 18%, var(--surface)); }
+.wtpl-head { font-size: 10.5px; font-weight: 700; fill: var(--tpl); }
+.wtpl-wf { font-size: 11px; fill: var(--text-muted); }
+.wtpl-text { font-size: 12.5px; font-weight: 600; fill: var(--text); }
+.wtpl-anchor { fill: var(--tpl); stroke: var(--surface); stroke-width: 2; }
 .wmarker line { stroke: var(--text-muted); stroke-width: 1.5; } .wmarker text { font-size: 12px; fill: var(--text); } .wmarker-bg { fill: var(--surface); }
 .wconnect { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; pointer-events: none; }
 .wtables { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); }
