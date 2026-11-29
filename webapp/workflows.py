@@ -16,6 +16,7 @@ docs/web_migration_plan.md P6）。
 
 from gui.db import MAX_LAG_DAYS, normalize_name
 from i18n import tr
+from project_scheduler import _TEAM_COLOR_OVERFLOW, _TEAM_COLOR_PALETTE
 from webapp.api import handler
 from webapp.jobs import _db, _unique_default_name, _with_milestone_repair
 from webapp.session import ApiError
@@ -168,8 +169,12 @@ def _workflow(db, workflow_id):
 
 @handler("workflow_list")
 def workflow_list(api):
+    """ワークフローの一覧。色（ジョブ作成タブ・ガントのワークフロー別の色と同じ）・タスク数・使っているジョブ数つき。"""
     db = _db(api)
-    return [{"id": w["id"], "name": w["name"]} for w in db.list_workflows()]
+    return [{"id": w["id"], "name": w["name"],
+             "color": _TEAM_COLOR_PALETTE[i] if i < len(_TEAM_COLOR_PALETTE) else _TEAM_COLOR_OVERFLOW,
+             "tasks": len(db.list_workflow_tasks(w["id"])), "jobs": db.workflow_usage_count(w["id"])}
+            for i, w in enumerate(db.list_workflows())]
 
 
 @handler("add_workflow")

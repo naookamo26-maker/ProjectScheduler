@@ -5,6 +5,7 @@
 //       ノードの右の丸から別のノードへドラッグして依存を作る・ダブルクリックで編集・右クリックでメニュー・Delete で削除。
 import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import { tr } from "./i18n.js";
+import { Icon } from "./icons.js";
 
 export const NODE_W = 170;
 export const NODE_H = 64;
@@ -225,5 +226,7 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
       </g>
     </svg>
     ${g.nodes.length === 0 && g.templates.length === 0 && html`<div class="wempty">${tr("何もない場所を右クリックして、タスクを追加してください。")}</div>`}
+    <div class="wgraph-hint">${tr("右クリックで追加・右端の丸からドラッグで依存・ホイールで拡大縮小")}</div>
+    <div class="wgraph-tools"><button class="btn small" title=${tr("全体")} onClick=${() => fit(null)}><${Icon} name="fit" size=${14} />${tr("全体")}</button></div>
   </div>`;
 }

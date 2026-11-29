@@ -27,7 +27,7 @@ def test_the_node_view_shows_nodes_edges_the_shortest_days_and_selects_by_click(
     open_wf(page)
     assert page.locator(".wnode").count() == 3 and page.locator(".wedge").count() == 2
     assert "最短10日" in page.text_content(".wmarker")
-    assert page.inner_text(".wlist .wl-item.selected") == "WF-A"
+    assert page.inner_text(".wlist .wl-item.selected .wl-name") == "WF-A"
     # 左→右に設計→実装→検証
     xs = [node(page, n).bounding_box()["x"] for n in ("設計", "実装", "検証")]
     assert xs == sorted(xs)
@@ -130,7 +130,7 @@ def test_the_table_view_lists_tasks_upstream_first_and_shares_the_dialogs(page, 
     page.wait_for_selector("#td-name")
     assert page.input_value("#td-name") == "検証"
     page.click(".dialog .btn:has-text('キャンセル')")
-    page.click(".wtables .bpanel:first-child button:has-text('＋ 追加')")
+    page.click(".wtables .bpanel:first-child button:has-text('追加')")
     page.fill("#td-name", "表から追加")
     page.click(".dialog .btn.primary")
     page.wait_for_function("document.querySelectorAll('.task-row').length === 4")
@@ -138,21 +138,21 @@ def test_the_table_view_lists_tasks_upstream_first_and_shares_the_dialogs(page, 
 
 def test_workflows_are_added_renamed_and_a_used_one_is_not_deleted(page, ids):
     open_wf(page)
-    page.click(".wlist button:has-text('＋追加')")
+    page.click(".wlist button[title='追加']")
     page.fill(".dialog input[type=text]", "新WF")
     page.click(".dialog .btn.primary")
     page.wait_for_function("document.querySelectorAll('.wl-item').length === 3")
-    page.wait_for_function("() => { const e = document.querySelector('.wl-item.selected'); return e && e.innerText === '新WF'; }")
+    page.wait_for_function("() => { const e = document.querySelector('.wl-item.selected .wl-name'); return e && e.innerText === '新WF'; }")
     page.locator(".wl-item", has_text="新WF").dblclick()
     page.fill(".dialog input[type=text]", "改名WF")
     page.click(".dialog .btn.primary")
     page.wait_for_selector(".wl-item:has-text('改名WF')")
     page.click(".wl-item:has-text('WF-A')")
-    page.click(".wlist button:has-text('－削除')")
+    page.click(".wlist button[title='削除']")
     page.wait_for_selector(".dialog:has-text('参照されているため削除できません')")
     page.click(".dialog .btn.primary")
     page.click(".wl-item:has-text('改名WF')")
-    page.click(".wlist button:has-text('－削除')")
+    page.click(".wlist button[title='削除']")
     page.wait_for_function("document.querySelectorAll('.wl-item').length === 2")
 
 

@@ -718,5 +718,6 @@
  "－ 削除": "− Delete",
  "－ 変動点": "− Change point",
  "－削除": "− Delete",
- "／": " / "
+ "／": " / ",
+ "右クリックで追加・右端の丸からドラッグで依存・ホイールで拡大縮小": "Right-click to add · Drag from the right circle to add a dependency · Wheel to zoom"
 }
