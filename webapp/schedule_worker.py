@@ -16,6 +16,7 @@
 スレッドから呼ぶ。`on_updated` は計算スレッド（または `ensure_fresh` を呼んだスレッド）から呼ばれる。
 """
 
+import itertools
 import threading
 
 from gui.gantt_generator import (
@@ -31,9 +32,13 @@ from i18n import tr
 from project_scheduler import SchedulingError
 
 
+_serials = itertools.count(1)
+
+
 class ScheduleWorker:
     def __init__(self, db, on_updated=None):
         self.db = db
+        self.serial = next(_serials)  # プロジェクトを開き直すと別の値になる（画面が結果を使い回すときの区別）
         self.on_updated = on_updated
         self.result_df = None
         self.display = None

@@ -114,7 +114,7 @@ export async function newProject() {
   if (!(await confirmDiscard())) return;
   try {
     setApp(await call("new_project", [true]));
-    update({ tab: 0, selectedJobId: null, selectedDep: null });
+    update({ tab: 0, selectedJobId: null, selectedDep: null, selectedTask: null });
   } catch (e) { await showError(e); }
 }
 
@@ -128,7 +128,7 @@ export async function openProject(droppedPath) {
   if (!path) return;
   try {
     setApp(await call("open_project", [path, true]));
-    update({ tab: 0, selectedJobId: null, selectedDep: null });
+    update({ tab: 0, selectedJobId: null, selectedDep: null, selectedTask: null });
     requestScheduleSoon();
   } catch (e) { await showError(e); }
 }
@@ -174,7 +174,9 @@ export async function quit() {
 // Undo の記録に添える UI 状態。Undo/Redo で戻したときは、タブを切り替え、dataRevision を
 // 進める（各タブは dataRevision が変わったら読み直す）。
 export function currentUiState() {
-  return { tab: state.tab, jobs: { selected: state.selectedJobId, dep: state.selectedDep } };
+  return {
+    tab: state.tab, jobs: { selected: state.selectedJobId, dep: state.selectedDep }, gantt: { selected: state.selectedTask },
+  };
 }
 
 async function history(name) {
@@ -187,6 +189,7 @@ async function history(name) {
     const ui = r.ui_state;
     if (ui && Number.isInteger(ui.tab) && ui.tab >= 0 && ui.tab < TAB_COUNT) update({ tab: ui.tab });
     if (ui && ui.jobs) update({ selectedJobId: ui.jobs.selected, selectedDep: ui.jobs.dep });
+    if (ui && ui.gantt) update({ selectedTask: ui.gantt.selected });
     update({ dataRevision: (state.dataRevision || 0) + 1 });
     requestScheduleSoon();
   } catch (e) { await showError(e); }

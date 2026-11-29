@@ -32,6 +32,7 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | 基準日 | base date | ngày gốc | 基准日 |
 | 影響範囲 | affected range | phạm vi ảnh hưởng | 影响范围 |
 | 日程 | schedule | lịch | 日程 |
+| 期間（タスクの長さ） | duration | thời lượng | 工期 |
 | 開始日 / 終了日 | start date / end date | ngày bắt đầu / ngày kết thúc | 开始日 / 结束日 |
 | 開発開始日 | development start date | ngày bắt đầu phát triển | 开发开始日 |
 | 営業日 | working day | ngày làm việc | 工作日 |

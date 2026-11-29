@@ -254,6 +254,24 @@ def _reset_options(api):
     return _get_options(api)
 
 
+@handler("get_ui_prefs")
+def _get_ui_prefs(api, names):
+    """オプションではない、利用者ごとの画面の状態（ガントの並びなど）を読む。無ければ null。
+    プロジェクトの内容ではないので Undo の対象外。"""
+    return {name: api.settings.get_ui_state(name) for name in names}
+
+
+@handler("set_ui_prefs")
+def _set_ui_prefs(api, values):
+    for name, value in values.items():
+        api.settings.set_ui_state(name, value)
+    try:
+        api.settings.sync()
+    except OSError as e:
+        raise ApiError(str(e)) from e
+    return True
+
+
 @handler("translations")
 def _translations(api):
     """画面（JS）の `tr()` が使う辞書 {原文: 訳}。日本語（原文）なら空。"""
@@ -261,4 +279,4 @@ def _translations(api):
 
 
 # タブごとの処理（同じ表 `_HANDLERS` に足す）。ここより後に import する（handler を使うため）。
-from webapp import jobs  # noqa: E402,F401
+from webapp import gantt, jobs  # noqa: E402,F401

@@ -8,10 +8,10 @@ import { state, update, useStore } from "./store.js";
 import { VirtualList } from "./vlist.js";
 
 // 「該当なし」をまとめる擬似キー（マイルストーン未設定・タグなし）。実在の ID・タグと衝突しない
-const NONE = "__none__";
+export const NONE = "__none__";
 const PLAN_ORDER = ["changed", "unconfirmed", "partial", "confirmed"]; // 手を付けるべきものが先
 
-const splitTags = (text) => (text ? text.split(",").map((t) => t.trim()).filter(Boolean) : []);
+export const splitTags = (text) => (text ? text.split(",").map((t) => t.trim()).filter(Boolean) : []);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 async function attempt(fn, title) {
@@ -58,7 +58,7 @@ function jobPlanLabels() {
   return { changed: tr("変更あり"), unconfirmed: tr("未確定"), partial: tr("一部未確定"), confirmed: tr("確定") };
 }
 
-function FilterRow({ title, items, hidden, onChange }) {
+export function FilterRow({ title, items, hidden, onChange }) {
   const toggle = (key) => {
     const next = new Set(hidden);
     if (next.has(key)) next.delete(key); else next.add(key);
