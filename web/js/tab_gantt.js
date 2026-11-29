@@ -30,8 +30,16 @@ function keepOrder(previous, fresh) {
 
 const emptyFilter = () => ({ workflow: new Set(), team: new Set(), tag: new Set(), taskTag: new Set(), q: "", late: false });
 
-function Side({ gantt, info, summary, focusTeams, setFocusTeams, onSelectTask, onClear }) {
+function Side({ gantt, selected, focusTeams, setFocusTeams, onSelectTask, onClear }) {
   const statusText = [tr("未着手"), tr("進行中"), tr("完了")];
+  const info = selected.length === 1 ? selected[0] : null;
+  if (selected.length > 1) { // 複数選択（編集は次の段階）。選んだタスクの一覧
+    return html`<aside class="gside">
+      <h3>${tr("選択中の{n}件のタスク", { n: selected.length })}</h3>
+      <div class="side-actions"><button class="btn" onClick=${onClear}>${tr("選択を外す")}</button></div>
+      <div class="link-list">${selected.slice(0, 40).map((d) => html`<button class="link" key=${d.i} onClick=${() => onSelectTask(d.i)}>${d.task}<span class="x"> — ${d.job} (${d.start})</span></button>`)}</div>
+    </aside>`;
+  }
   if (!info) {
     const model = gantt && gantt.model;
     if (!model) return html`<aside class="gside"></aside>`;
@@ -82,24 +90,41 @@ export function GanttTab() {
   const [filter, setFilter] = useState(emptyFilter);
   const [filterOpen, setFilterOpen] = useState(false);
   const [focusTeams, setFocusTeams] = useState(new Set());
-  const [info, setInfo] = useState(null);                   // 選んでいるタスクの詳細
   const [stale, setStale] = useState(false);                // 行が選んだ並び順どおりでない
   const [shown, setShown] = useState({ tasks: 0, jobs: 0 });
   const orderRef = useRef({ key: null, keys: [] });        // 前回の並び（編集の後も保つ）
   const [resortTick, setResortTick] = useState(0);
+  const [selected, setSelected] = useState([]);             // 選んでいるタスクの詳細（複数なら一覧）
+  const [note, setNote] = useState("");                     // 編集のあとの注意書き（他に動いたタスクの件数など）
+  const [ratio, setRatio] = useState(null);                 // 配置（0〜100%）の表示中の値
+  const modifierRef = useRef("shift");                      // バーをドラッグするときに押すキー（オプション）
+  const pendingRef = useRef(null);                          // 書き込んだあと、再計算の結果を待っている編集
+  const actionsRef = useRef({});                            // キャンバスの操作から呼ぶ（常に最新の関数）
+  const highlightTimer = useRef(0);
 
   // キャンバスは1回だけ作る
   useEffect(() => {
     const g = createGantt(host.current, {
-      onSelect: (i) => {
-        if (i < 0) { update({ selectedTask: null }); setInfo(null); return; }
-        const d = g.describe(i);
-        update({ selectedTask: [d.jobKey, d.taskKey] }); setInfo(d);
+      onSelect: (list) => {
+        const m = g.model;
+        update({ selectedTasks: list.map((i) => [m.data.jobs[m.J[i]].key, m.data.tasks.k[i]]) });
+        setSelected(list.map((i) => g.describe(i)));
       },
+      onMove: (m) => actionsRef.current.move(m),
+      onResize: (r) => actionsRef.current.resize(r),
+      onBodyPressed: () => actionsRef.current.clearHighlight(),
+      getModifier: () => modifierRef.current,
     });
     ganttRef.current = g;
     if (window.__ps) window.__ps.gantt = g; // 自動テスト・デバッグ用
     return () => g.destroy();
+  }, []);
+
+  // バーをドラッグするときに押すキー（オプション）
+  useEffect(() => {
+    const load = () => call("get_options").then((o) => { modifierRef.current = o.values.gantt_drag_modifier; }).catch(() => {});
+    load();
+    return onEvent((e) => { if (e.type === "settings_changed") load(); });
   }, []);
 
   // 並び・依存の矢印を、覚えていたものから戻す
@@ -180,13 +205,81 @@ export function GanttTab() {
     for (const j of g.rows) for (const i of model.byJob[j]) if (mask[i]) count++;
     setShown({ tasks: count, jobs: g.rows.length });
     if (first) g.fit(); // 全体表示になるのは、初めて描くときと A キーだけ（作り直しても表示位置は保つ）
-    // 選んでいたタスクを戻す
-    const sel = state.selectedTask ? g.indexOf(state.selectedTask[0], state.selectedTask[1]) : -1;
-    g.select(sel, { notify: false });
-    setInfo(sel >= 0 ? g.describe(sel) : null);
+    // 選んでいたタスクを戻す（編集の後は、選んだバーが見えるようにスクロールする）
+    const edit = pendingRef.current;
+    const sel = state.selectedTasks.map(([j, k]) => g.indexOf(j, k)).filter((i) => i >= 0);
+    g.setSelection(sel, { notify: false, reveal: !!edit });
+    setSelected(sel.map((i) => g.describe(i)));
     g.setArrows(prefs.arrows);
     g.setFocusTeams(focusTeams);
+    setRatio(Math.round(payload.ratio * 100));
+    if (edit && view.payload) finishEdit(g, payload, edit);
   }, [view, filter, resortTick]);
+
+  // 編集の結果（再計算のあと）: 編集したもの以外で日程が変わったタスクを黄色の内枠で強調し、件数を知らせる
+  function finishEdit(g, payload, edit) {
+    pendingRef.current = null;
+    const m = g.model;
+    const moved = new Set();
+    for (let i = 0; i < m.n; i++) {
+      const key = `${payload.jobs[m.J[i]].key}|${payload.tasks.k[i]}`;
+      const was = edit.before.get(key);
+      if (!edit.edited.has(key) && was && (was[0] !== m.S[i] || was[1] !== m.E[i])) moved.add(i);
+    }
+    const parts = [edit.note];
+    if (moved.size) parts.push(tr("他に{n}件のタスクが動きました。", { n: moved.size }));
+    if (edit.adjusted) parts.push(tr("マイルストーンの前後関係を保つため、{adjusted}件のマイルストーンを自動調整しました。", { adjusted: edit.adjusted }));
+    setNote(parts.filter(Boolean).join(""));
+    g.setHighlight(moved);
+    clearTimeout(highlightTimer.current);
+    // オプション「編集で動いたバーを強調する時間」: 0 は次の操作まで、それ以外は秒数で消す
+    call("get_options").then((o) => {
+      const sec = o.values.moved_bar_highlight_seconds;
+      if (sec > 0) highlightTimer.current = setTimeout(() => g.setHighlight(new Set()), sec * 1000);
+    }).catch(() => {});
+  }
+
+  // 書き込む（1回の操作が1回の Undo）。成功したら、再計算の結果を受け取って後始末する
+  actionsRef.current = {
+    clearHighlight() { const g = ganttRef.current; if (g) g.setHighlight(new Set()); setNote(""); },
+    async move({ indices, n, skipped }) {
+      const g = ganttRef.current; const m = g.model;
+      const keys = indices.map((i) => [m.data.jobs[m.J[i]].key, m.data.tasks.k[i]]);
+      const r = await write(() => call("gantt_move", [keys, n]), keys);
+      if (r && skipped) setNote((x) => x + tr("進行中・完了の{n}件には適用しませんでした。", { n: skipped }));
+    },
+    async resize({ i, newEnd }) {
+      const g = ganttRef.current; const m = g.model;
+      const key = [m.data.jobs[m.J[i]].key, m.data.tasks.k[i]];
+      await write(() => call("gantt_resize", [key[0], key[1], newEnd]), [key]);
+    },
+  };
+
+  async function write(run, keys) {
+    const g = ganttRef.current; const m = g.model; const payload = cache.payload;
+    const before = new Map();
+    for (let i = 0; i < m.n; i++) before.set(`${payload.jobs[m.J[i]].key}|${payload.tasks.k[i]}`, [m.S[i], m.E[i]]);
+    pendingRef.current = { before, edited: new Set(keys.map(([j, k]) => `${j}|${k}`)), note: "", adjusted: 0 };
+    clearTimeout(highlightTimer.current); g.setHighlight(new Set());
+    try {
+      const r = await run();
+      pendingRef.current.adjusted = r.adjusted || 0;
+      setTick((x) => x + 1);
+      return r;
+    } catch (e) {
+      pendingRef.current = null;
+      await showError(e, tr("タスクの編集"));
+      return null;
+    }
+  }
+
+  // 配置（distribution_ratio）: 操作中は表示を変えるだけで、操作が終わったときに1回だけ確定して計算し直す
+  const ratioTimer = useRef(0);
+  const commitRatio = async (value) => {
+    clearTimeout(ratioTimer.current);
+    if (!cache.payload || Math.round(cache.payload.ratio * 100) === value) return;
+    try { await call("set_distribution_ratio", [value / 100]); setTick((x) => x + 1); } catch (e) { await showError(e); }
+  };
 
   useEffect(() => { if (ganttRef.current && prefs) ganttRef.current.setArrows(prefs.arrows); }, [prefs && prefs.arrows]);
   useEffect(() => { if (ganttRef.current) ganttRef.current.setFocusTeams(focusTeams); }, [focusTeams]);
@@ -194,12 +287,14 @@ export function GanttTab() {
   // ショートカット: A 全体表示、F 選択中のタスクにズーム、Esc 選択を外す
   useEffect(() => {
     const onKey = (e) => {
-      if (state.dialog || e.ctrlKey || e.metaKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      if (state.dialog || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
       const g = ganttRef.current;
       if (!g || !g.model) return;
+      if ((e.ctrlKey || e.metaKey) && (e.key === "a" || e.key === "A")) { e.preventDefault(); g.selectAll(); return; } // すべてのタスクを選ぶ
+      if (e.ctrlKey || e.metaKey) return;
       if (e.key === "a" || e.key === "A") g.fit();
       else if (e.key === "f" || e.key === "F") g.zoomToSelection();
-      else if (e.key === "Escape") g.select(-1);
+      else if (e.key === "Escape") g.setSelection([]);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -257,6 +352,17 @@ export function GanttTab() {
         <fieldset class="gpanel"><legend>${tr("依存の矢印")}</legend>
           ${prefs && sel("arrows", prefs.arrows, [["none", tr("表示しない")], ["selected", tr("選択中のみ")], ["all", tr("すべて")]])}
         </fieldset>
+        <fieldset class="gpanel placement"><legend>${tr("配置")}</legend>
+          <span class="end-label">${tr("最速")}</span>
+          <input type="range" class="ratio-slider" min="0" max="100" value=${ratio == null ? 70 : ratio} disabled=${!ready}
+            onInput=${(e) => setRatio(Number(e.target.value))}
+            onChange=${(e) => { const v = Number(e.target.value); clearTimeout(ratioTimer.current); ratioTimer.current = setTimeout(() => commitRatio(v), 400); }} />
+          <span class="end-label">${tr("ギリギリ")}</span>
+          <input type="number" class="ratio-number" min="0" max="100" value=${ratio == null ? "" : ratio} disabled=${!ready}
+            onInput=${(e) => setRatio(e.target.value === "" ? null : Number(e.target.value))}
+            onBlur=${(e) => { const v = Math.min(100, Math.max(0, Number(e.target.value))); setRatio(v); commitRatio(v); }}
+            onKeyDown=${(e) => { if (e.key === "Enter") e.target.blur(); }} />%
+        </fieldset>
         <fieldset class="gpanel"><legend>${tr("表示")}</legend>
           <button class="btn small" onClick=${() => g && g.fit()}>${tr("全体")}</button>
           <button class="btn small" onClick=${() => zoom(3)}>${tr("月単位")}</button>
@@ -284,9 +390,9 @@ export function GanttTab() {
     <div class="gmain">
       <div class="gwrap section" ref=${host}></div>
       ${message ? html`<div class="gmsg">${message}</div>` : null}
-      <${Side} gantt=${g} info=${info} summary=${view && view.summary} focusTeams=${focusTeams} setFocusTeams=${setFocusTeams}
-        onSelectTask=${(i) => g.select(i, { reveal: true })} onClear=${() => g.select(-1)} />
+      <${Side} gantt=${g} selected=${selected} focusTeams=${focusTeams} setFocusTeams=${setFocusTeams}
+        onSelectTask=${(i) => g.setSelection([i], { reveal: true })} onClear=${() => g.setSelection([])} />
     </div>
-    <div class="gstatus">${ready ? view.summary + (filtered ? tr("絞り込みで{shown}件を表示しています。", { shown: shown.tasks }) : "") : ""}</div>
+    <div class="gstatus">${ready ? view.summary + note + (filtered ? tr("絞り込みで{shown}件を表示しています。", { shown: shown.tasks }) : "") : ""}</div>
   </div>`;
 }

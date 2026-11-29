@@ -114,7 +114,7 @@ export async function newProject() {
   if (!(await confirmDiscard())) return;
   try {
     setApp(await call("new_project", [true]));
-    update({ tab: 0, selectedJobId: null, selectedDep: null, selectedTask: null });
+    update({ tab: 0, selectedJobId: null, selectedDep: null, selectedTasks: [] });
   } catch (e) { await showError(e); }
 }
 
@@ -128,7 +128,7 @@ export async function openProject(droppedPath) {
   if (!path) return;
   try {
     setApp(await call("open_project", [path, true]));
-    update({ tab: 0, selectedJobId: null, selectedDep: null, selectedTask: null });
+    update({ tab: 0, selectedJobId: null, selectedDep: null, selectedTasks: [] });
     requestScheduleSoon();
   } catch (e) { await showError(e); }
 }
@@ -175,7 +175,7 @@ export async function quit() {
 // 進める（各タブは dataRevision が変わったら読み直す）。
 export function currentUiState() {
   return {
-    tab: state.tab, jobs: { selected: state.selectedJobId, dep: state.selectedDep }, gantt: { selected: state.selectedTask },
+    tab: state.tab, jobs: { selected: state.selectedJobId, dep: state.selectedDep }, gantt: { selected: state.selectedTasks },
   };
 }
 
@@ -189,7 +189,7 @@ async function history(name) {
     const ui = r.ui_state;
     if (ui && Number.isInteger(ui.tab) && ui.tab >= 0 && ui.tab < TAB_COUNT) update({ tab: ui.tab });
     if (ui && ui.jobs) update({ selectedJobId: ui.jobs.selected, selectedDep: ui.jobs.dep });
-    if (ui && ui.gantt) update({ selectedTask: ui.gantt.selected });
+    if (ui && ui.gantt) update({ selectedTasks: ui.gantt.selected || [] });
     update({ dataRevision: (state.dataRevision || 0) + 1 });
     requestScheduleSoon();
   } catch (e) { await showError(e); }

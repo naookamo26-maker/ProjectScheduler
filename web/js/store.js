@@ -5,7 +5,7 @@ export const state = {
   app: null,          // app_state の結果（project / schedule / plan_band / version / language）
   tab: 0,             // アクティブなタブ
   selectedJobId: null, // ジョブ作成タブで選んでいるジョブ（Undo で戻す UI 状態）
-  selectedTask: null,  // ガントチャートタブで選んでいるタスク [ジョブのキー, タスクのキー]（Undo で戻す UI 状態）
+  selectedTasks: [],   // ガントチャートタブで選んでいるタスク [[ジョブのキー, タスクのキー], …]（Undo で戻す UI 状態）
   selectedDep: null,   // 同・依存先ジョブの欄で選んでいる行 {kind: "link"|"pair", id}
   dataRevision: 0,    // Undo などでプロジェクトの内容が変わるたびに進む（各タブが読み直す合図）
   dialog: null,       // 表示中のダイアログ（ui.js の DialogHost）

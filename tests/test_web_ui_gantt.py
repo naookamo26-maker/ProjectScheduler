@@ -62,18 +62,19 @@ def test_the_chart_shows_the_summary_the_legend_and_the_status_line(page, ids):
     assert color.startswith("#")
 
 
-def test_clicking_a_job_name_selects_its_first_task_and_shows_the_details(page, ids):
+def test_clicking_a_job_name_selects_all_its_tasks_and_a_bar_shows_the_details(page, ids):
     open_gantt(page)
     box = page.locator(".gscroll").bounding_box()
-    page.mouse.click(box["x"] + 60, box["y"] + 58 + 14)  # 1行目のジョブ名
+    page.mouse.click(box["x"] + 60, box["y"] + 58 + 14)  # 1行目のジョブ名 → そのジョブの全タスク
+    page.wait_for_selector(".gside h3:has-text('選択中の3件のタスク')")
+    page.click(".gside .link:has-text('設計')")  # 一覧のタスクを押すと、そのタスクだけを選ぶ
     page.wait_for_selector(".gside .task-title")
     assert page.inner_text(".gside .sub") == "ジョブ1" and page.inner_text(".gside .task-title") == "設計"
     side = page.inner_text(".gside")
     assert "チーム1" in side and "3日間" in side and "M2" in side
-    # 前後のタスク（同じワークフローの中の依存は、ジョブをまたがないので出ない）
     page.click(".gside button:has-text('選択を外す')")
     page.wait_for_selector(".gside .task-title", state="detached")
-    page.mouse.click(box["x"] + 60, box["y"] + 58 + 14)
+    page.evaluate("window.__ps.gantt.select(0)")
     page.keyboard.press("Escape")
     page.wait_for_selector(".gside .task-title", state="detached")
 
@@ -230,7 +231,7 @@ def test_the_selected_task_comes_back_with_undo(page, ids, app, monkeypatch):
     page.evaluate("""async () => {
       await fetch("/api/call", {method: "POST", headers: {"Content-Type": "application/json",
         "X-Api-Token": document.querySelector('meta[name=api-token]').content},
-        body: JSON.stringify({name: "rename", args: ["変更後"], ui_state: {tab: 3, gantt: {selected: window.__ps.state.selectedTask}}})});
+        body: JSON.stringify({name: "rename", args: ["変更後"], ui_state: {tab: 3, gantt: {selected: window.__ps.state.selectedTasks}}})});
     }""")
     page.wait_for_function("document.title.includes('*')")
     page.evaluate("window.__ps.gantt.select(-1)")
@@ -251,3 +252,182 @@ def test_a_large_sample_is_shown(browser, app):
     page.wait_for_selector(".tab:not([disabled])", timeout=20000)
     open_gantt(page)
     assert page.evaluate("window.__ps.gantt.model.n") == 340 and "340件" in page.inner_text(".gstatus")
+
+
+# -- 編集（選択・ドラッグ・配置） ---------------------------------------------------------------------
+
+
+def bar(page, job, task):
+    """バーの番号と位置（ページの座標）。見えるようにスクロールしてから返す。"""
+    return page.evaluate("""([job, task]) => { const g = window.__ps.gantt, m = g.model;
+      for (let i = 0; i < m.n; i++) if (m.data.jobs[m.J[i]].name === job && m.data.names[m.data.tasks.n[i]] === task) {
+        g.setSelection([i], {reveal: true}); const r = g.barRect(i); const b = document.querySelector('.gscroll').getBoundingClientRect();
+        return {i, x1: b.left + r.x1, x2: b.left + r.x2, y: b.top + r.y + r.h / 2};
+      } return null; }""", [job, task])
+
+
+def drag(page, x0, y0, x1, y1, key="Shift", steps=6):
+    page.keyboard.down(key)
+    page.mouse.move(x0, y0)
+    page.mouse.down()
+    page.mouse.move(x1, y1, steps=steps)
+    page.mouse.up()
+    page.keyboard.up(key)
+
+
+def pin(app, ids, job, task):
+    return next(t for t in app.api.call("job_tasks", [ids[job]])["result"]["tasks"] if t["id"] == ids[task])["start_pin_date"]
+
+
+def test_shift_drag_moves_the_bar_by_working_days_with_a_preview_and_one_undo(page, ids, app):
+    open_gantt(page)
+    page.click("button:has-text('日単位')")
+    b = bar(page, "ジョブ1", "設計")
+    start = page.evaluate(f"window.__ps.gantt.model.S[{b['i']}]")
+    x = (b["x1"] + b["x2"]) / 2
+    page.keyboard.down("Shift")
+    page.mouse.move(x, b["y"]); page.mouse.down(); page.mouse.move(x + 34 * 3, b["y"], steps=6)
+    assert "→" in page.inner_text(".gtip") and "営業日" in page.inner_text(".gtip")  # 行き先と営業日数の案内
+    page.mouse.up(); page.keyboard.up("Shift")
+    page.wait_for_function("document.title.includes('*')")
+    page.wait_for_function(f"window.__ps.gantt.model.S[{b['i']}] !== {start}")
+    assert pin(app, ids, "j1", "a1") is not None
+    assert page.inner_text(".gstatus").startswith("7件のタスクを生成しました。")
+    menu(page, "編集", "元に戻す")
+    page.wait_for_function(f"window.__ps.gantt.model.S[{b['i']}] === {start}")
+    assert pin(app, ids, "j1", "a1") is None
+
+
+def test_dragging_without_the_modifier_does_not_move_the_bar(page, ids, app):
+    open_gantt(page)
+    page.click("button:has-text('日単位')")
+    b = bar(page, "ジョブ1", "設計")
+    x = (b["x1"] + b["x2"]) / 2
+    page.mouse.move(x, b["y"]); page.mouse.down(); page.mouse.move(x + 100, b["y"], steps=6); page.mouse.up()
+    page.wait_for_timeout(300)
+    assert pin(app, ids, "j1", "a1") is None and not page.evaluate("document.title.includes('*')")
+
+
+def test_dragging_the_right_edge_changes_the_working_days_and_esc_cancels(page, ids, app):
+    open_gantt(page)
+    page.click("button:has-text('日単位')")
+    b = bar(page, "ジョブ1", "設計")
+    page.keyboard.down("Shift")
+    page.mouse.move(b["x2"] - 2, b["y"]); page.mouse.down(); page.mouse.move(b["x2"] + 34 * 2, b["y"], steps=6)
+    assert "営業日" in page.inner_text(".gtip")
+    page.keyboard.press("Escape")  # 取りやめる
+    page.mouse.up(); page.keyboard.up("Shift")
+    page.wait_for_timeout(300)
+    assert not page.evaluate("document.title.includes('*')")
+    drag(page, b["x2"] - 2, b["y"], b["x2"] + 34 * 2, b["y"])
+    page.wait_for_function("document.title.includes('*')")
+    page.wait_for_function(f"window.__ps.gantt.model.E[{b['i']}] - window.__ps.gantt.model.S[{b['i']}] >= 5")
+    task = next(t for t in app.api.call("job_tasks", [ids["j1"]])["result"]["tasks"] if t["id"] == ids["a1"])
+    assert task["override_days"] == 5  # 3営業日 + 2
+
+
+def test_started_tasks_cannot_be_dragged_and_say_why(page, ids, app):
+    app.api.call("set_task_override", [ids["j1"], ids["a1"], {"status": "in_progress"}])
+    page.reload()
+    page.wait_for_selector(".tab:not([disabled])")
+    open_gantt(page)
+    page.click("button:has-text('日単位')")
+    b = bar(page, "ジョブ1", "設計")
+    x = (b["x1"] + b["x2"]) / 2
+    page.keyboard.down("Shift")
+    page.mouse.move(x, b["y"]); page.mouse.down(); page.mouse.move(x + 100, b["y"], steps=6)
+    assert "動かせません" in page.inner_text(".gtip")
+    page.mouse.up(); page.keyboard.up("Shift")
+    page.wait_for_timeout(300)
+    assert pin(app, ids, "j1", "a1") is None
+
+
+def test_ctrl_click_toggles_and_a_range_drag_selects_and_ctrl_a_selects_all(page, ids):
+    open_gantt(page)
+    page.click("button:has-text('週単位')")
+    a = bar(page, "ジョブ1", "設計")
+    page.evaluate("window.__ps.gantt.setSelection([])")
+    page.mouse.click((a["x1"] + a["x2"]) / 2, a["y"])
+    page.wait_for_selector(".gside .task-title")
+    other = bar(page, "ジョブ2", "設計")
+    page.evaluate("window.__ps.gantt.setSelection([%d])" % a["i"])
+    page.keyboard.down("Control")
+    page.mouse.click((other["x1"] + other["x2"]) / 2, other["y"])
+    page.keyboard.up("Control")
+    page.wait_for_selector(".gside h3:has-text('選択中の2件のタスク')")
+    page.keyboard.down("Control")  # もう一度 Ctrl＋クリックで外す
+    page.mouse.click((other["x1"] + other["x2"]) / 2, other["y"])
+    page.keyboard.up("Control")
+    page.wait_for_selector(".gside .task-title")
+    # 何も無い所からのドラッグで範囲選択
+    box = page.locator(".gscroll").bounding_box()
+    page.evaluate("window.__ps.gantt.setSelection([])")
+    page.mouse.move(box["x"] + 240, box["y"] + 70)
+    page.mouse.down(); page.mouse.move(box["x"] + box["width"] - 30, box["y"] + 200, steps=8); page.mouse.up()
+    page.wait_for_function("window.__ps.gantt.selected.length > 1")
+    page.keyboard.press("Escape")
+    page.wait_for_function("window.__ps.gantt.selected.length === 0")
+    page.keyboard.press("Control+a")
+    page.wait_for_function("window.__ps.gantt.selected.length === 7")
+
+
+def test_moving_several_selected_bars_is_one_undo_and_other_moved_bars_are_noted(page, ids, app):
+    open_gantt(page)
+    page.click("button:has-text('日単位')")
+    b = bar(page, "ジョブ1", "設計")
+    page.evaluate("window.__ps.gantt.setSelection([...new Set([%d, ...window.__ps.gantt.model.byJob[window.__ps.gantt.model.J[%d]]])])" % (b["i"], b["i"]))
+    x = (b["x1"] + b["x2"]) / 2
+    page.keyboard.down("Shift")
+    page.mouse.move(x, b["y"]); page.mouse.down(); page.mouse.move(x + 34 * 2, b["y"], steps=6)
+    assert "3件を" in page.inner_text(".gtip")
+    page.mouse.up(); page.keyboard.up("Shift")
+    page.wait_for_function("document.title.includes('*')")
+    assert app.api.call("app_state")["result"]["project"]["undo_label"] == "ガントで3件のタスクを移動"
+    menu(page, "編集", "元に戻す")
+    page.wait_for_function("!document.title.includes('*')")
+
+
+def test_the_placement_slider_commits_once_and_is_undoable(page, ids, app):
+    open_gantt(page)
+    page.fill(".ratio-number", "20")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.title.includes('*')")
+    assert app.api.call("gantt_view")["result"].get("state") in ("fresh", "pending", "stale")
+    assert app.api.call("app_state")["result"]["project"]["undo_label"] == "配置を変更"
+    page.wait_for_function("window.__ps.gantt.model && document.querySelector('.ratio-number').value === '20'")
+    menu(page, "編集", "元に戻す")
+    page.wait_for_function("document.querySelector('.ratio-number').value === '70'")
+
+
+def test_the_drag_preview_uses_the_team_holidays_so_it_matches_the_saved_position(page, ids, app):
+    """回帰テスト: プレビューが全体の休業日だけを見ていたため、チーム別の休業日があると、影の行き先と
+    保存後の位置が数日ずれていた。"""
+    open_gantt(page)
+    b0 = bar(page, "ジョブ1", "設計")
+    first = page.evaluate(f"window.__ps.gantt.model.S[{b0['i']}]")
+    origin = page.evaluate("window.__ps.gantt.model.data.origin")
+    from datetime import date, timedelta
+    day = date.fromisoformat(origin) + timedelta(days=first + 2)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    # 開始の少し後を、チーム1（設計のチーム）だけの休業日にする
+    on_db(app, lambda d: d.add_holiday(day.isoformat(), ids["t1"], "テスト"))
+    page.reload()
+    page.wait_for_selector(".tab:not([disabled])")
+    open_gantt(page)
+    page.click("button:has-text('日単位')")
+    b = bar(page, "ジョブ1", "設計")
+    x = (b["x1"] + b["x2"]) / 2
+    page.keyboard.down("Shift")
+    page.mouse.move(x, b["y"]); page.mouse.down(); page.mouse.move(x + 34 * 5, b["y"], steps=6)
+    tip = page.inner_text(".gtip")
+    page.mouse.up(); page.keyboard.up("Shift")
+    target = tip.split("→")[1].split("(")[0].strip()  # 「MM/DD」
+    page.wait_for_function("document.title.includes('*')")
+    pinned = None
+    for _ in range(50):
+        pinned = pin(app, ids, "j1", "a1")
+        if pinned:
+            break
+        page.wait_for_timeout(100)
+    assert pinned[5:].replace("-", "/") == target

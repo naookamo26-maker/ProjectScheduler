@@ -2,10 +2,13 @@
 // Preact には依存しない。タスクは列ごとの配列で受け取り、見えている行・期間だけを描く
 // （16230タスクでも1回の描画は数ミリ秒）。
 //
-//   const g = createGantt(host, { onSelect })
+//   const g = createGantt(host, { onSelect, onMove, onResize, onBodyPressed, getModifier })
 //   g.load(payload)            // webapp/gantt.py の gantt_view の payload
 //   g.setRows([ジョブの番号…]) // 表示するジョブと、その並び
-//   g.select(i) / g.fit() / g.setZoom(px/日) / g.setArrows("none"|"selected"|"all")
+//   g.select(i) / g.setSelection([i…]) / g.fit() / g.setZoom(px/日) / g.setArrows("none"|"selected"|"all")
+//
+// 編集は、この部品が決めた結果（動かす営業日数・新しい終了日）を onMove / onResize で知らせるだけで、
+// 書き込みは呼び出し側（webapp/gantt.py の gantt_move / gantt_resize）が行う。
 //
 // 色は CSS 変数（style.css の --g-*）から読む。ライト／ダークの切り替えで読み直す。
 import { tr } from "./i18n.js";
@@ -16,8 +19,11 @@ const LANE = 22, BAR = 16, PAD = 5;
 const DAY = 86400000;
 const FONT = "'Segoe UI', 'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP', sans-serif";
 const MIN_PPD = 0.15, MAX_PPD = 60;
+const EMPTY = new Set();
 
-export function createGantt(host, { onSelect = () => {} } = {}) {
+export function createGantt(host, {
+  onSelect = () => {}, onMove = () => {}, onResize = () => {}, onBodyPressed = () => {}, getModifier = () => "shift",
+} = {}) {
   host.innerHTML = '<div class="gscroll"><div class="gspacer"></div></div><canvas class="gcanvas"></canvas><div class="gtip" hidden></div>';
   const sc = host.querySelector(".gscroll");
   const spacer = host.querySelector(".gspacer");
@@ -30,7 +36,8 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
   let cw = 0, ch = 0, dpr = 1;
   const view = {
     d0: 0, d1: 0, ppd: 3, rows: [], rowTop: new Float64Array(1), jobRow: null, contentH: 0,
-    sel: -1, hover: -1, arrows: "selected", focusTeams: new Set(), pan: null,
+    selection: new Set(), primary: -1, hover: -1, arrows: "selected", focusTeams: new Set(), pan: null,
+    drag: null, band: null, highlight: new Set(), modDown: false,
   };
   let raf = 0;
   const textCache = new Map();
@@ -65,6 +72,7 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
       M: Int16Array.from(t.m), V: Int8Array.from(t.v),
       byJob: Array.from({ length: data.jobs.length }, () => []),
       lane: new Int16Array(n), keyIndex: new Map(), holidays: new Set(data.holidays),
+      teamHolidays: new Map(Object.entries(data.team_holidays || {}).map(([k, v]) => [Number(k), new Set(v)])),
     };
     for (let i = 0; i < n; i++) g.byJob[g.J[i]].push(i);
     for (let i = 0; i < n; i++) g.keyIndex.set(`${data.jobs[g.J[i]].key}|${t.k[i]}`, i);
@@ -90,7 +98,7 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
     }
     G = g;
     textCache.clear();
-    view.sel = -1; view.hover = -1;
+    view.selection = new Set(); view.primary = -1; view.hover = -1; view.drag = null; view.band = null;
     resizeSpacer();
   }
 
@@ -121,7 +129,8 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
     rows.forEach((j, r) => { view.rowTop[r] = y; view.jobRow[j] = r; y += G.jobLanes[j] * LANE + PAD * 2; });
     view.rowTop[rows.length] = y;
     view.contentH = y;
-    if (view.sel >= 0 && !G.vis[view.sel]) view.sel = -1;
+    for (const i of [...view.selection]) if (!G.vis[i]) view.selection.delete(i);
+    if (!view.selection.has(view.primary)) view.primary = view.selection.size ? [...view.selection][0] : -1;
     resizeSpacer();
     schedule();
   }
@@ -169,13 +178,13 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
 
     const r0 = Math.max(0, rowAt(sy)); const yTop = (r) => HEAD_H + view.rowTop[r] - sy;
     let r1 = r0; while (r1 < view.rows.length && yTop(r1) < H) r1++;
-    const selJob = view.sel >= 0 ? G.J[view.sel] : -1;
+    const selJobs = new Set([...view.selection].map((i) => G.J[i]));
 
     // 本体（日付の帯とジョブ名の列の内側）
     ctx.save(); ctx.beginPath(); ctx.rect(NAME_W, HEAD_H, W - NAME_W, H - HEAD_H); ctx.clip();
     for (let r = r0; r < r1; r++) {
       const h = view.rowTop[r + 1] - view.rowTop[r];
-      if (view.rows[r] === selJob) { ctx.fillStyle = C.rowSel; ctx.fillRect(NAME_W, yTop(r), W, h); }
+      if (selJobs.has(view.rows[r])) { ctx.fillStyle = C.rowSel; ctx.fillRect(NAME_W, yTop(r), W, h); }
       else if (r % 2) { ctx.fillStyle = C.rowAlt; ctx.fillRect(NAME_W, yTop(r), W, h); }
     }
     if (ppd >= 5) { // 土日・祝日（日が見分けられる大きさのときだけ）
@@ -208,11 +217,34 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
         if (G.O[i] > 0 || G.V[i]) { ctx.strokeStyle = C.danger; ctx.lineWidth = 1.8; } // 締切超過・固定日の矛盾は赤く太い枠
         else { ctx.strokeStyle = "rgba(0,0,0,.22)"; ctx.lineWidth = 1; }
         ctx.stroke();
-        if (G.ST[i] === 1) { ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillRect(x1, y, 3, BAR); }
-        if (G.P[i]) { ctx.fillStyle = C.barText; ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x1 + 6, y); ctx.lineTo(x1, y + 6); ctx.fill(); }
+        // 状態（進行中・完了）は、バーの右端の灰色の区画に白い記号。小さいバーでは細い帯だけ
+        let textRight = x1 + w;
+        if (G.ST[i] > 0 && w >= 6 && BAR >= 6) {
+          const wide = w >= 32 && BAR >= 10; const bw = wide ? 16 : 4;
+          ctx.fillStyle = "#6e6e6e"; ctx.fillRect(x1 + w - bw, y, bw, BAR); textRight -= bw;
+          if (wide) {
+            ctx.fillStyle = "#fff"; ctx.font = `600 10px ${FONT}`; ctx.textAlign = "center";
+            ctx.fillText(G.ST[i] === 2 ? "✔" : "▶", x1 + w - bw / 2, y + BAR / 2 + 0.5);
+            ctx.textAlign = "left"; ctx.font = `11.5px ${FONT}`;
+          }
+        }
+        // 開始日を固定したタスクは、左上に小さなピン（赤い丸の頭と針）。小さいバーは左端の赤い帯
+        let textLeft = x1 + 5;
+        if (G.P[i]) {
+          if (w >= 12 && BAR >= 12) {
+            ctx.fillStyle = "#d1453b"; ctx.strokeStyle = "#d1453b"; ctx.lineWidth = 1;
+            ctx.beginPath(); ctx.arc(x1 + 5, y + 4.5, 2.6, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(x1 + 5, y + 6); ctx.lineTo(x1 + 5, y + 10); ctx.stroke();
+            textLeft = x1 + 11;
+          } else if (w >= 6) { ctx.fillStyle = "#d1453b"; ctx.fillRect(x1, y, 3, BAR); }
+        }
         if (w > 26) {
-          const s = fitText(names[nameCol[i]], w - 8);
-          if (s) { ctx.fillStyle = C.barText; ctx.fillText(s, Math.max(x1, NAME_W) + 5 + (G.ST[i] === 1 ? 2 : 0), y + BAR / 2 + 0.5); }
+          const s = fitText(names[nameCol[i]], textRight - Math.max(textLeft, NAME_W + 5) - 4);
+          if (s) { ctx.fillStyle = C.barText; ctx.fillText(s, Math.max(textLeft, NAME_W + 5), y + BAR / 2 + 0.5); }
+        }
+        if (view.highlight.has(i)) { // 編集で動いたタスク（編集したもの以外）の黄色の内枠
+          ctx.strokeStyle = "#f5c400"; ctx.lineWidth = 2; ctx.globalAlpha = 1;
+          ctx.beginPath(); ctx.roundRect(x1 + 1.5, y + 1.5, Math.max(1, w - 3), BAR - 3, 2); ctx.stroke();
         }
       }
     }
@@ -231,8 +263,14 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
     }
 
     drawArrows(X, yTop);
-    if (view.sel >= 0 && view.jobRow[G.J[view.sel]] >= 0) outline(view.sel, C.accent, 2.5, X, yTop);
-    if (view.hover >= 0 && view.hover !== view.sel) outline(view.hover, C.muted, 1.2, X, yTop);
+    for (const i of view.selection) outline(i, C.accent, 2.5, X, yTop);
+    if (view.hover >= 0 && !view.selection.has(view.hover)) outline(view.hover, C.muted, 1.2, X, yTop);
+    drawDrag(X, yTop);
+    if (view.band) { // 範囲選択の四角
+      const b = view.band; ctx.fillStyle = C.rowSel; ctx.strokeStyle = C.accent; ctx.lineWidth = 1;
+      const x = Math.min(b.x0, b.x1); const y = Math.min(b.y0, b.y1); const w = Math.abs(b.x1 - b.x0); const h = Math.abs(b.y1 - b.y0);
+      ctx.fillRect(x, y, w, h); ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+    }
     ctx.restore();
 
     drawHeader(W, X, vd0, vd1);
@@ -284,11 +322,13 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
     if (view.arrows === "all") {
       for (let k = 0; k < ed.length; k += 3) {
         const a = ed[k]; const b = ed[k + 1];
-        draw(a, b, ed[k + 2] === 1, a === view.sel || b === view.sel);
+        draw(a, b, ed[k + 2] === 1, view.selection.has(a) || view.selection.has(b));
       }
-    } else if (view.sel >= 0) {
-      for (const [p, v] of G.preds[view.sel]) draw(p, view.sel, v === 1, true);
-      for (const [s, v] of G.succs[view.sel]) draw(view.sel, s, v === 1, true);
+    } else {
+      for (const i of view.selection) {
+        for (const [p, v] of G.preds[i]) draw(p, i, v === 1, true);
+        for (const [s, v] of G.succs[i]) draw(i, s, v === 1, true);
+      }
     }
   }
 
@@ -339,10 +379,10 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
     const { jobs, workflows } = G.data;
     ctx.save(); ctx.beginPath(); ctx.rect(0, HEAD_H, NAME_W, H - HEAD_H); ctx.clip();
     ctx.fillStyle = C.surface; ctx.fillRect(0, HEAD_H, NAME_W, H);
-    const selJob = view.sel >= 0 ? G.J[view.sel] : -1;
+    const selJobs = new Set([...view.selection].map((i) => G.J[i]));
     for (let r = r0; r < r1; r++) {
       const j = view.rows[r]; const y = yTop(r); const h = view.rowTop[r + 1] - view.rowTop[r];
-      if (j === selJob) { ctx.fillStyle = C.rowSel; ctx.fillRect(0, y, NAME_W, h); }
+      if (selJobs.has(j)) { ctx.fillStyle = C.rowSel; ctx.fillRect(0, y, NAME_W, h); }
       else if (r % 2) { ctx.fillStyle = C.rowAlt; ctx.fillRect(0, y, NAME_W, h); }
       ctx.fillStyle = workflows[jobs[j].wf].color; ctx.fillRect(0, y + 1, 4, h - 2); // ワークフローの色
       const cy = y + Math.min(h, LANE + PAD * 2) / 2;
@@ -352,7 +392,7 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
         const s = `+${G.jobLate[j]}`; const tw = ctx.measureText(s).width;
         ctx.fillStyle = C.danger; ctx.fillText(s, right - tw, cy); right -= tw + 6;
       }
-      ctx.font = `${j === selJob ? "700" : "600"} 12px ${FONT}`;
+      ctx.font = `${selJobs.has(j) ? "700" : "600"} 12px ${FONT}`;
       ctx.fillStyle = C.text; ctx.fillText(fitText(jobs[j].name, right - 14), 12, cy);
     }
     ctx.restore();
@@ -388,20 +428,33 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
     return text;
   }
 
-  function showTip(i, px, py) {
-    tip.textContent = tooltipText(i);
-    tip.hidden = false;
+  function placeTip(px, py) {
     const r = sc.getBoundingClientRect(); const tw = tip.offsetWidth; const th = tip.offsetHeight;
     tip.style.left = `${Math.min(px + 14, r.width - tw - 8)}px`;
     tip.style.top = `${py + 18 + th > r.height ? py - th - 10 : py + 18}px`;
   }
 
+  function showTip(i, px, py) {
+    tip.textContent = tooltipText(i);
+    if (G.ST[i] > 0 && modifierDown(lastEvent)) tip.textContent += `\n${tr("進行中・完了のタスクは動かせません（状態を未着手に戻すと動かせます）")}`;
+    tip.hidden = false;
+    placeTip(px, py);
+  }
+
   // ---- 選択・ズーム --------------------------------------------------------------------------
-  function select(i, { reveal = false, notify = true } = {}) {
-    view.sel = i;
-    if (reveal && i >= 0) revealTask(i);
-    if (notify) onSelect(i);
+  function setSelection(list, { reveal = false, notify = true } = {}) {
+    view.selection = new Set(list.filter((i) => i >= 0 && G && G.vis[i]));
+    if (!view.selection.has(view.primary)) view.primary = view.selection.size ? [...view.selection][0] : -1;
+    if (reveal && view.primary >= 0) revealTask(view.primary);
+    if (notify) onSelect([...view.selection]);
     schedule();
+  }
+  const select = (i, opts) => setSelection(i >= 0 ? [i] : [], opts);
+
+  function toggleSelect(i) {
+    const next = new Set(view.selection);
+    if (next.has(i)) next.delete(i); else { next.add(i); view.primary = i; }
+    setSelection([...next]);
   }
 
   function revealTask(i) {
@@ -415,8 +468,8 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
 
   // 基準（その位置の日付が動かない点）は、指定が無ければ選択中のタスクの左端、無ければ見えている左端
   function defaultAnchor() {
-    if (view.sel >= 0) {
-      const x = NAME_W + (G.S[view.sel] - view.d0) * view.ppd - sc.scrollLeft;
+    if (view.primary >= 0) {
+      const x = NAME_W + (G.S[view.primary] - view.d0) * view.ppd - sc.scrollLeft;
       if (x >= NAME_W && x < cw) return x;
     }
     return NAME_W + 8;
@@ -440,8 +493,8 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
   }
 
   function zoomToSelection() {
-    if (view.sel < 0) return;
-    const i = view.sel; const span = Math.max(1, G.E[i] - G.S[i]);
+    if (view.primary < 0) return;
+    const i = view.primary; const span = Math.max(1, G.E[i] - G.S[i]);
     setZoom(Math.min(34, (cw - NAME_W) / (span * 4)));
     revealTask(i);
     sc.scrollLeft = NAME_W + (G.S[i] - view.d0) * view.ppd - NAME_W - (cw - NAME_W) / 3;
@@ -451,42 +504,182 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
     if (G) { sc.scrollLeft = NAME_W + (G.data.today - view.d0) * view.ppd - NAME_W - (cw - NAME_W) / 3; schedule(); }
   }
 
+  // ---- 営業日（ドラッグ中の見込み。そのチームの休業日・土日・祝日・全チーム共通の休業日を飛ばして数える）-----------
+  const isWork = (d, team) => !isOffDay(d) && !(G.teamHolidays.get(team) || EMPTY).has(d);
+  function snapWork(d, team) { while (!isWork(d, team)) d++; return d; }
+  function shiftWork(d, n, team) {
+    d = snapWork(d, team);
+    const step = n < 0 ? -1 : 1;
+    for (let k = Math.abs(n); k > 0;) { d += step; if (isWork(d, team)) k--; }
+    return d;
+  }
+  function diffWork(a, b, team) {
+    a = snapWork(a, team); b = snapWork(b, team);
+    let n = 0; const step = b >= a ? 1 : -1;
+    for (let d = a; d !== b; d += step) if (isWork(d + (step > 0 ? 1 : 0), team)) n += step;
+    return n;
+  }
+  function countWork(s, e, team) { let n = 0; for (let d = s; d < e; d++) if (isWork(d, team)) n++; return n; }
+  const mmdd = (d) => iso(d).slice(5).replace("-", "/");
+
+  // ---- ドラッグ（Shift／Alt を押しながら。移動と期間の伸縮） ---------------------------------------
+  function modifierDown(e) { return getModifier() === "alt" ? e.altKey : e.shiftKey; }
+
+  function dragPlan(px) {
+    const d = view.drag; const i = d.i;
+    const dd = Math.round((px - d.x0) / view.ppd);
+    if (d.mode === "move") {
+      const n = diffWork(G.S[i], G.S[i] + dd, G.T[i]); // 掴んだバーのチームの営業日で数える
+      return { n, text: movingText(n) };
+    }
+    const ne = Math.max(G.S[i] + 1, G.E[i] + dd);
+    const days = Math.max(1, countWork(G.S[i], ne, G.T[i]));
+    return { ne, days, text: tr("{days}営業日（{date} まで）", { days, date: mmdd(ne - 1) }) };
+  }
+
+  function movingText(n) {
+    const sign = n >= 0 ? `+${n}` : `${n}`;
+    const targets = d_movable();
+    const skipped = view.selection.size - targets.length;
+    const note = skipped ? `\n${tr("進行中・完了の{n}件は動かしません", { n: skipped })}` : "";
+    if (targets.length > 1) return tr("{n}件を {shift}営業日", { n: targets.length, shift: sign }) + note;
+    const i = targets[0];
+    return `${mmdd(G.S[i])} → ${mmdd(shiftWork(G.S[i], n, G.T[i]))} (${tr("{shift}営業日", { shift: sign })})${note}`;
+  }
+
+  // 動かせるタスク（選択中の、進行中・完了でないもの）
+  function d_movable() { return [...view.selection].filter((i) => G.ST[i] === 0); }
+
+  function drawDrag(X, yTop) {
+    const d = view.drag;
+    if (!d || !d.moved || d.blocked) return;
+    const plan = dragPlan(d.px);
+    ctx.setLineDash([4, 3]); ctx.lineWidth = 2; ctx.strokeStyle = C.accent;
+    const shadows = d.mode === "move" ? d_movable().map((i) => [i, shiftWork(G.S[i], plan.n, G.T[i])]) : [[d.i, G.S[d.i]]];
+    for (const [i, ns] of shadows) {
+      const y = barY(i, yTop); if (y == null) continue;
+      const len = d.mode === "move" ? G.E[i] - G.S[i] : plan.ne - G.S[i];
+      ctx.globalAlpha = 0.5; ctx.fillStyle = G.data.teams[G.T[i]].color;
+      ctx.beginPath(); ctx.roundRect(X(ns), y, Math.max(2, len * view.ppd - 1), BAR, 3); ctx.fill(); ctx.globalAlpha = 1;
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
   // ---- マウス・ホイール ----------------------------------------------------------------------
   const local = (e) => { const r = sc.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const nearEnd = (i, px) => { const x2 = NAME_W + (G.E[i] - view.d0) * view.ppd - sc.scrollLeft; return Math.abs(px - x2) <= 6 && x2 - (NAME_W + (G.S[i] - view.d0) * view.ppd - sc.scrollLeft) > 12; };
 
+  function cursorFor(h, e, px) {
+    if (!h || h.i === undefined) return "default";
+    if (!modifierDown(e)) return "pointer";
+    if (G.ST[h.i] > 0) return "not-allowed";
+    return nearEnd(h.i, px) ? "ew-resize" : "grab";
+  }
+
+  let lastEvent = { shiftKey: false, altKey: false };
   sc.addEventListener("mousemove", (e) => {
+    lastEvent = e;
     const [px, py] = local(e);
     if (view.pan) { sc.scrollLeft = view.pan.sl - (e.clientX - view.pan.x); sc.scrollTop = view.pan.st - (e.clientY - view.pan.y); return; }
+    if (view.drag) {
+      const d = view.drag; d.px = px;
+      if (!d.moved && Math.abs(px - d.x0) > 3) { // 押したまま少し動かした時点で始まる
+        d.moved = true;
+        if (!view.selection.has(d.i)) setSelection([d.i]);
+      }
+      if (d.moved) {
+        tip.textContent = d.blocked ? tr("進行中・完了のタスクは動かせません（状態を未着手に戻すと動かせます）") : dragPlan(px).text;
+        tip.hidden = false; placeTip(px, py); schedule();
+      }
+      return;
+    }
+    if (view.band) { view.band.x1 = px; view.band.y1 = py; schedule(); return; }
     if (!G || px > sc.clientWidth || py > sc.clientHeight) return;
     const h = hit(px, py);
     const i = h && h.i !== undefined ? h.i : -1;
-    sc.style.cursor = i < 0 ? "default" : "pointer";
+    sc.style.cursor = cursorFor(h, e, px);
     if (i !== view.hover) { view.hover = i; schedule(); }
     if (i >= 0) showTip(i, px, py); else tip.hidden = true;
   });
-  sc.addEventListener("mouseleave", () => { tip.hidden = true; if (view.hover >= 0) { view.hover = -1; schedule(); } });
+  sc.addEventListener("mouseleave", () => { if (!view.drag) tip.hidden = true; if (view.hover >= 0) { view.hover = -1; schedule(); } });
   sc.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || !G) return;
+    if (!G) return;
     const [px, py] = local(e);
     if (px > sc.clientWidth || py > sc.clientHeight) return; // スクロールバーの上
+    if (e.button === 1) { // 中ボタンで移動
+      view.pan = { x: e.clientX, y: e.clientY, sl: sc.scrollLeft, st: sc.scrollTop }; sc.classList.add("panning"); e.preventDefault(); return;
+    }
+    if (e.button !== 0) return;
+    onBodyPressed();
     const h = hit(px, py);
-    if (h && h.i !== undefined) select(h.i);
-    else if (px >= NAME_W && py >= HEAD_H) {
-      view.pan = { x: e.clientX, y: e.clientY, sl: sc.scrollLeft, st: sc.scrollTop };
-      sc.classList.add("panning");
-    } else if (px < NAME_W && py >= HEAD_H) { // ジョブ名: そのジョブの最初のタスクを選ぶ
+    if (h && h.i !== undefined) {
+      if (modifierDown(e)) { // 掴む（動かさずに離せば、選択に加える）
+        view.drag = { i: h.i, mode: G.ST[h.i] === 0 && nearEnd(h.i, px) ? "resize" : "move", x0: px, px, moved: false, blocked: G.ST[h.i] > 0 };
+        if (view.drag.mode === "resize" && view.selection.size > 1 && view.selection.has(h.i)) view.drag.mode = "resize";
+      } else if (e.ctrlKey || e.metaKey) toggleSelect(h.i);
+      else setSelection([h.i]);
+    } else if (px >= NAME_W && py >= HEAD_H) {
+      view.band = { x0: px, y0: py, x1: px, y1: py, ctrl: e.ctrlKey || e.metaKey };
+    } else if (px < NAME_W && py >= HEAD_H) { // ジョブ名: そのジョブの全タスク（Ctrl で追加。すべて選ばれていれば外す）
       const r = rowAt(py - HEAD_H + sc.scrollTop);
-      if (r >= 0 && G.byJob[view.rows[r]].length) select(G.byJob[view.rows[r]][0], { reveal: true });
+      if (r >= 0) {
+        const all = G.byJob[view.rows[r]].filter((i) => G.vis[i]);
+        if (e.ctrlKey || e.metaKey) {
+          const next = new Set(view.selection);
+          if (all.every((i) => next.has(i))) all.forEach((i) => next.delete(i)); else all.forEach((i) => next.add(i));
+          view.primary = all[0]; setSelection([...next]);
+        } else { view.primary = all[0]; setSelection(all, { reveal: true }); }
+      }
     }
     e.preventDefault();
   });
+
+  function selectBand(b) {
+    const x0 = Math.min(b.x0, b.x1); const x1 = Math.max(b.x0, b.x1); const y0 = Math.min(b.y0, b.y1); const y1 = Math.max(b.y0, b.y1);
+    const hits = [];
+    for (let r = 0; r < view.rows.length; r++) {
+      const top = HEAD_H + view.rowTop[r] - sc.scrollTop; const bottom = HEAD_H + view.rowTop[r + 1] - sc.scrollTop;
+      if (bottom < y0 || top > y1) continue;
+      for (const i of G.byJob[view.rows[r]]) {
+        if (!G.vis[i]) continue;
+        const by = barY(i, (rr) => HEAD_H + view.rowTop[rr] - sc.scrollTop); if (by == null) continue;
+        const bx1 = NAME_W + (G.S[i] - view.d0) * view.ppd - sc.scrollLeft; const bx2 = NAME_W + (G.E[i] - view.d0) * view.ppd - sc.scrollLeft;
+        if (bx2 >= x0 && bx1 <= x1 && by + BAR >= y0 && by <= y1) hits.push(i);
+      }
+    }
+    return b.ctrl ? [...new Set([...view.selection, ...hits])] : hits;
+  }
+
   const onUp = (e) => {
-    if (!view.pan) return;
-    const moved = Math.abs(e.clientX - view.pan.x) + Math.abs(e.clientY - view.pan.y) > 3;
-    view.pan = null; sc.classList.remove("panning");
-    if (!moved) select(-1); // 空いた所をクリックしたら、選択を外す
+    if (view.pan) { view.pan = null; sc.classList.remove("panning"); return; }
+    if (view.band) {
+      const b = view.band; view.band = null;
+      const moved = Math.abs(b.x1 - b.x0) + Math.abs(b.y1 - b.y0) > 4;
+      if (moved) setSelection(selectBand(b)); else if (!b.ctrl) setSelection([]); // 空いた所をクリックしたら、選択を外す
+      schedule(); return;
+    }
+    const d = view.drag;
+    if (!d) return;
+    view.drag = null; tip.hidden = true; schedule();
+    if (!d.moved) { // 動かさずに離した: 今の選択を外さずに、そのバーを選択に加える
+      if (!view.selection.has(d.i)) { const next = new Set(view.selection); next.add(d.i); view.primary = d.i; setSelection([...next]); }
+      return;
+    }
+    if (d.blocked) { view.blockedNotice = true; return; }
+    const plan = (() => { view.drag = d; const p = dragPlan(d.px); view.drag = null; return p; })();
+    if (d.mode === "move") {
+      const targets = d_movable();
+      if (plan.n !== 0 && targets.length) onMove({ indices: targets, n: plan.n, skipped: view.selection.size - targets.length });
+    } else if (plan.ne !== G.E[d.i]) onResize({ i: d.i, newEnd: iso(plan.ne) });
   };
   window.addEventListener("mouseup", onUp);
+
+  const onKeyDown = (e) => {
+    if (e.key === "Escape" && (view.drag || view.band)) { view.drag = null; view.band = null; tip.hidden = true; schedule(); e.stopPropagation(); }
+  };
+  window.addEventListener("keydown", onKeyDown, true);
+
   sc.addEventListener("wheel", (e) => {
     if (!e.ctrlKey || !G) return;
     e.preventDefault();
@@ -530,9 +723,18 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
   }
 
   return {
-    load, setRows, select, setZoom, fit, zoomToSelection, goToday, describe,
+    load, setRows, select, setZoom, countWork, shiftWork, fit, zoomToSelection, goToday, describe,
     get ppd() { return view.ppd; },
-    get selected() { return view.sel; },
+    get selected() { return [...view.selection]; },
+    get primary() { return view.primary; },
+    setSelection, toggleSelect, selectAll: () => { if (G) setSelection(view.rows.flatMap((j) => G.byJob[j].filter((i) => G.vis[i]))); },
+    setHighlight(set) { view.highlight = set; schedule(); },
+    // バーの位置（スクロール領域の左上からの px）。自動テスト用
+    barRect(i) {
+      const r = view.jobRow[G.J[i]]; if (r < 0 || !G.vis[i]) return null;
+      const x1 = NAME_W + (G.S[i] - view.d0) * view.ppd - sc.scrollLeft; const x2 = NAME_W + (G.E[i] - view.d0) * view.ppd - sc.scrollLeft;
+      return { x1, x2, y: HEAD_H + view.rowTop[r] - sc.scrollTop + PAD + (LANE - BAR) / 2 + G.lane[i] * LANE, h: BAR };
+    },
     get rows() { return view.rows; },
     get model() { return G; },
     indexOf: (jobKey, taskKey) => (G ? G.keyIndex.get(`${jobKey}|${taskKey}`) ?? -1 : -1),
@@ -545,7 +747,7 @@ export function createGantt(host, { onSelect = () => {} } = {}) {
     anchor: () => (G && view.rows.length ? { day: view.d0 + sc.scrollLeft / view.ppd, job: G.data.jobs[view.rows[Math.max(0, rowAt(sc.scrollTop))]].key } : null),
     destroy() {
       resizer.disconnect(); themeWatch.disconnect(); media.removeEventListener("change", recolor);
-      window.removeEventListener("mouseup", onUp); cancelAnimationFrame(raf);
+      window.removeEventListener("mouseup", onUp); window.removeEventListener("keydown", onKeyDown, true); cancelAnimationFrame(raf);
     },
   };
 }

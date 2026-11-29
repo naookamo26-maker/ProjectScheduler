@@ -14,13 +14,14 @@ docs/web_migration_plan.md P3）。
 
 from datetime import date
 
-from gui.gantt_edit import format_entity_id, parse_entity_id
+from gui.gantt_edit import WorkDayCalendar, format_entity_id, parse_entity_id
 from gui.gantt_row_order import GROUP_ALL, GROUPINGS, ORDER_START, ORDERS, sort_job_ids
 from i18n import tr
 from webapp.api import handler
 from webapp.session import ApiError
 
 _STATUS_CODE = {"in_progress": 1, "done": 2}
+_STARTED = ("in_progress", "done")  # 実績の日付で置く。動かさない
 
 
 def result_summary(result_df):
@@ -106,6 +107,9 @@ def build_payload(db, df, display):
             edges += [a, b, 1 if violated else 0]
 
     holidays = sorted({d.toordinal() - base for d in (display["common_holiday_dates"] | display["jp_holiday_dates"])})
+    # チーム別の休業日（ドラッグ中の見込みを、保存したあとの位置に近づけるため）。チームの番号 → 日の並び
+    team_holidays = {str(team_index[k]): sorted(d.toordinal() - base for d in days if -400 < d.toordinal() - base < 8000)
+                     for k, days in display["holidays_by_team"].items() if k in team_index and days}
     return {
         "project": project["project_name"], "origin": origin.isoformat(),
         "today": date.today().toordinal() - base,
@@ -114,8 +118,9 @@ def build_payload(db, df, display):
         "workflows": [{"key": k, "name": display["workflow_names"][k],
                        "color": display["workflow_colors"].get(k, "#999999")} for k in wf_keys],
         "milestones": [{"key": k, "name": n, "day": day(ts)} for k, n, ts in display["milestone_markers"]],
-        "holidays": [h for h in holidays if -400 < h < 8000],
+        "holidays": [h for h in holidays if -400 < h < 8000], "team_holidays": team_holidays,
         "jobs": jobs, "names": names, "tasks": cols, "edges": edges,
+        "ratio": project["distribution_ratio"], "confirmed": db.has_confirmation(),
     }
 
 
@@ -148,3 +153,99 @@ def gantt_view(api, known_revision=None, grouping=GROUP_ALL, order=ORDER_START, 
     else:
         result["payload"] = build_payload(db, df, display)
     return result
+
+
+# -- 編集（バーのドラッグ） -----------------------------------------------------------------------
+#
+# ガントの日程は計算結果なので、バーを直接書き換えるのではなく、タスク上書き（ジョブ作成タブの
+# 「タスク上書き」と同じもの）を書き換えて、計算し直す。1回の操作が1回の Undo で戻る。
+
+def _fresh(api):
+    """編集の前提になる、最新の日程の結果。無ければ（計算中・エラー）編集させない。"""
+    api.session.require_open()
+    api.worker.ensure_fresh()
+    if not api.worker.is_fresh():
+        raise ApiError(tr("計算中"))
+    return api.worker
+
+
+def _positions(df):
+    return {(j, k): (s.date(), e.date(), team) for j, k, s, e, team in zip(
+        df["Job_ID"], df["Task_ID"], df["Start_Date"], df["End_Date"], df["Team_ID"])}
+
+
+def _override_row(db, cache, job_id, task_id):
+    if job_id not in cache:
+        cache[job_id] = {r["workflow_task_id"]: r for r in db.list_job_tasks_with_overrides(job_id)}
+    return cache[job_id].get(task_id)
+
+
+def _adjusted(results):
+    return sum((1 if r["milestone_raised"] else 0) + len(r["milestone_cascaded"]) for r in results if r)
+
+
+@handler("gantt_move")
+def gantt_move(api, keys, n):
+    """keys（[[ジョブのキー, タスクのキー], …]）の各タスクの開始日を、そのチームの営業日で n 日ずらす
+    （休業日・土日・祝日を飛ばして数える）。書き込み先は開始固定日。確定済みのファイルでは、
+    開始固定日の無いタスクの移動は変更案として記録する（手動ピンにはしない。§8-8）。
+    進行中・完了のタスクは動かさない。
+
+    Returns: {"moved", "skipped"（動かさなかった進行中・完了の件数）, "adjusted"（自動調整したマイルストーン）}"""
+    worker = _fresh(api)
+    db = api.session.db
+    positions = _positions(worker.result_df)
+    calendar = WorkDayCalendar.from_display(worker.display)
+    cache, targets, skipped = {}, [], 0
+    for job_key, task_key in keys:
+        pos = positions.get((job_key, task_key))
+        row = _override_row(db, cache, parse_entity_id(job_key), parse_entity_id(task_key)) if pos else None
+        if row is None:
+            continue
+        if row["status"] in _STARTED:
+            skipped += 1
+            continue
+        targets.append((parse_entity_id(job_key), parse_entity_id(task_key), row,
+                        calendar.shift(pos[0], n, pos[2])))
+    if not targets:
+        raise ApiError(tr("進行中・完了のタスクは動かせません（状態を未着手に戻すと動かせます）")
+                       if skipped else tr("タスクが見つかりません"))
+    label = tr("ガントでタスクを移動") if len(targets) == 1 else tr("ガントで{n}件のタスクを移動", n=len(targets))
+    confirmed = db.has_confirmation()
+    results = []
+    with db.undo_group(label):
+        for job_id, task_id, row, new_start in targets:
+            if confirmed and not row["start_pin_date"]:
+                db.set_draft_move(job_id, task_id, new_start.isoformat())
+            else:
+                results.append(db.update_job_task_override_fields(
+                    job_id, task_id, start_pin_date=new_start.isoformat()))
+    return {"moved": len(targets), "skipped": skipped, "adjusted": _adjusted(results)}
+
+
+@handler("gantt_resize")
+def gantt_resize(api, job_key, task_key, new_end):
+    """バー右端のドラッグで決まった終了日（その日を含まない。ISO 日付）から、期間（営業日）を日数上書きに書く。
+    既定の日数と同じになったら上書きを外す（差分のみ保持）。"""
+    worker = _fresh(api)
+    db = api.session.db
+    pos = _positions(worker.result_df).get((job_key, task_key))
+    job_id, task_id = parse_entity_id(job_key), parse_entity_id(task_key)
+    row = _override_row(db, {}, job_id, task_id) if pos else None
+    if row is None:
+        raise ApiError(tr("タスクが見つかりません"))
+    if row["status"] in _STARTED:
+        raise ApiError(tr("進行中・完了のタスクは動かせません（状態を未着手に戻すと動かせます）"))
+    calendar = WorkDayCalendar.from_display(worker.display)
+    days = max(1, calendar.count(pos[0], date.fromisoformat(new_end), pos[2]))
+    override = None if days == row["default_days"] else days
+    with db.undo_group("ガントでタスクの期間を変更"):
+        result = db.update_job_task_override_fields(job_id, task_id, override_days=override)
+    return {"days": days, "adjusted": _adjusted([result])}
+
+
+@handler("set_distribution_ratio")
+def set_distribution_ratio(api, ratio):
+    """配置（distribution_ratio。0＝最速、1＝ギリギリ）をプロジェクト設定として保存する。"""
+    api.session.require_open().set_distribution_ratio(ratio)
+    return True
