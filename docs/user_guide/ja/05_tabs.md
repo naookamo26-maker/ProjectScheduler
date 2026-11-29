@@ -265,12 +265,12 @@ Delete キーで固定を外せます。
 <figure>
 <div class="annotated">
 <img src="images/gantt_legend.png" alt="バーの見た目の例">
-<span class="pin" style="left:1.7%;top:28.4%">1</span>
-<span class="pin" style="left:54.6%;top:51.6%">2</span>
-<span class="pin" style="left:30.2%;top:45.8%">3</span>
-<span class="pin" style="left:30.2%;top:49.8%">4</span>
-<span class="pin" style="left:28.8%;top:56.6%">5</span>
-<span class="pin" style="left:33.6%;top:60.6%">6</span>
+<span class="pin" style="left:2.0%;top:24.0%">1</span>
+<span class="pin" style="left:52.5%;top:47.9%">2</span>
+<span class="pin" style="left:29.7%;top:42.1%">3</span>
+<span class="pin" style="left:29.7%;top:46.1%">4</span>
+<span class="pin" style="left:28.5%;top:52.9%">5</span>
+<span class="pin" style="left:32.9%;top:56.9%">6</span>
 </div>
 <figcaption>バーの見た目の例</figcaption>
 </figure>
@@ -456,8 +456,8 @@ Ctrl を押しながらクリックすると追加で選べます（Shift を押
 <figure>
 <div class="annotated">
 <img src="images/gantt_drag.png" alt="バーをドラッグしているところ">
-<span class="pin" style="left:42.9%;top:32.2%">1</span>
-<span class="pin" style="left:78.1%;top:32.2%">2</span>
+<span class="pin" style="left:43.8%;top:32.2%">1</span>
+<span class="pin" style="left:80.8%;top:32.2%">2</span>
 </div>
 <figcaption>「新キャラクター」の確認を Shift ＋ドラッグで後ろへ動かしているところ</figcaption>
 </figure>
@@ -476,9 +476,9 @@ Ctrl を押しながらクリックすると追加で選べます（Shift を押
 <figure>
 <div class="annotated">
 <img src="images/gantt_after_edit.png" alt="動かした後のガントチャート">
-<span class="pin" style="left:59.6%;top:37.8%">1</span>
-<span class="pin" style="left:27.7%;top:45.8%">2</span>
-<span class="pin" style="left:28.8%;top:94.7%">3</span>
+<span class="pin" style="left:59.0%;top:33.4%">1</span>
+<span class="pin" style="left:27.1%;top:41.4%">2</span>
+<span class="pin" style="left:29.1%;top:94.2%">3</span>
 </div>
 <figcaption>動かした後。新キャラクターの確認を後ろにずらしたので、その間プランナーの手が空き、新アイテムが前に詰まりました</figcaption>
 </figure>

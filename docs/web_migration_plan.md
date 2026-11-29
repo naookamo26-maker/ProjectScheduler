@@ -411,7 +411,7 @@ WebView2 固有の確認（IME・ファイルダイアログ・窓の操作）�
 | P5 | 完了 | 基本情報設定タブ。`webapp/basic.py`（`basic_data` で全部を1回で返し、編集は1項目ずつ。マイルストーンの締切日変更・削除は整合性の調整つき）と `web/js/tab_basic.js`。日付は 1900-01-01〜2199-12-31。入力欄は入力を終えたとき（Enter・フォーカスが外れたとき）に1回だけ保存。選んでいる行は Undo で戻す UI 状態。左右の幅を変えるスプリッターは持たない（3列の等分） |
 | P6 | 完了 | ワークフロー設計タブ。**ノード図は自前の SVG**（Cytoscape.js は入れない。ノード数が少なく、依存の接続・疑似ノード・自動整列が自前で足りるため）。整列などの純粋関数は `webapp/workflows.py` に複製（Qt が使えないため。PySide6 があるとき、`gui/node_canvas.py` と一致することをテストが確かめる）。操作: クリック選択（Ctrl/Shift で追加）・ノードのドラッグ（一時的な位置）・右の丸から別ノードへドラッグして依存を作る（循環は拒否）・ダブルクリックで編集・右クリックメニュー・Delete で一括削除（橋渡し）・ホイールで拡大縮小・A/F キー・最短日数の目盛り。左の一覧は追加・複製・ダブルクリックで改名・ドラッグで並べ替え・削除（使用中は不可）。選んでいるワークフロー・ビュー・選択項目は Undo で戻す UI 状態。これで全タブがそろった |
 | P7 | 完了 | 全面再計画ダイアログは P3-c で実装済み。利用者ガイドの画面撮影（`scripts/user_guide/capture_screenshots.py`）を Playwright で書き直し、全45枚（場面＋ガントの見た目の見本）を Web 版の画面で撮り直した。撮影の日付は固定。本文も Web 版の画面・操作に合わせて直した（編集ウィンドウ→右の編集欄、追加の入力画面、ホイール操作、日付軸など）。注釈の丸の位置は撮影スクリプトが画面の要素から求めて本文へ書き戻す |
-| P8 | 未着手 | |
+| P8 | 完了 | v2.0.0。PySide6 のデスクトップ版（`gui/` の画面16モジュール・`run_gui.py`・`gui` 階層のテスト）を削除し、exe の入口を `run_web.py` にした。ビルドは GitHub Actions をやめて手元の `build.py` に（下記「P8 の内容」）。試用期間は設けず、Windows 実機の確認（P0）は手元のビルドで行う |
 
 ### P3 の進み具合
 
@@ -582,3 +582,23 @@ P1-1 で決めたこと（8 の「先に決めてほしいこと」のうち）:
 - 日付欄（`date_field.js`）: 打ち終えて送った直後、応答の前に欄を出ると同じ値を二重に送りうるので、応答待ちの間は送り直さない
 - Ctrl+1〜5 でタブを替えるときは、先に入力欄のフォーカスを外して確定させる（Chromium は欄が消えるときも確定するが、それに頼らない）
 - 上部バーのメニューは縮めず1行に（ベトナム語などで「Chỉnh sửa」が2行に折れていた）。テーブルビューの所要日数の列を広げた（英語の「14 days」が切れていた）
+
+### P8 の内容（v2.0.0）
+
+- **削除**: `gui/` の画面の部品（`main.py`・`tab_*.py`・`gantt_view.py`・`node_canvas.py`・`analysis_charts.py`・
+  `widgets_common.py`・`app_settings.py`・`options_dialog.py`・`plan_band.py`・`replan_dialog.py`・`gantt_task_editor.py`・
+  `schedule_cache.py`）、`run_gui.py`、`gui` 階層のテスト、`.github/workflows/build-exe.yml`、PySide6 の依存。
+  `gui/` には、Qt に依存しないデータ・計算の部品（`db.py`・`db_schema.py`・`undo_manager.py`・`gantt_edit.py`・
+  `gantt_generator.py`・`gantt_row_order.py`・`plan_actions.py`・`plan_confirmation.py`・`summary_metrics.py`・
+  `resource_histogram.py`）だけが残る（`webapp/` がそのまま使う。名前は変えていない）
+- **テストの移し替え**: 多言語のファイルの互換（`tests/test_i18n_files.py`）は、ジョブの追加を Web 版と同じ既定の名前の
+  付け方に替えて `scheduler` 階層へ。旧デスクトップ版が書いた設定ファイルとの互換は、削除の前に書き出した中身を
+  テストに埋め込んで確かめる（`tests/test_webapp_settings.py`）。アイコンの確認は `tests/test_app_icon.py`（`core`）
+- **配布**: `packaging/ProjectScheduler.spec`（入口 `run_web.py`、`web/`・`locales/`・アイコンを同梱、exe 名は
+  `ProjectScheduler.exe`）。手元で `python build.py` を実行すると、exe と利用者ガイドのPDFを作り、
+  `dist/ProjectScheduler-<版>/` と zip にまとめる（`docs/packaging.md`）。利用者ガイドの PDF は Windows でも作れるよう、
+  目次のページ番号を `pypdf` で読み（以前は Linux の `pdfinfo`）、印刷のブラウザに Microsoft Edge も使えるようにした。
+  アイコンの生成（`scripts/build_icon.py`）も PySide6 から Playwright の Chromium に替えた
+- **残っている確認**: Windows 実機で exe の窓（WebView2）を開いての確認（P0 の項目: 窓の `closing`・ファイルのドロップ・
+  ダイアログ・IME・WebView2 が無い PC での案内）
+

@@ -1,4 +1,4 @@
-"""Web 版の起動用ショートスクリプト。`python run_web.py` で起動する（開発中。配布の主は run_gui.py）。"""
+"""Web 版の起動用ショートスクリプト。`python run_web.py` で起動する（exe の入口もこれ）。"""
 
 import sys
 

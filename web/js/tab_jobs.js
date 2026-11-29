@@ -1,4 +1,4 @@
-// ジョブ作成タブ（gui/tab_jobs.py の置き換え。ルールの判断は webapp/jobs.py にある）。
+// ジョブ作成タブ（旧デスクトップ版の tab_jobs.py の置き換え。ルールの判断は webapp/jobs.py にある）。
 // 上から「絞り込み」、左に「ジョブ一覧」、右に「タスク上書き」と「依存先ジョブ」。
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from "../vendor/preact-htm.module.js";
 import { call } from "./bridge.js";

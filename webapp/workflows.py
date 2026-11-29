@@ -1,11 +1,9 @@
 """
-ワークフロー設計タブのデータと編集（`gui/tab_workflows.py`・`gui/node_canvas.py` の置き換え。
-docs/web_migration_plan.md P6）。
+ワークフロー設計タブのデータと編集（docs/web_migration_plan.md P6）。
 
-- ノード図の座標は DB に保存しない（今のアプリと同じ）。**表示のたびに**依存の深さから自動整列し、結果を
+- ノード図の座標は DB に保存しない。**表示のたびに**依存の深さから自動整列し、結果を
   `workflow_graph` で返す（画面は、ドラッグで動かした位置を、内容が変わるまでの一時的なものとして持つ）。
-  整列の純粋関数は今のアプリの `gui/node_canvas.py` と同じ式（Qt を使えないのでここに複製し、
-  `tests/test_webapp_workflows.py` が PySide6 があるとき一致を確かめる）
+  整列の式は旧デスクトップ版（v2.0.0 で削除）と同じ
 - 編集の1回が1回の Undo。複数の DB 呼び出しにまたがる操作（先行タスクつきのタスク追加・複数選択の削除など）は
   `undo_group` で1つにまとめる
 - マイルストーンの整合性（依存を足すと崩れうる）は `webapp/jobs.py` と同じ要領で、変更ごと取り消して
@@ -21,14 +19,14 @@ from webapp.api import handler
 from webapp.jobs import _db, _unique_default_name, _with_milestone_repair
 from webapp.session import ApiError
 
-# ノードの大きさと整列の間隔（gui/node_canvas.py と同じ値）
+# ノードの大きさと整列の間隔（旧デスクトップ版の node_canvas.py と同じ値）
 NODE_WIDTH = 170
 NODE_HEIGHT = 64
 TEMPLATE_NODE_HEIGHT = 64
 TEMPLATE_LAYOUT_MARGIN = NODE_HEIGHT + 60
 
 
-# -- 整列の純粋関数（gui/node_canvas.py と同じ） ------------------------------------------------
+# -- 整列の純粋関数（旧デスクトップ版の node_canvas.py と同じ） ------------------------------------------------
 
 def compute_task_depths(tasks, dependencies):
     """依存の深さ（先行を持たない＝0、以降は先行の深さの最大＋1）。"""
@@ -369,7 +367,7 @@ def add_edge(api, workflow_id, pred_id, succ_id, repair=False):
     _workflow(db, workflow_id)
     deps = db.list_task_dependencies(workflow_id)
     if pred_id == succ_id or any(d["predecessor_task_id"] == pred_id and d["successor_task_id"] == succ_id for d in deps):
-        return None  # 自分自身・既にある依存は何もしない（今のアプリと同じ）
+        return None  # 自分自身・既にある依存は何もしない（旧デスクトップ版と同じ）
     if would_create_cycle(deps, pred_id, succ_id):
         raise ApiError(tr("この依存関係を追加すると循環依存になるため、追加できません。"), "cycle")
     result = {}

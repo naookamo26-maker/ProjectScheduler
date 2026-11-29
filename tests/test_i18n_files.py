@@ -18,13 +18,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-pytest.importorskip("PySide6")
 pytest.importorskip("pandas")
 
 import i18n  # noqa: E402
 from gui.db import ProjectDatabase  # noqa: E402
 
-pytestmark = pytest.mark.gui
+# 分類: scheduler（Qt非依存だがpandas/numpyが必要）
+pytestmark = pytest.mark.scheduler
 
 LANGUAGES = [code for code, _label in i18n.LANGUAGES]
 
@@ -57,11 +57,11 @@ def _schedule(db):
         return compute_schedule_with_plan(build_frames(db), plan, verbose=False, distribution_ratio=ratio)[0], state
 
 
-def _create_in(language, path, qapp):
-    """その表示言語で、画面の操作（ジョブの追加）とその言語の名前でデータを作り、
+def _create_in(language, path):
+    """その表示言語で、画面と同じ既定の名前でジョブを足し、その言語の名前でデータを作り、
     確定して保存する。"""
     from gui.plan_actions import confirm_all
-    from gui.tab_jobs import JobsTab
+    from webapp.jobs import _unique_default_name
 
     i18n.set_language(language)
     design, build, team_name, ms_name, wf_name = NAMES[language]
@@ -73,10 +73,8 @@ def _create_in(language, path, qapp):
     t2 = db.add_workflow_task(wf, build, team, 4)
     db.add_task_dependency(wf, t1, t2)
     ms = db.add_milestone(ms_name, "2026-12-25")
-    jobs_tab = JobsTab(db)
-    jobs_tab._add_job()  # 既定の名前（表示言語の「新しいジョブ」）で足す
-    jobs_tab._add_job()
-    qapp.processEvents()
+    for _ in range(2):  # 既定の名前（表示言語の「新しいジョブ」）で足す（webapp/jobs.py の add_job と同じ）
+        db.add_job(_unique_default_name({j["name"] for j in db.list_jobs()}, i18n.tr("新しいジョブ")), wf, None, None)
     for job in db.list_jobs():
         db.update_job(job["id"], job["name"], wf, ms, 1, f"{team_name}, {ms_name}")
     first = db.list_jobs()[0]["id"]
@@ -84,16 +82,15 @@ def _create_in(language, path, qapp):
     df, _state = _schedule(db)
     confirm_all(db, df)
     db.save()
-    jobs_tab.deleteLater()
     db.close()
 
 
 @pytest.mark.parametrize("created_in", LANGUAGES)
-def test_files_created_in_one_language_work_in_every_language(qapp_i18n, tmp_path, created_in):
+def test_files_created_in_one_language_work_in_every_language(tmp_path, created_in):
     from gui.plan_confirmation import CONFIRMED, DRAFT
 
     path = tmp_path / f"{created_in}.pschedule"
-    _create_in(created_in, path, qapp_i18n)
+    _create_in(created_in, path)
     design, build, team_name, ms_name, wf_name = NAMES[created_in]
 
     for opened_in in LANGUAGES:
@@ -122,37 +119,3 @@ def test_files_created_in_one_language_work_in_every_language(qapp_i18n, tmp_pat
             db.save()
         finally:
             db.close()
-
-
-@pytest.fixture
-def qapp_i18n():
-    from PySide6.QtWidgets import QApplication
-
-    return QApplication.instance() or QApplication(sys.argv)
-
-
-@pytest.mark.parametrize("language, expected", [
-    ("ja", ["保存(&S)", "保存しない", "キャンセル", "はい(&Y)", "いいえ(&N)"]),
-    ("en", ["&Save", "Don't save", "Cancel", "&Yes", "&No"]),
-    ("vi", ["Lưu(&S)", "Không lưu", "Hủy", "Có(&Y)", "Không(&N)"]),
-    ("zh_CN", ["保存(&S)", "不保存", "取消", "是(&Y)", "否(&N)"]),
-])
-def test_message_box_standard_buttons_follow_the_display_language(qapp_i18n, language, expected):
-    """保存の確認（QMessageBox.question の 保存／破棄／キャンセル）・はい／いいえの
-    ボタンが、表示言語の文言になる（Qt 同梱の翻訳の有無によらない）。"""
-    from PySide6.QtWidgets import QMessageBox
-
-    from gui.main import StandardButtonTranslator
-
-    translator = StandardButtonTranslator()
-    qapp_i18n.installTranslator(translator)
-    try:
-        i18n.set_language(language)
-        box = QMessageBox(QMessageBox.Question, "t", "m",
-                          QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
-        texts = [box.button(b).text() for b in (QMessageBox.Save, QMessageBox.Discard, QMessageBox.Cancel)]
-        box = QMessageBox(QMessageBox.Question, "t", "m", QMessageBox.Yes | QMessageBox.No)
-        texts += [box.button(b).text() for b in (QMessageBox.Yes, QMessageBox.No)]
-        assert texts == expected
-    finally:
-        qapp_i18n.removeTranslator(translator)

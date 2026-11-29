@@ -29,13 +29,12 @@ python scripts/user_guide/build_pdf.py
 - 撮影は Web 版の画面を Playwright（Chromium）で、画面を表示せずに行う（`pip install playwright` と、
   Linux では日本語フォント `fonts-noto-cjk` が要る）。画像は2倍の解像度で撮る。撮影の日付は固定してあるので、
   撮る日で画像は変わらない。サンプルは一時フォルダへコピーして開くので、元のファイルは変わらない。
-- PDFは Chromium の印刷機能で作る。環境に Chromium が無ければ
-  `playwright install chromium` で入れる。
+- PDFはブラウザの印刷機能で作る。環境にある Chromium → `playwright install chromium` で入れたもの →
+  Microsoft Edge（Windows には必ずある）の順に探す。
 - 目次のページ番号は、1回目に印刷したPDFから各見出しのページを読み取って入れ、2回目を
-  印刷する。読み取りに poppler の `pdfinfo` を使う（Linux では `poppler-utils`、Windows では
-  poppler を入れて `pdfinfo` にパスを通す）。
+  印刷する。読み取りには `pypdf` を使う（requirements-docs.txt。無ければ poppler の `pdfinfo`）。
 - 撮る場面を増やすときは、`capture_screenshots.py` の `SHOTS` に1行足す。
-- GitHub Actions の「Build Windows exe」を実行すると、手順2のPDFも作られ、`.exe` と同じzipに
+- 配布物を作る `python build.py` を実行すると、手順2のPDFも作られ、`.exe` と同じフォルダ・zipに
   入る（`docs/packaging.md`）。画像はコミット済みのものを使うので、画面を変えたら手順1で撮り直して
   コミットしておく。
 

@@ -1,5 +1,10 @@
 # アーキテクチャ
 
+> **v2.0.0 で PySide6 のデスクトップ版を削除した。** 画面は Web 版（`web/`・`webapp/`、pywebview の窓）だけになった。
+> この文書の PySide6 の画面（`gui/tab_*.py`・`gui/main.py` などのウィジェット）についての記述は、当時の記録として残している。
+> データ・計算の層（`gui/db.py`・`gui/gantt_generator.py`・`project_scheduler.py` など）の説明は今も有効。
+> Web 版の構成は [`docs/web_migration_plan.md`](web_migration_plan.md) を参照。
+
 > **未着手の課題と、その設計方針**（実績の取り込みと
 > 再計画、Excel／Redmineとの連携など）は
 > [`docs/roadmap.md`](roadmap.md) に分けて記録している。このドキュメントは

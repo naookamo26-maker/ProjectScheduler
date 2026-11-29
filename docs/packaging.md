@@ -1,77 +1,86 @@
-# `.exe` パッケージング手順
+# 配布物の作り方（`.exe`・利用者ガイドPDF）
 
-GUI（`run_gui.py`）をPyInstallerでWindows向け実行ファイルに固める手順。
+アプリ（`run_web.py`。画面は pywebview の窓、Windows では WebView2）を PyInstaller で Windows 向けの
+実行ファイルに固め、利用者ガイドの PDF と一緒にまとめる手順。**ビルドは手元で行う**
+（以前の GitHub Actions のビルドは v2.0.0 で削除した）。
 
 ## 重要な制約: クロスコンパイル不可
 
-PyInstallerは**クロスコンパイルに対応していない**——ビルドを実行したOS向けの
-バイナリしか生成できない。したがって Windows用の `.exe` を作るには、
-**Windows環境でビルドを実行する必要がある**（開発時のLinuxコンテナ上で
-ビルドしても、生成されるのはLinux用の実行ファイルであり `.exe` にはならない）。
+PyInstaller は**クロスコンパイルに対応していない**——ビルドを実行した OS 向けのバイナリしか生成できない。
+Windows 用の `.exe` は **Windows で実行して作る**（Linux・macOS で実行すると、その OS 用の実行ファイルが
+できる。手順の確かめには使える）。
 
-このため、以下2つの方法を用意している。
+## 手順（`build.py`）
 
-## 方法1: GitHub Actionsでビルド（推奨、手元にWindows機が無くても可）
+リポジトリ直下の `build.py` が、必要なパッケージの確認・exe・PDF・まとめまでを1回で行う。
 
-`.github/workflows/build-exe.yml` が `windows-latest` ランナー上でビルドを
-実行する。**実行は手動のみ**（`workflow_dispatch`）。GitHubの無料プランでは
-Artifactの保存容量に上限があり、pushのたびに自動ビルドすると上限に達したため、
-自動実行はやめた。
+```powershell
+python build.py --install      # 初回: requirements-build.txt のパッケージを入れてから作る
+python build.py                # 2回目以降
+```
 
-実行手順: GitHubのリポジトリ画面 → Actionsタブ → 左の一覧から
-「Build Windows exe」→「Run workflow」→ ビルドしたいブランチを選んで実行。
-
-ビルドが成功すると、ワークフローの実行結果ページから
-`ProjectSchedulerGUI-windows` という名前のArtifact（zip）をダウンロードできる。
-展開すると次の2ファイルが得られる。
+できあがるもの（バージョンは `app_version.py` の `APP_VERSION`）:
 
 | ファイル | 内容 |
 | --- | --- |
-| `ProjectSchedulerGUI.exe` | アプリ本体（依存ライブラリはすべて実行ファイル内に埋め込まれている） |
-| `user_guide_ja.pdf` | 利用者ガイド（`docs/user_guide/`） |
+| `dist\ProjectScheduler-<バージョン>\ProjectScheduler.exe` | アプリ本体（1ファイル。依存ライブラリ・画面・訳もすべて中に入っている） |
+| `dist\ProjectScheduler-<バージョン>\user_guide_ja.pdf` | 利用者ガイド（`docs/user_guide/`） |
+| `dist\ProjectScheduler-<バージョン>-windows.zip` | 上のフォルダを zip にしたもの（配布用） |
 
-利用者ガイドは、`.exe` とは別のジョブ（`build-user-guide`、`ubuntu-latest`）で
-`scripts/user_guide/build_pdf.py` を実行して作り、`.exe` のジョブがそれを受け取って
-同じzipに入れる。画面の画像はリポジトリにあるもの（`docs/user_guide/images/`）を
-そのまま使い、ここでは撮り直さない。画面を変えたときは、画像を撮り直してコミットしてから
-ビルドする（`docs/user_guide/README.md`）。受け渡し用の `user-guide` というArtifactも
-一覧に出るが、1日で自動削除される。
-Artifactは**7日で自動削除**される（`retention-days: 7`）ので、必要な`.exe`は
-それまでにダウンロードしておく。
+主なオプション:
 
-## 方法2: 手元のWindows環境でビルド
+| オプション | 内容 |
+| --- | --- |
+| `--install` | 先に `requirements-build.txt`（アプリ・PDF・PyInstaller）のパッケージを入れる |
+| `--test` | 先にテスト（`pytest`）を回し、通ったときだけ作る |
+| `--no-guide` | 利用者ガイドの PDF を作らない（exe だけ） |
+| `--guide-only` | 利用者ガイドの PDF だけ作る |
+| `--no-zip` | zip にしない（フォルダだけ） |
+| `--no-clean` | PyInstaller の前回の作業結果（`build\pyinstaller\`）を使い回す。速いが、まれに古いものが残る |
+| `--chromium パス` | PDF の印刷に使う Chromium を指定する（既定は自動で探す） |
 
-```powershell
-pip install -r requirements.txt
-pip install pyinstaller
-pyinstaller packaging\ProjectSchedulerGUI.spec
-```
+足りないパッケージがあると、入れ方を示して止まる。
 
-`dist\ProjectSchedulerGUI.exe` の1ファイルのみが生成される
-（`--onefile` 構成。依存ライブラリの同梱データも実行ファイル
-内に埋め込まれ、フォルダごと配布する必要はない）。この `.exe` 1つを配布・
-コピーするだけで実行できる（起動時に一時フォルダへ自己展開するぶん、
-複数ファイル構成の `--onedir` よりわずかに起動が遅くなる）。
+### 利用者ガイドの PDF
 
-## spec ファイルの構成（`packaging/ProjectSchedulerGUI.spec`）
+`scripts/user_guide/build_pdf.py` で作る（`build.py` から呼ぶ）。Markdown の原稿を1冊にまとめ、
+ブラウザの印刷機能で A4 の PDF にする。
 
-- エントリポイントは `run_gui.py`。
-- `pandas` を `hiddenimports` に明示している（通常は
-  `pyinstaller-hooks-contrib` 同梱のフックで自動検出されるが、検出漏れ時の
-  切り分けを容易にするため）。
-- `console=False` によりGUIアプリとしてコンソールウィンドウを表示しない。
+- 印刷に使うブラウザは、環境にある Chromium → `python -m playwright install chromium` で入れたもの →
+  **Microsoft Edge**（Windows には必ずある）の順に探す。Windows なら追加の準備は要らない
+- 目次のページ番号は、1回目に印刷した PDF から `pypdf` で読み取る（以前は Linux の `pdfinfo` を使っていた）
+- 本文の書体は「Noto Sans CJK JP」→「Yu Gothic UI」→「Meiryo」の順に使う。Windows では Yu Gothic UI になり、
+  Linux で作ったものとはページ割りが少し変わることがある
+- 画面の画像はリポジトリにあるもの（`docs/user_guide/images/`）を使い、ここでは撮り直さない。
+  画面を変えたときは、画像を撮り直してコミットしてからビルドする（`docs/user_guide/README.md`）
+
+## spec ファイルの構成（`packaging/ProjectScheduler.spec`）
+
+`build.py` から使う。直接使うときは `pyinstaller packaging/ProjectScheduler.spec`。
+
+- エントリポイントは `run_web.py`。
+- `datas` に画面（`web/`）・訳（`locales/`）・アイコンを入れる。実行時は一時フォルダ（`sys._MEIPASS`）へ
+  展開され、`webapp/main.py` の `web_dir()` と `i18n.py` がそこから読む。
+- `pandas`・`webview` を `hiddenimports` に明示している（関数の中で import しているため）。
+  pywebview の Windows 用の部品（WebView2・pythonnet）は `pyinstaller-hooks-contrib` のフックが集める。
+- `excludes` で、アプリが使わないのに開発環境から拾われがちなもの（PySide6・tkinter・playwright・pytest・
+  cryptography など）を外す。cryptography は、破損した／非互換なシステム版が検出されてビルドを
+  失敗させることがあったため。
+- `console=False` により窓のアプリとしてコンソールウィンドウを表示しない。
 - `icon=` に起動用アイコン `assets/icon/app_icon.ico` を指定している（エクスプローラー・
-  ショートカットに出る）。同じファイルを `datas` でも同梱し、実行時に
-  `gui/main.py` の `app_icon_path()` が読んでウィンドウ・タスクバーのアイコンにする。
-- `cryptography` を明示的に除外している。このアプリの依存関係には含まれず、
-  一部の開発環境で検出される破損／非互換なシステム版 `cryptography` が
-  ビルドを失敗させることがあったため（Windows上のクリーンな環境では
-  通常発生しない）。
-- `onefile=True`（`EXE(...)` に `a.binaries`/`a.zipfiles`/`a.datas` を直接
-  渡し、`COLLECT(...)` を使わない構成）により、単一の `.exe` にすべてを
-  埋め込む。フォルダ配布（`--onedir`）に戻したい場合は、`EXE(...)` の
-  `onefile=True` を外して `exclude_binaries=True` にし、`COLLECT(exe,
-  a.binaries, a.zipfiles, a.datas, ...)` を追加すればよい。
+  ショートカット・タスクバーに出る）。
+- `onefile=True`（`EXE(...)` に `a.binaries`/`a.zipfiles`/`a.datas` を直接渡し、`COLLECT(...)` を
+  使わない構成）により、単一の `.exe` にすべてを埋め込む。起動時に一時フォルダへ自己展開するぶん、
+  フォルダ配布（`--onedir`）よりわずかに起動が遅くなる。フォルダ配布に戻したい場合は、`EXE(...)` の
+  `onefile=True` を外して `exclude_binaries=True` にし、`COLLECT(exe, a.binaries, a.zipfiles, a.datas, ...)`
+  を追加すればよい。
+
+## 実行する PC の条件
+
+- Windows 10・11（64bit）。画面の表示に **WebView2 ランタイム**（Microsoft Edge の部品）を使う。
+  Windows 10・11 には普通入っているが、無い PC では Microsoft の配布ページから入れる
+- オプション設定（`ProjectScheduler.ini`）は exe と同じフォルダに置く（書けないときは利用者のフォルダ。
+  `webapp/settings.py`）。旧デスクトップ版（`ProjectSchedulerGUI.exe`）の設定ファイルもそのまま読める
 
 ## 起動用アイコン（`assets/icon/`）
 
@@ -83,17 +92,15 @@ pyinstaller packaging\ProjectSchedulerGUI.spec
 | `app_icon_256.png` | 生成物。ドキュメント等に貼るためのプレビュー |
 
 原画を直したら `python scripts/build_icon.py` を実行し、生成物もコミットする
-（PySide6だけで生成するので追加の依存は要らない）。
+（SVG の描画には Playwright の Chromium を使う。無ければ Windows の Microsoft Edge で描く。
+必要なパッケージは playwright だけ）。
 
 ## 開発時の検証内容
 
-本リポジトリのLinux開発環境では、以下をビルドが通ることで確認済み
-（Windows実機での最終確認はGitHub Actions側で行う）:
-
-- PySide6・pandas を含む依存グラフ全体が解析エラーなく
-  ビルドできること
-- ビルドされた実行ファイルが実際に起動し、（オフスクリーンQtプラットフォーム
-  上で）クラッシュせずGUIイベントループに入ること
+本リポジトリの Linux 開発環境では、`python build.py` で Linux 用の実行ファイルと PDF が作れ、
+その実行ファイルを `--browser` で起動すると、中に入れた画面のファイルが配られ、呼び出し口が応答することを
+確かめた（v2.0.0）。**Windows の実機で exe の窓（WebView2）を開いての確認は、手元のビルドで行う**
+（`docs/web_migration_plan.md` の P0）。
 
 ## バージョン（`app_version.py`）
 

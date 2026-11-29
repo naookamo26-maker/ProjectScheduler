@@ -649,7 +649,7 @@ def _pins_gantt_tab(s):
     s.pin_el(n, 2, ".plan-band .title", "right")
     s.pin_el(n, 3, ".band-confirm", "leftout")
     s.pin_el(n, 4, ".tab:has-text('ガントチャート')", "top")
-    s.pin_text_end(n, 5, ".filters .collapse-head")  # タブの中身（絞り込みの段を指す）
+    s.pin_text_end(n, 5, ".gbar .collapse-head")  # タブの中身（操作の欄の絞り込みのボタンを指す）
     s.pin_text_end(n, 6, ".statusbar .path bdi")
 
 

@@ -34,8 +34,8 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_confirmed.png" alt="確定した後の画面">
-<span class="pin" style="left:7.1%;top:7.4%">1</span>
-<span class="pin" style="left:82.8%;top:7.4%">2</span>
+<span class="pin" style="left:8.5%;top:8.4%">1</span>
+<span class="pin" style="left:83.1%;top:8.4%">2</span>
 </div>
 <figcaption>計画を確定した後</figcaption>
 </figure>
@@ -69,8 +69,8 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_draft.png" alt="変更案の画面">
-<span class="pin" style="left:39.9%;top:7.4%">1</span>
-<span class="pin" style="left:59.3%;top:7.4%">2</span>
+<span class="pin" style="left:39.1%;top:8.3%">1</span>
+<span class="pin" style="left:59.0%;top:8.4%">2</span>
 </div>
 <figcaption>変更案の画面</figcaption>
 </figure>
@@ -85,8 +85,8 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_draft_changed.png" alt="動いたタスクと確定していた位置">
-<span class="pin" style="left:56.5%;top:64.8%">1</span>
-<span class="pin" style="left:46.8%;top:66.2%">2</span>
+<span class="pin" style="left:54.4%;top:64.0%">1</span>
+<span class="pin" style="left:45.3%;top:65.4%">2</span>
 </div>
 <figcaption>確定から動いたタスク（拡大）</figcaption>
 </figure>
@@ -106,10 +106,10 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_draft_jobs.png" alt="変更案のときのジョブ作成タブ">
-<span class="pin" style="left:39.9%;top:7.4%">1</span>
-<span class="pin" style="left:67.8%;top:27.3%">2</span>
-<span class="pin" style="left:49.1%;top:37.7%">3</span>
-<span class="pin" style="left:49.1%;top:33.2%">4</span>
+<span class="pin" style="left:39.1%;top:8.3%">1</span>
+<span class="pin" style="left:71.2%;top:47.3%">2</span>
+<span class="pin" style="left:52.5%;top:30.8%">3</span>
+<span class="pin" style="left:52.5%;top:25.1%">4</span>
 </div>
 <figcaption>変更案のときのジョブ作成タブ（「魔王」を選んだところ）</figcaption>
 </figure>
@@ -168,8 +168,8 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_draft_large_zoom.png" alt="日数を延ばした変更案">
-<span class="pin" style="left:58.7%;top:64.8%">1</span>
-<span class="pin" style="left:53.8%;top:68.9%">2</span>
+<span class="pin" style="left:56.3%;top:64.0%">1</span>
+<span class="pin" style="left:51.7%;top:68.1%">2</span>
 </div>
 <figcaption>魔王のモーション制作を25日から30日に延ばした変更案（拡大）</figcaption>
 </figure>

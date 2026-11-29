@@ -1,4 +1,4 @@
-// ガントチャートの「タスクの編集」（右の欄）と右クリックメニュー。gui/gantt_task_editor.py の置き換え。
+// ガントチャートの「タスクの編集」（右の欄）と右クリックメニュー。旧デスクトップ版の gantt_task_editor.py の置き換え。
 // 値の判断（進行中・完了では効かない欄を書かない、開始固定日の休業日補正など）は Python 側
 // （webapp/gantt.py の gantt_edit）にある。ここは、選んだタスクの今の値を見せて、操作を送るだけ。
 import { html, useEffect, useLayoutEffect, useRef, useState } from "../vendor/preact-htm.module.js";

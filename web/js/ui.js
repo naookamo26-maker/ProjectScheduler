@@ -244,7 +244,7 @@ export function ToastHost() {
   </div>`;
 }
 
-// ---- オプション画面（gui/options_dialog.py と同じ項目） ----------------------------------------------
+// ---- オプション画面（旧デスクトップ版の options_dialog.py と同じ項目） ----------------------------------------------
 
 const BAR_LABEL_CHECKS = () => [
   ["gantt_bar_show_name", tr("タスク名")],

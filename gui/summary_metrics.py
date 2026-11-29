@@ -11,7 +11,7 @@
 
 - 「日付dにタスクが稼働している」は `Start_Date <= d < End_Date`。
 - マイルストーンの締切・「最終終了日」等の表示・差分計算は、他のタブ
-  （`gui/gantt_view.py` のツールチップ等）と同じくEnd_Dateをそのまま使う
+  （旧デスクトップ版の gantt_view.py のツールチップ等）と同じくEnd_Dateをそのまま使う
   （減算で調整しない）。`project_scheduler.py` の `Deadline_Overrun_Days`
   （`max(0, End_Date - 締切)`）と同じ基準に揃えることで、超過件数・スラックの
   符号が一致する。
@@ -36,7 +36,7 @@ def task_status_series(result_df, task_status_map):
 
     task_status_map: {(Job_ID, Task_ID): "in_progress"/"done"}
     （`gui/gantt_generator.build_display()` の `task_status`。
-    `gui/tab_jobs.py`のタスク上書き欄でユーザーが実際に記録した状態で、
+    旧デスクトップ版の tab_jobs.pyのタスク上書き欄でユーザーが実際に記録した状態で、
     日付からの推測ではない）。マップに無いタスクは未着手として扱う
     （job_task_overrides.status のNULL＝未着手という既定と同じ）。"""
     if result_df.empty:
@@ -162,7 +162,7 @@ def compute_milestone_cumulative_progress_pct(df, milestones):
     df は呼び出し側の内訳選択で変わる——「全体」なら result_df をそのまま、
     「チーム別」「ワークフロー別」ならその対象で絞り込んだ結果を渡すことで、
     分母（＝100%の基準）が選択対象ごとの件数になる
-    （`gui/tab_analysis.py._render_milestone_table` 参照）。"""
+    （旧デスクトップ版の tab_analysis.py._render_milestone_table` 参照）。"""
     total = len(df)
     if total == 0:
         return [0.0] * len(milestones)

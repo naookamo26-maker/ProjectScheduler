@@ -12,42 +12,47 @@
                                     ウィンドウアイコンの両方で使う）
     assets/icon/app_icon_256.png    ドキュメント等に貼るためのプレビュー
 
-PNGを埋め込んだICO（Windows Vista以降が対応）を自前で書き出すので、PySide6以外の
-依存は要らない。原画を直したらこのスクリプトを実行し、生成物もコミットする。
+PNGを埋め込んだICO（Windows Vista以降が対応）を自前で書き出す。SVG の描画には Playwright の Chromium を
+使う（環境にある Chromium → `playwright install chromium` で入れたもの → Microsoft Edge の順に探す）。
+必要なパッケージは playwright だけ（requirements-docs.txt）。原画を直したらこのスクリプトを実行し、
+生成物もコミットする。
 """
 
-import os
+import base64
+import glob
 import struct
-import sys
 from pathlib import Path
-
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt  # noqa: E402
-from PySide6.QtGui import QGuiApplication, QImage, QPainter  # noqa: E402
-from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 
 ICON_DIR = Path(__file__).resolve().parent.parent / "assets" / "icon"
 SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 SMALL_MAX = 32
 
 
-def render_png(svg_path, size):
-    """SVGを size×size のPNGバイト列にする。"""
-    renderer = QSvgRenderer(str(svg_path))
-    if not renderer.isValid():
+def launch_browser(p):
+    """SVG の描画に使うブラウザを起動する。"""
+    for pattern in ("/opt/pw-browsers/chromium", "/opt/pw-browsers/chromium-*/chrome-linux*/chrome"):
+        found = sorted(glob.glob(pattern))
+        if found:
+            return p.chromium.launch(executable_path=found[-1])
+    try:
+        return p.chromium.launch()
+    except Exception:  # noqa: BLE001 - playwright の Chromium が無ければ Edge を試す
+        return p.chromium.launch(channel="msedge")
+
+
+def render_png(browser, svg_path, size):
+    """SVGを size×size のPNGバイト列にする（背景は透明）。"""
+    svg = svg_path.read_bytes()
+    if b"<svg" not in svg:
         raise SystemExit(f"SVGを読み込めません: {svg_path}")
-    image = QImage(size, size, QImage.Format_ARGB32)
-    image.fill(Qt.transparent)
-    painter = QPainter(image)
-    painter.setRenderHint(QPainter.Antialiasing)
-    renderer.render(painter, QRectF(0, 0, size, size))
-    painter.end()
-    data = QByteArray()
-    buffer = QBuffer(data)
-    buffer.open(QIODevice.WriteOnly)
-    image.save(buffer, "PNG")
-    return bytes(data)
+    page = browser.new_page(viewport={"width": size, "height": size}, device_scale_factor=1)
+    uri = "data:image/svg+xml;base64," + base64.b64encode(svg).decode("ascii")
+    page.set_content(f'<html><body style="margin:0;background:transparent">'
+                     f'<img src="{uri}" width="{size}" height="{size}" style="display:block"></body></html>')
+    page.wait_for_function("() => document.images[0].complete")
+    png = page.screenshot(omit_background=True, clip={"x": 0, "y": 0, "width": size, "height": size})
+    page.close()
+    return png
 
 
 def write_ico(path, pngs):
@@ -65,11 +70,15 @@ def write_ico(path, pngs):
 
 
 def main():
-    app = QGuiApplication(sys.argv)  # noqa: F841  QSvgRenderer/QImage に必要
+    from playwright.sync_api import sync_playwright
+
     pngs = {}
-    for size in SIZES:
-        svg = ICON_DIR / ("app_icon_small.svg" if size <= SMALL_MAX else "app_icon.svg")
-        pngs[size] = render_png(svg, size)
+    with sync_playwright() as p:
+        browser = launch_browser(p)
+        for size in SIZES:
+            svg = ICON_DIR / ("app_icon_small.svg" if size <= SMALL_MAX else "app_icon.svg")
+            pngs[size] = render_png(browser, svg, size)
+        browser.close()
     write_ico(ICON_DIR / "app_icon.ico", pngs)
     (ICON_DIR / "app_icon_256.png").write_bytes(pngs[256])
     print(f"生成しました: {ICON_DIR / 'app_icon.ico'}（{', '.join(map(str, SIZES))}px）")

@@ -19,8 +19,9 @@ docs/user_guide/images/<言語>/ のものを使う（原稿には `images/名�
 - 画面写真に番号の目印を重ねるときは <div class="annotated"> と <span class="pin">
   （本文から指すときは <span class="pinref">1</span>）
 
-必要なパッケージ: markdown, playwright（requirements-docs.txt）。Chromium は
-環境にあるものを探して使い、無ければ `playwright install chromium` のものを使う。
+必要なパッケージ: markdown, playwright, pypdf（requirements-docs.txt）。印刷に使うブラウザは、
+指定（--chromium）→ 環境にある Chromium → `playwright install chromium` で入れたもの → Microsoft Edge
+（Windows には必ずある）の順に探す。Windows・Linux のどちらでも動く。
 """
 
 import argparse
@@ -213,16 +214,42 @@ def build_html(language, page_numbers=None):
 def _find_chromium(explicit):
     if explicit:
         return explicit
-    for pattern in ("/opt/pw-browsers/chromium-*/chrome-linux/chrome",):
+    for pattern in ("/opt/pw-browsers/chromium", "/opt/pw-browsers/chromium-*/chrome-linux*/chrome"):
         found = sorted(glob.glob(pattern))
         if found:
             return found[-1]
-    return None  # playwright が自分で入れたものを使う
+    return None  # playwright が自分で入れたもの（無ければ Edge）を使う
+
+
+def _launch(p, chromium):
+    """印刷に使うブラウザを起動する。見つかった Chromium → playwright のもの → Microsoft Edge の順に試す。"""
+    exe = _find_chromium(chromium)
+    if exe:
+        return p.chromium.launch(executable_path=exe)
+    try:
+        return p.chromium.launch()
+    except Exception as first:  # noqa: BLE001 - playwright の Chromium が無ければ Edge を試す
+        try:
+            return p.chromium.launch(channel="msedge")
+        except Exception:  # noqa: BLE001
+            raise SystemExit("印刷に使うブラウザが見つかりません。`python -m playwright install chromium` を"
+                             f"実行するか、--chromium で実行ファイルを指定してください。\n({first})") from None
 
 
 def _heading_pages(pdf_path):
-    """PDFのリンク先（目次から飛ぶ見出し）ごとのページ番号を返す。poppler の
-    `pdfinfo -dests` を使う（Chromium は目次のリンク先を名前付きの位置として書き出す）。"""
+    """PDFのリンク先（目次から飛ぶ見出し）ごとのページ番号を返す（Chromium は目次のリンク先を名前付きの
+    位置として書き出す）。pypdf で読む。pypdf が無ければ poppler の `pdfinfo -dests` を使う。"""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return _heading_pages_pdfinfo(pdf_path)
+    reader = PdfReader(str(pdf_path))
+    # pypdf は名前の頭に「/」を付けて返す（PDF の名前の書き方）。pdfinfo と同じく外して返す
+    return {str(name).lstrip("/"): reader.get_destination_page_number(dest) + 1
+            for name, dest in reader.named_destinations.items()}
+
+
+def _heading_pages_pdfinfo(pdf_path):
     out = subprocess.run(["pdfinfo", "-dests", str(pdf_path)], capture_output=True, text=True, check=True).stdout
     pages = {}
     for line in out.splitlines():
@@ -254,8 +281,7 @@ def build_pdf(language, keep_html=False, chromium=None):
     OUTPUT.mkdir(exist_ok=True)
     pdf_path = OUTPUT / f"user_guide_{language}.pdf"
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as p:
-        exe = _find_chromium(chromium)
-        browser = p.chromium.launch(**({"executable_path": exe} if exe else {}))
+        browser = _launch(p, chromium)
         draft = Path(tmp) / "draft.pdf"
         _print_pdf(build_html(language), draft, tmp, browser)
         pages = _heading_pages(draft)

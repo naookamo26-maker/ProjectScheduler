@@ -1,0 +1,5 @@
+# 手元で配布物（.exe と利用者ガイドのPDF）を作るときに使う。手順は docs/packaging.md を参照。
+#   python build.py --install   # これらを入れてからビルドする
+-r requirements.txt
+-r requirements-docs.txt
+pyinstaller>=6.0

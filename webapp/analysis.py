@@ -1,7 +1,7 @@
 """
-プロジェクト分析タブの表示データ（`gui/tab_analysis.py` の置き換え。docs/web_migration_plan.md P4）。
+プロジェクト分析タブの表示データ（旧デスクトップ版の tab_analysis.py の置き換え。docs/web_migration_plan.md P4）。
 
-集計は `gui/summary_metrics.py` をそのまま使う（計算は今のアプリと同じ）。日程の結果はガントチャートと共有する
+集計は `gui/summary_metrics.py` をそのまま使う（計算は旧デスクトップ版と同じ）。日程の結果はガントチャートと共有する
 `ScheduleWorker` のものを読むだけで、このタブからは日程の計算を起こさない（結果が無ければ `request_schedule`
 で頼む）。画面（`web/js/tab_analysis.js`）はグラフを SVG で描く。
 

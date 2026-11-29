@@ -1,13 +1,10 @@
 """
-GUI(gui/db.py, gui/gantt_generator.py) と project_scheduler.py の連携を
-end-to-endで検証するスモークテスト。PySide6のQGraphicsシーン等、Qtの
-イベントループが必要なウィジェット層は対象外（gui/db.py・gui/gantt_generator.py
-はいずれもQt非依存であり、Qtを一切importせずに検証できる）。ウィジェット層の
-動作確認は開発時にheadless Qt（QT_QPA_PLATFORM=offscreen）で個別に実施済み。
+データ・計算の層（gui/db.py, gui/gantt_generator.py）と project_scheduler.py の連携を
+end-to-endで検証するスモークテスト。
 
 実行方法:
-    pip install pytest
-    pytest tests/test_gui_gantt_smoke.py -v
+    pip install pytest pandas numpy
+    pytest tests/test_gantt_smoke.py
 """
 
 import sys

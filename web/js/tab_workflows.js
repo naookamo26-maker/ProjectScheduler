@@ -1,4 +1,4 @@
-// ワークフロー設計タブ（gui/tab_workflows.py の置き換え。データと規則は webapp/workflows.py）。
+// ワークフロー設計タブ（旧デスクトップ版の tab_workflows.py の置き換え。データと規則は webapp/workflows.py）。
 // 左にワークフローの一覧、右に「ノードビュー」「テーブルビュー」。どちらも同じデータへの入り口で、一方の編集は他方にも反映される。
 // 選んでいるワークフロー・ビュー・選択中の項目は state.workflows に持ち、Undo で戻す UI 状態に含める。
 import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";

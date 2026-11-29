@@ -2,8 +2,10 @@
 
 ## 起動する
 
-<img class="inline-icon" src="app-icon" alt="アプリのアイコン"> のアイコンの `ProjectSchedulerGUI.exe` をダブルクリックすると起動します。
+<img class="inline-icon" src="app-icon" alt="アプリのアイコン"> のアイコンの `ProjectScheduler.exe` をダブルクリックすると起動します。
 インストールは不要で、この1ファイルだけで動きます。
+画面の表示には、Windows 10・11 に入っている Microsoft Edge の部品（WebView2）を使います。
+起動しないときは、Microsoft の「WebView2 ランタイム」を入れてください。
 起動しているあいだは、ウィンドウの左上とタスクバーにも同じアイコンが表示されます。
 
 起動した直後は、プロジェクトがまだ開かれていません。
@@ -78,4 +80,4 @@
 <figcaption>バージョン情報</figcaption>
 </figure>
 
-`ProjectSchedulerGUI.exe` のファイルのプロパティ（「詳細」タブ）でも、バージョンを確かめられます。
+`ProjectScheduler.exe` のファイルのプロパティ（「詳細」タブ）でも、バージョンを確かめられます。

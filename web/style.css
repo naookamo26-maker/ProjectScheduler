@@ -21,7 +21,7 @@
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, .06), 0 1px 1px rgba(15, 23, 42, .03);
   --shadow: 0 10px 30px rgba(15, 23, 42, .16), 0 2px 6px rgba(15, 23, 42, .08);
   --focus: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
-  /* 計画の状態帯: 背景・枠・文字（gui/plan_band.py と同じ色合い） */
+  /* 計画の状態帯: 背景・枠・文字（旧デスクトップ版の plan_band.py と同じ色合い） */
   --band-unconfirmed-bg: #eef1f5; --band-unconfirmed-border: #c3cad3; --band-unconfirmed-text: #3b4652;
   --band-confirmed-bg: #e3f1e6;   --band-confirmed-border: #86b893;   --band-confirmed-text: #1f4d2b;
   --band-draft-bg: #fff1d6;       --band-draft-border: #e0a526;       --band-draft-text: #6b4300;
@@ -121,7 +121,8 @@ td .datefield:hover .date-pick:not(:disabled), td .datefield:focus-within .date-
   flex: none; display: flex; align-items: center; gap: 14px; padding: 6px 12px; min-height: 50px;
   background: var(--surface); border-bottom: 1px solid var(--border); position: relative; z-index: 20;
 }
-.brand { display: flex; align-items: center; gap: 9px; min-width: 0; max-width: 260px; }
+/* 上部バーが狭いときは、ファイル名（…で省略できる）だけを縮める。メニュー・タブ・右のボタンは縮めない */
+.brand { flex: 0 1 260px; display: flex; align-items: center; gap: 9px; min-width: 40px; max-width: 260px; }
 .logo {
   flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: #fff;
   background: linear-gradient(135deg, #3b82f6, #6d5cf6); box-shadow: 0 2px 6px rgba(59, 92, 246, .35);
@@ -162,7 +163,7 @@ td .datefield:hover .date-pick:not(:disabled), td .datefield:focus-within .date-
 @keyframes pop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
 /* タブ（ピル型） */
-.tabs { display: flex; gap: 2px; padding: 3px; background: var(--surface-2); border-radius: 10px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabs { flex: none; display: flex; gap: 2px; padding: 3px; background: var(--surface-2); border-radius: 10px; }
 .tab {
   display: inline-flex; align-items: center; gap: 7px; white-space: nowrap;
   background: none; color: var(--text-muted); border: 0; border-radius: 8px; padding: 5px 12px; font-size: 13px;

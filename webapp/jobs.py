@@ -1,8 +1,8 @@
 """
-ジョブ作成タブの処理（`gui/tab_jobs.py` の置き換え。docs/web_migration_plan.md P2）。
+ジョブ作成タブの処理（旧デスクトップ版の tab_jobs.py の置き換え。docs/web_migration_plan.md P2）。
 
 画面（`web/js/tab_jobs.js`）は描画と入力だけを受け持ち、ルールの判断はここに置く
-（今の `tab_jobs.py` の同じ判断を、Qt なしで）。
+（旧デスクトップ版の `tab_jobs.py` の同じ判断を、Qt なしで）。
 
 - 絞り込み・並び替えは画面側で行うので、`jobs_snapshot` は全ジョブを素直に返す
   （1900件規模でも数百 KB）

@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 import i18n  # noqa: E402
 from js_strings import js_source_strings  # noqa: E402
 
-# 分類: core（pytestのみ。ソースを読むだけで、PySide6・pandasは要らない）
+# 分類: core（pytestのみ。ソースを読むだけで、pandasは要らない）
 pytestmark = pytest.mark.core
 
 SOURCE_FILES = sorted(

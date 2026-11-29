@@ -1,5 +1,10 @@
 # 画面仕様
 
+> **v2.0.0 で PySide6 のデスクトップ版を削除した。** 画面は Web 版（`web/`・`webapp/`、pywebview の窓）だけになった。
+> この文書の PySide6 の画面（`gui/tab_*.py`・`gui/main.py` などのウィジェット）についての記述は、当時の記録として残している。
+> データ・計算の層（`gui/db.py`・`gui/gantt_generator.py`・`project_scheduler.py` など）の説明は今も有効。
+> Web 版の構成は [`docs/web_migration_plan.md`](web_migration_plan.md) を参照。
+
 GUIは5タブ構成（基本情報設定／ワークフロー設計／ジョブ作成／ガントチャート／
 プロジェクト分析）。編集を行うのは前3つで、ガントチャートタブ・
 プロジェクト分析タブは表示専用。共通事項:

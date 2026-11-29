@@ -1,4 +1,4 @@
-// ガントチャートタブ（gui/tab_gantt.py の置き換え。表示の部分。編集・計画の確定は次の段階）。
+// ガントチャートタブ（旧デスクトップ版の tab_gantt.py の置き換え。表示の部分。編集・計画の確定は次の段階）。
 // 日程の計算は Python 側のワーカー（webapp/schedule_worker.py）が別スレッドで行い、終わると
 // schedule_updated の知らせが届く。このタブはそのたびにデータを受け取り直す。
 import { html, useEffect, useMemo, useRef, useState } from "../vendor/preact-htm.module.js";

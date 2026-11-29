@@ -5,12 +5,12 @@
 <figure>
 <div class="annotated">
 <img src="images/gantt_tab.png" alt="メイン画面の各部">
-<span class="pin" style="left:16.7%;top:2.1%">1</span>
-<span class="pin" style="left:6.0%;top:7.4%">2</span>
-<span class="pin" style="left:92.1%;top:7.4%">3</span>
-<span class="pin" style="left:35.3%;top:10.8%">4</span>
-<span class="pin" style="left:8.7%;top:25.2%">5</span>
-<span class="pin" style="left:28.6%;top:98.4%">6</span>
+<span class="pin" style="left:27.8%;top:3.1%">1</span>
+<span class="pin" style="left:7.6%;top:8.4%">2</span>
+<span class="pin" style="left:92.5%;top:8.4%">3</span>
+<span class="pin" style="left:65.1%;top:1.2%">4</span>
+<span class="pin" style="left:25.0%;top:15.1%">5</span>
+<span class="pin" style="left:28.8%;top:98.4%">6</span>
 </div>
 <figcaption>メイン画面（ガントチャートタブを開いたところ）</figcaption>
 </figure>
