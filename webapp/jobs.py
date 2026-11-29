@@ -27,6 +27,7 @@ from gui.plan_confirmation import (
     job_plan_summary,
 )
 from i18n import N_, tr
+from project_scheduler import _TEAM_COLOR_OVERFLOW, _TEAM_COLOR_PALETTE
 from webapp.api import handler
 from webapp.session import ApiError
 
@@ -72,22 +73,46 @@ def jobs_snapshot(api):
     plan_on = state.status != UNCONFIRMED
     summary = job_plan_summary(state) if plan_on else {}
     task_tags = {}
+    # 一覧の「タスク」列・概要のための集計（上書きの行から、無効・進行中・完了・上書きの数を数える）
+    stats = {}
     for o in db.list_all_job_task_overrides():
         tags = parse_tags(o["tags"])
         if tags:
             task_tags.setdefault(o["job_id"], set()).update(tags)
+        st = stats.setdefault(o["job_id"], {"inactive": 0, "in_progress": 0, "done": 0, "overridden": 0})
+        if o["is_active"] is not None and not o["is_active"]:
+            st["inactive"] += 1
+        elif o["status"] in ("in_progress", "done"):
+            st[o["status"]] += 1
+        if any(o[k] not in (None, "") for k in (
+                "is_active", "override_days", "override_milestone_id", "override_team_id", "start_pin_date", "status")):
+            st["overridden"] += 1
+    workflows = db.list_workflows()
+    task_count = {w["id"]: len(db.list_workflow_tasks(w["id"])) for w in workflows}
+    # 依存: このジョブが待っているジョブ（waits_on）。待たれている側は画面で逆引きする
+    waits_on = {}
+    for link in db.list_all_job_dependency_links():
+        waits_on.setdefault(link["job_id"], []).append(link["depends_on_job_id"])
     jobs = []
     for j in db.list_jobs():
         kind, changed, unconfirmed = summary.get(j["id"], (JOB_CONFIRMED, 0, 0))
+        st = stats.get(j["id"], {"inactive": 0, "in_progress": 0, "done": 0, "overridden": 0})
+        total = task_count.get(j["workflow_id"], 0)
         jobs.append({
             "id": j["id"], "name": j["name"], "workflow_id": j["workflow_id"],
             "milestone_id": j["default_milestone_id"], "priority": j["priority"],
             "tags": j["tags"], "task_tags": sorted(task_tags.get(j["id"], ())),
             "plan": {"kind": kind, "changed": changed, "unconfirmed": unconfirmed} if plan_on else None,
+            "tasks": {"total": total, "active": max(0, total - st["inactive"]), "done": st["done"],
+                      "in_progress": st["in_progress"], "overridden": st["overridden"]},
+            "waits_on": waits_on.get(j["id"], []),
         })
+    # ワークフローの色は、ガントチャートのワークフロー別の色と同じ（登録順に固定のパレット）
     return {
         "plan_on": plan_on,
-        "workflows": [{"id": w["id"], "name": w["name"]} for w in db.list_workflows()],
+        "workflows": [{"id": w["id"], "name": w["name"],
+                       "color": _TEAM_COLOR_PALETTE[i] if i < len(_TEAM_COLOR_PALETTE) else _TEAM_COLOR_OVERFLOW}
+                      for i, w in enumerate(workflows)],
         "milestones": [{"id": m["id"], "name": m["name"], "end_date": m["end_date"]} for m in db.list_milestones()],
         "teams": [{"id": t["id"], "name": t["name"]} for t in db.list_teams()],
         "jobs": jobs,

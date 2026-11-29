@@ -1,7 +1,7 @@
 // 画面の共通部品: メニュー・タブ・計画の状態帯・ダイアログ・トースト・空の状態の案内・オプション画面。
 import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import {
-  TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, showAbout, showOptions, undo,
+  TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, setThemeMode, showAbout, showOptions, undo,
 } from "./actions.js";
 import { menuLabel, tr } from "./i18n.js";
 import { WorkflowsTab } from "./tab_workflows.js";
@@ -27,6 +27,63 @@ function Menu({ id, label, items, openId, setOpenId }) {
           </button>`)}
     </div>`}
   </div>`;
+}
+
+// ---- アイコン（線で描く小さな SVG。色は文字色に従う） ------------------------------------------------
+
+const ICON_PATHS = {
+  basic: "M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4",
+  workflow: "M5 7h4v4H5zM15 4h4v4h-4zM15 14h4v4h-4zM9 9h3l3-3M12 9l3 7",
+  jobs: "M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01",
+  gantt: "M4 5h8M7 10h9M10 15h8M6 20h6M3 3v18",
+  analysis: "M4 20V10M10 20V4M16 20v-7M21 20H3",
+  undo: "M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3",
+  redo: "M15 14l5-5-5-5M20 9H10a6 6 0 000 12h3",
+  save: "M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6",
+  sun: "M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
+  moon: "M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z",
+  auto: "M12 3a9 9 0 100 18zM12 3a9 9 0 010 18",
+};
+
+export function Icon({ name, size = 16 }) {
+  return html`<svg class="icon" width=${size} height=${size} viewBox="0 0 24 24" aria-hidden="true"
+    fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d=${ICON_PATHS[name]} /></svg>`;
+}
+
+const THEME_NEXT = { auto: "light", light: "dark", dark: "auto" };
+
+// 上部バー: ロゴ・ファイル名・メニュー・タブ・Undo/Redo・保存・表示テーマ。
+export function AppBar() {
+  const s = useStore();
+  const project = s.app && s.app.project;
+  const isOpen = !!(project && project.open);
+  const themeTitle = { auto: tr("システムに合わせる"), light: tr("ライト"), dark: tr("ダーク") };
+  const themeIcon = { auto: "auto", light: "sun", dark: "moon" };
+  return html`<header class="appbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"><${Icon} name="gantt" size=${16} /></span>
+      <span class="doc" title=${isOpen ? (project.path || "") : ""}>
+        ${isOpen ? (project.name || tr("無題（未保存）")) : "Project Scheduler"}
+        ${isOpen && project.dirty && html`<span class="dirty" title=${tr("未保存の変更があります")}>●</span>`}
+      </span>
+    </div>
+    <${MenuBar} />
+    <${TabStrip} />
+    <div class="appbar-actions">
+      <button class="icon-btn" disabled=${!(isOpen && project.can_undo)} onClick=${undo}
+        title=${isOpen && project.undo_label ? tr("元に戻す: {label}", { label: project.undo_label }) : tr("元に戻す")}
+        aria-label=${tr("元に戻す")}><${Icon} name="undo" /></button>
+      <button class="icon-btn" disabled=${!(isOpen && project.can_redo)} onClick=${redo}
+        title=${isOpen && project.redo_label ? tr("やり直す: {label}", { label: project.redo_label }) : tr("やり直す")}
+        aria-label=${tr("やり直す")}><${Icon} name="redo" /></button>
+      <button class=${"btn save-btn" + (isOpen && project.dirty ? " primary" : "")} disabled=${!isOpen}
+        onClick=${save} title="Ctrl+S"><${Icon} name="save" size=${14} />${tr("保存")}</button>
+      <button class="icon-btn" onClick=${() => setThemeMode(THEME_NEXT[s.themeMode] || "auto")}
+        title=${tr("表示テーマ") + ": " + themeTitle[s.themeMode || "auto"]} aria-label=${tr("表示テーマ")}>
+        <${Icon} name=${themeIcon[s.themeMode || "auto"]} /></button>
+    </div>
+  </header>`;
 }
 
 export function MenuBar() {
@@ -101,29 +158,48 @@ export function EmptyState({ title, text, note }) {
 // タブの一覧。タブごとの中身は、段階（P2〜P6）で移すときに panel を差し替える。
 export function tabDefinitions() {
   return [
-    { title: tr("基本情報設定"), panel: BasicTab },
-    { title: tr("ワークフロー設計"), panel: WorkflowsTab },
-    { title: tr("ジョブ作成"), panel: JobsTab },
-    { title: tr("ガントチャート"), panel: GanttTab },
-    { title: tr("プロジェクト分析"), panel: AnalysisTab },
+    { title: tr("基本情報設定"), panel: BasicTab, icon: "basic" },
+    { title: tr("ワークフロー設計"), panel: WorkflowsTab, icon: "workflow" },
+    { title: tr("ジョブ作成"), panel: JobsTab, icon: "jobs" },
+    { title: tr("ガントチャート"), panel: GanttTab, icon: "gantt" },
+    { title: tr("プロジェクト分析"), panel: AnalysisTab, icon: "analysis" },
   ];
 }
 
-export function Tabs() {
+// タブの切り替え（上部バーの中）。Ctrl+1〜5 でも切り替えられる（app.js）
+export function TabStrip() {
   const s = useStore();
-  const tabs = tabDefinitions();
   const isOpen = !!(s.app && s.app.project.open);
-  const Panel = tabs[s.tab].panel;
-  return html`<div class="tabs" role="tablist">
-      ${tabs.map((t, i) => html`<button class="tab" role="tab" key=${i} disabled=${!isOpen}
-        aria-selected=${s.tab === i} onClick=${() => update({ tab: i })}>${t.title}</button>`)}
+  return html`<nav class="tabs" role="tablist">
+    ${tabDefinitions().map((t, i) => html`<button class="tab" role="tab" key=${i} disabled=${!isOpen}
+      aria-selected=${s.tab === i} title=${"Ctrl+" + (i + 1)} onClick=${() => update({ tab: i })}>
+      <${Icon} name=${t.icon} /><span class="tab-label">${t.title}</span></button>`)}
+  </nav>`;
+}
+
+export function TabPanel() {
+  const s = useStore();
+  const isOpen = !!(s.app && s.app.project.open);
+  const Panel = tabDefinitions()[s.tab].panel;
+  return html`<main class="tab-panel" role="tabpanel">
+    ${isOpen ? html`<${Panel} key=${s.tab} />` : html`<${Welcome} />`}
+  </main>`;
+}
+
+// プロジェクトを開いていないときの案内（新規作成・開くをその場で押せる）
+function Welcome() {
+  return html`<div class="welcome">
+    <div class="welcome-card">
+      <span class="logo big" aria-hidden="true"><${Icon} name="gantt" size=${28} /></span>
+      <h2>${tr("プロジェクトスケジューラー")}</h2>
+      <p>${tr("プロジェクトファイルを新規作成するか、開いてください")}</p>
+      <div class="welcome-actions">
+        <button class="btn primary" onClick=${newProject}>${menuLabel(tr("新規プロジェクト(&N)..."))}</button>
+        <button class="btn" onClick=${() => openProject()}>${menuLabel(tr("プロジェクトを開く(&O)..."))}</button>
+      </div>
+      <p class="note">${tr(".pschedule ファイルを窓へドラッグ＆ドロップしても開けます")}</p>
     </div>
-    <div class="tab-panel" role="tabpanel">
-      ${isOpen
-        ? html`<${Panel} key=${s.tab} />`
-        : html`<${EmptyState} title=${tr("プロジェクトスケジューラー")}
-            text=${tr("プロジェクトファイルを新規作成するか、開いてください")} />`}
-    </div>`;
+  </div>`;
 }
 
 export function StatusBar() {
@@ -133,10 +209,14 @@ export function StatusBar() {
     ? tr("開いているプロジェクト: {path}", { path: project.path || tr("無題（未保存）") })
     : tr("プロジェクトファイルを新規作成するか、開いてください");
   const schedule = s.app && s.app.schedule;
-  return html`<div class="statusbar">
+  const pending = schedule && schedule.state === "pending";
+  return html`<footer class="statusbar">
     <span class="path" title=${text}><bdi>${text}</bdi></span>
-    ${schedule && schedule.state === "pending" && html`<span>${tr("計算中")}</span>`}
-  </div>`;
+    ${project && project.open && html`<span class=${"save-state" + (project.dirty ? " dirty" : "")}>
+      ${project.dirty ? tr("未保存の変更があります") : tr("保存済み")}</span>`}
+    ${pending && html`<span class="busy"><i class="spinner"></i>${tr("計算中")}</span>`}
+    ${s.app && html`<span class="ver">v${s.app.version}</span>`}
+  </footer>`;
 }
 
 // ---- ダイアログ・トースト ---------------------------------------------------------------------------

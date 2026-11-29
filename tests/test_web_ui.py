@@ -155,7 +155,7 @@ def test_theme_follows_the_os_and_can_be_switched_by_hand(browser, app):
     assert light.evaluate("document.documentElement.dataset.theme") == "dark"
     assert background(light) == background(dark)  # 手動の切り替えが優先される
     set_theme(dark, "light")
-    assert background(dark) == "rgb(245, 246, 248)"
+    assert background(dark) == "rgb(243, 245, 248)"
     menu(light, "編集", "オプション")  # キャンセルでは変わらない
     light.select_option("#theme", "light")
     light.click(".dialog .btn:has-text('キャンセル')")

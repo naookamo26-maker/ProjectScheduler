@@ -2269,6 +2269,15 @@ class ProjectDatabase:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def list_all_job_dependency_links(self):
+        """全ジョブ分の依存リンク（job_id, depends_on_job_id）を1回のクエリで返す。
+        ジョブ一覧で「待っている／待たれている」の数を出すため（ジョブ数だけ
+        list_job_dependency_links() を呼ばずに済ませる）。"""
+        rows = self._conn.execute(
+            "SELECT job_id, depends_on_job_id FROM job_dependency_links ORDER BY id"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
     def _upsert_dependency_pair(self, job_id, workflow_task_id, depends_on_job_id,
                                  depends_on_workflow_task_id, source_link_id):
         """依存テンプレートから展開されるタスク対応を追加する。同じ組み合わせ
