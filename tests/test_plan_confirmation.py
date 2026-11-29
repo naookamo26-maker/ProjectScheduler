@@ -186,7 +186,10 @@ def test_editing_a_task_moves_only_it_and_its_successors(tmp_path):
 
     db, ids = _plan_project(tmp_path, lines=1)
     df, _, _ = _compute(db)
-    confirm_all(db, df)
+    # 確定日を開発開始より前に固定する（実際の今日だと、過去の予定が「開始済み」扱いになり
+    # テストが実行日に左右される）
+    with patch("gui.plan_actions._now", return_value="2026-04-01T09:00:00"):
+        confirm_all(db, df)
     before = _positions(df)
     j0 = ids["jobs"][0]
     db.update_job_task_override_fields(j0, ids["t1"], override_days=9)
