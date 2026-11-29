@@ -178,7 +178,8 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
     <svg ref=${svgRef} tabindex="0" class=${"wsvg" + (drag && drag.type === "pan" && drag.moved ? " panning" : "")}
       onPointerDown=${onPointerDown} onPointerMove=${onPointerMove} onPointerUp=${onPointerUp}
       onDblClick=${onDouble} onContextMenu=${onContext} onKeyDown=${onKeyDown}>
-      <defs><marker id="warrow" markerWidth="1" markerHeight="1"></marker></defs>
+      <defs><marker id="warrow" markerWidth="1" markerHeight="1"></marker>
+        <clipPath id="wnode-clip"><rect width=${NODE_W} height=${NODE_H} rx="10" /></clipPath></defs>
       <g transform=${`translate(${view.tx},${view.ty}) scale(${view.k})`}>
         ${g.nodes.length > 0 && html`<g class="wmarker"><line x1=${mx0} x2=${mx1} y1=${markerY} y2=${markerY} />
           <line x1=${mx0} x2=${mx0} y1=${markerY - 6} y2=${markerY + 6} /><line x1=${mx1} x2=${mx1} y1=${markerY - 6} y2=${markerY + 6} />
@@ -200,13 +201,13 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
         })}
         ${g.nodes.map((n) => {
           const q = place("t", n); const on = selSet.has(keyOf("t", n.id));
-          return html`<g key=${"t" + n.id} class=${"wnode" + (on ? " selected" : "")} transform=${`translate(${q.x},${q.y})`}>
+          return html`<g key=${"t" + n.id} class=${"wnode" + (on ? " selected" : "")} transform=${`translate(${q.x},${q.y})`} style=${{ "--tc": n.color }}>
             <title>${n.name}\n${n.team_name} · ${tr("{default_days}日", { default_days: n.days })}</title>
             <rect width=${NODE_W} height=${NODE_H} rx="10" class="wnode-body" data-k="t" data-id=${n.id} />
-            <rect x="7" y="10" width="4" height=${NODE_H - 20} rx="2" fill=${n.color} class="wnode-strip" pointer-events="none" />
-            <text x="20" y="26" class="wnode-name" pointer-events="none">${clip(n.name, NODE_W - 30, 13)}</text>
-            <circle cx="24" cy="44" r="4" fill=${n.color} class="wnode-dot" pointer-events="none" />
-            <text x="33" y="48" class="wnode-sub" pointer-events="none">${clip(n.team_name, NODE_W - 92, 11)}</text>
+            <rect width="10" height=${NODE_H} fill=${n.color} clip-path="url(#wnode-clip)" class="wnode-strip" pointer-events="none" />
+            <text x="22" y="26" class="wnode-name" pointer-events="none">${clip(n.name, NODE_W - 32, 13)}</text>
+            <circle cx="26" cy="44" r="4" fill=${n.color} class="wnode-dot" pointer-events="none" />
+            <text x="35" y="48" class="wnode-sub" pointer-events="none">${clip(n.team_name, NODE_W - 95, 11)}</text>
             <rect x=${NODE_W - 52} y="35" width="40" height="18" rx="9" class="wnode-days-bg" pointer-events="none" />
             <text x=${NODE_W - 32} y="48" text-anchor="middle" class="wnode-days" pointer-events="none">${tr("{default_days}日", { default_days: n.days })}</text>
             <circle cx="0" cy=${NODE_H / 2} r=${ANCHOR_R} class="wanchor" pointer-events="none" />

@@ -831,14 +831,16 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .wsvg.panning { cursor: grabbing; }
 .wempty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-muted); pointer-events: none; }
 /* タスクのノード: カード（面の色・枠・影）。チームの色は左の縦の帯とチーム名の前の点で示す */
-.wnode-body { fill: var(--surface); stroke: var(--border-strong); stroke-width: 1; cursor: move; filter: drop-shadow(0 1px 2px rgba(15, 23, 42, .16)); }
+.wnode-body { fill: color-mix(in srgb, var(--tc, transparent) 9%, var(--surface)); stroke: var(--border-strong); stroke-width: 1; cursor: move;
+  filter: drop-shadow(0 2px 4px rgba(15, 23, 42, .18)); }
 .wnode:hover .wnode-body { stroke: var(--text-muted); filter: drop-shadow(0 4px 10px rgba(15, 23, 42, .22)); }
 .wnode.selected .wnode-body { stroke: var(--accent); stroke-width: 2.5; }
 .wnode-name { font-size: 13px; font-weight: 700; fill: var(--text); }
 .wnode-sub { font-size: 11px; fill: var(--text-muted); }
 .wnode-days-bg { fill: var(--surface-2); stroke: var(--border); stroke-width: 1; }
 .wnode-days { font-size: 10.5px; font-weight: 700; fill: var(--text); }
-.wgraph { background-color: var(--surface); background-image: radial-gradient(circle, var(--border) 1px, transparent 1.2px); background-size: 22px 22px; }
+/* キャンバスは一段沈んだ色（--bg）にして、ノード（--surface）を浮かせる */
+.wgraph { background-color: var(--bg); background-image: radial-gradient(circle, var(--border-strong) 1px, transparent 1.2px); background-size: 22px 22px; }
 .wanchor { fill: var(--surface); stroke: var(--text-muted); stroke-width: 1.5; }
 .wanchor.out { cursor: crosshair; fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
 .wedge-line { fill: none; stroke: var(--g-arrow); stroke-width: 2; opacity: .75; }
