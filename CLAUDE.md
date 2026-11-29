@@ -113,6 +113,7 @@
 | `docs/packaging.md` (72行) | `.exe`ビルド手順 | `packaging/`やビルドを触るとき |
 | `docs/user_guide/` | 利用者向けドキュメント（原稿・撮影/ビルドの手順・執筆方針は`outline.md`） | 利用者向けドキュメントを書く・直すとき。画面を変えたら画像の撮り直しを検討する |
 | `docs/project_analysis_tab_design.md` (337行) | プロジェクト分析タブ（実装中）の設計案 | プロジェクト分析タブの実装・仕様を検討するときだけ |
+| `docs/web_migration_plan.md` (377行) | 画面の Web 化（PySide6 → pywebview）の全面移行計画・進み具合 | Web 化の作業をするとき・`prototype/webview_jobs/` を触るとき |
 
 コードを読むときは、まず`grep -n`で対象の定義位置を特定し、その周辺だけを読む。
 特に大きいモジュール（`gui/db.py` 1550行、`project_scheduler.py` 1839行、
