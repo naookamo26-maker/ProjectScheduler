@@ -26,12 +26,16 @@ export function toast(message, kind = "info") {
   setTimeout(() => update({ toasts: state.toasts.filter((t) => t.id !== id) }), kind === "error" ? 8000 : 3500);
 }
 
-export function showError(error) {
+export function showError(error, title) {
   return showDialog({
-    title: tr("エラー"),
+    title: title || tr("エラー"),
     body: error instanceof Error ? error.message : String(error),
     buttons: [{ label: "OK", value: true, primary: true }],
   });
+}
+
+export function infoDialog(title, body) {
+  return showDialog({ title, body, buttons: [{ label: "OK", value: true, primary: true }] });
 }
 
 export async function confirmDialog(title, body) {
@@ -110,7 +114,7 @@ export async function newProject() {
   if (!(await confirmDiscard())) return;
   try {
     setApp(await call("new_project", [true]));
-    update({ tab: 0 });
+    update({ tab: 0, selectedJobId: null, selectedDep: null });
   } catch (e) { await showError(e); }
 }
 
@@ -124,7 +128,7 @@ export async function openProject(droppedPath) {
   if (!path) return;
   try {
     setApp(await call("open_project", [path, true]));
-    update({ tab: 0 });
+    update({ tab: 0, selectedJobId: null, selectedDep: null });
     requestScheduleSoon();
   } catch (e) { await showError(e); }
 }
@@ -170,7 +174,7 @@ export async function quit() {
 // Undo の記録に添える UI 状態。Undo/Redo で戻したときは、タブを切り替え、dataRevision を
 // 進める（各タブは dataRevision が変わったら読み直す）。
 export function currentUiState() {
-  return { tab: state.tab };
+  return { tab: state.tab, jobs: { selected: state.selectedJobId, dep: state.selectedDep } };
 }
 
 async function history(name) {
@@ -182,6 +186,7 @@ async function history(name) {
     setApp(r.state);
     const ui = r.ui_state;
     if (ui && Number.isInteger(ui.tab) && ui.tab >= 0 && ui.tab < TAB_COUNT) update({ tab: ui.tab });
+    if (ui && ui.jobs) update({ selectedJobId: ui.jobs.selected, selectedDep: ui.jobs.dep });
     update({ dataRevision: (state.dataRevision || 0) + 1 });
     requestScheduleSoon();
   } catch (e) { await showError(e); }

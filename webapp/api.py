@@ -74,7 +74,10 @@ class Api:
             self.bridge.begin_call(ui_state)
             return {"result": fn(self, *args)}
         except ApiError as e:
-            return {"error": str(e), "code": e.code}
+            response = {"error": str(e), "code": e.code}
+            if e.data is not None:
+                response["data"] = e.data
+            return response
         except Exception as e:  # noqa: BLE001 - 画面へ理由を出すため
             return {"error": str(e) or e.__class__.__name__, "code": "error"}
 
@@ -255,3 +258,7 @@ def _reset_options(api):
 def _translations(api):
     """画面（JS）の `tr()` が使う辞書 {原文: 訳}。日本語（原文）なら空。"""
     return {"language": i18n.current_language(), "catalog": i18n.load_catalog(i18n.current_language())}
+
+
+# タブごとの処理（同じ表 `_HANDLERS` に足す）。ここより後に import する（handler を使うため）。
+from webapp import jobs  # noqa: E402,F401

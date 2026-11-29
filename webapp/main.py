@@ -108,8 +108,16 @@ def make_server(api, port=0, token=None, directory=None):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
             self._json(api.call_json(body))
 
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    server.daemon_threads = True
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def handle_error(self, request, client_address):
+            # 画面（ブラウザ）が閉じて、待っていた問い合わせが切れたときの例外は無視する
+            if isinstance(sys.exc_info()[1], ConnectionError):
+                return
+            super().handle_error(request, client_address)
+
+    server = Server(("127.0.0.1", port), Handler)
     server.token = token
     server.url = f"http://127.0.0.1:{server.server_address[1]}/"
     return server

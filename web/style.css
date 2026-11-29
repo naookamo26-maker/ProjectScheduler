@@ -94,7 +94,7 @@ button:disabled { cursor: default; }
 .tab:hover:not(:disabled) { background: var(--hover); }
 .tab[aria-selected="true"] { background: var(--surface); font-weight: 600; }
 .tab:disabled { color: var(--text-muted); opacity: .6; }
-.tab-panel { flex: 1; min-height: 0; overflow: auto; background: var(--surface); }
+.tab-panel { flex: 1; min-height: 0; overflow: auto; background: var(--surface); display: flex; flex-direction: column; }
 
 /* 空の状態の案内 */
 .empty-state {
@@ -161,3 +161,76 @@ button:disabled { cursor: default; }
   border-radius: 999px; background: var(--surface-2); color: var(--text);
 }
 .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+
+/* ---- ジョブ作成タブ ---- */
+.jobs-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 8px; gap: 8px; }
+.section { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); min-height: 0; display: flex; flex-direction: column; }
+.section-head { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.section-head h3 { margin: 0; font-size: 13px; color: var(--text-muted); font-weight: 600; }
+.toolbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.toolbar .count { color: var(--text-muted); font-size: 12px; margin-left: 4px; }
+.btn.small { padding: 1px 8px; font-size: 12px; }
+.filters { flex: none; }
+.collapse-head { text-align: left; padding: 6px 10px; background: none; border: 0; color: var(--text); font-weight: 600; }
+.collapse-head .caret { display: inline-block; width: 1.2em; color: var(--text-muted); }
+.filter-body { padding: 2px 10px 8px; display: flex; flex-direction: column; gap: 4px; }
+.filter-row { display: flex; align-items: center; gap: 8px; }
+.filter-title { flex: 0 0 8em; color: var(--text-muted); }
+.filter-items { display: flex; flex-wrap: wrap; gap: 2px 14px; flex: 1; }
+.filter-item { white-space: nowrap; }
+.jobs-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px; }
+.jobs-right { min-height: 0; display: grid; grid-template-rows: 1fr 1fr; gap: 8px; }
+.jobs-main input, .jobs-main select, .dialog .pick-list { color: var(--text); }
+.jobs-main input[type="text"], .jobs-main input[type="number"], .jobs-main input[type="date"], .jobs-main select, .jobs-main input:not([type]) {
+  background: var(--bg); border: 1px solid transparent; border-radius: 4px; padding: 2px 6px; min-width: 0; width: 100%;
+}
+.jobs-main input:hover:not(:disabled), .jobs-main select:hover:not(:disabled) { border-color: var(--border); }
+.jobs-main input:focus, .jobs-main select:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+.jobs-main input:disabled, .jobs-main select:disabled { opacity: .5; }
+.jobs-main input[type="checkbox"] { width: auto; }
+
+/* ジョブ一覧 */
+.vlist { flex: 1; min-height: 0; overflow-y: auto; position: relative; }
+.vlist-empty { padding: 16px; color: var(--text-muted); text-align: center; }
+.jrow { display: grid; grid-template-columns: 2.2fr 1.5fr 1.7fr 90px 1.4fr; gap: 6px; align-items: center; padding: 0 8px; }
+.jrow:has(.c-plan), .jrow.jheader:has(button:nth-child(6)) { grid-template-columns: 2.2fr 1.5fr 1.7fr 90px 1.4fr 110px; }
+.vrow { left: 0; right: 0; border-bottom: 1px solid var(--border); display: flex; align-items: center; }
+.vrow > .jrow { flex: 1; }
+.jrow.selected { background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: inset 3px 0 0 var(--accent); height: 100%; align-items: center; }
+.jrow:not(.jheader):hover { background: var(--hover); }
+.jheader { background: var(--surface-2); border-bottom: 1px solid var(--border); height: 30px; position: sticky; top: 0; }
+.jhead { background: none; border: 0; text-align: left; font-weight: 600; color: var(--text-muted); padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jhead.sorted { color: var(--text); }
+.c-plan { font-size: 12px; color: var(--text-muted); padding: 0 4px; }
+.c-plan.plan-changed { color: var(--danger); }
+.c-plan.plan-unconfirmed, .t-plan.unconfirmed { background: repeating-linear-gradient(135deg, transparent 0 4px, var(--border) 4px 5px); }
+.c-plan.plan-partial { color: var(--text); }
+
+/* 表（タスク上書き・依存先ジョブ） */
+.table-scroll { flex: 1; min-height: 0; overflow: auto; }
+table.grid { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.grid th { position: sticky; top: 0; background: var(--surface-2); text-align: left; padding: 4px 6px; color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap; }
+table.grid td { padding: 2px 4px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+table.grid tr.off .t-name { color: var(--text-muted); text-decoration: line-through; }
+table.tasks .t-name { padding-left: 6px; white-space: nowrap; }
+table.tasks .t-active { text-align: center; }
+.t-plan { white-space: pre-line; font-size: 11px; line-height: 1.25; min-width: 9em; }
+.t-plan.changed, .jobs-main .changed { color: var(--danger); }
+table.deps tr { cursor: default; }
+table.deps tr.selected { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+table.deps .indent { padding-left: 24px; }
+table.plain { border-collapse: collapse; width: 100%; }
+table.plain th, table.plain td { padding: 3px 8px; border-bottom: 1px solid var(--border); text-align: left; }
+.pick-list { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; padding: 4px 8px; margin-top: 4px; }
+.pick { display: block; padding: 2px 0; }
+.warn { margin-top: 8px; color: var(--danger); }
+
+table.tasks { min-width: 940px; }
+table.tasks td select { min-width: 130px; }
+table.tasks .t-days { min-width: 96px; }
+table.tasks .t-pin { min-width: 140px; }
+table.tasks .t-tags { min-width: 100px; }
+table.deps { min-width: 420px; }
+.jobs-right { grid-template-columns: minmax(0, 1fr); }
+.section { min-width: 0; }
+.section-head { flex-wrap: wrap; }

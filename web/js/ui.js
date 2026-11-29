@@ -4,6 +4,7 @@ import {
   TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, showAbout, showOptions, undo,
 } from "./actions.js";
 import { menuLabel, tr } from "./i18n.js";
+import { JobsTab } from "./tab_jobs.js";
 import { state, update, useStore } from "./store.js";
 
 // ---- メニュー ---------------------------------------------------------------------------------
@@ -83,7 +84,7 @@ export function tabDefinitions() {
   return [
     { title: tr("基本情報設定"), panel: placeholder(tr("基本情報設定"), tr("プロジェクト名・開始日・マイルストーン・チーム・休業日をここで設定します。")) },
     { title: tr("ワークフロー設計"), panel: placeholder(tr("ワークフロー設計"), tr("ワークフローとタスクの依存関係、およびワークフロー間の依存テンプレートをここで設計します。")) },
-    { title: tr("ジョブ作成"), panel: placeholder(tr("ジョブ作成"), tr("ジョブ（ワークフローの実体化）と、ジョブをまたぐ依存関係をここで作成します。")) },
+    { title: tr("ジョブ作成"), panel: JobsTab },
     { title: tr("ガントチャート"), panel: placeholder(tr("ガントチャート"), tr("現在の設定でのスケジューリング結果を、ファイル出力せずにその場で確認できます。")) },
     { title: tr("プロジェクト分析"), panel: placeholder(tr("プロジェクト分析"), tr("ガントチャートタブの計算結果を、KPI・マイルストーン別サマリーとして集計表示します。")) },
   ];

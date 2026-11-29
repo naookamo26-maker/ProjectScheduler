@@ -1,83 +1,15 @@
 """画面（web/）の自動テスト。`--browser` モードのサーバーを Playwright（Chromium）で開いて操作する
 （docs/web_migration_plan.md 1-1）。Playwright と Chromium が無い環境では skip になる。"""
 
-import glob
-import threading
-
 import pytest
 
 import i18n
 from gui.db import ProjectDatabase
+from web_helpers import app, browser, build_minimal, menu, on_db, page  # noqa: F401 - fixture を使う
 from webapp import api as api_module
-from webapp.api import Api
-from webapp.events import EventQueue
-from webapp.main import make_server
 from webapp.settings import AppSettings
 
 pytestmark = pytest.mark.web
-
-sync_api = pytest.importorskip("playwright.sync_api")
-
-
-@pytest.fixture(scope="module")
-def browser():
-    with sync_api.sync_playwright() as p:
-        try:
-            b = p.chromium.launch()
-        except Exception:  # noqa: BLE001 - 同梱版が無い環境では、置いてある Chromium を使う
-            paths = glob.glob("/opt/pw-browsers/chromium")
-            if not paths:
-                pytest.skip("Chromium が見つかりません")
-            b = p.chromium.launch(executable_path=paths[0], args=["--no-sandbox"])
-        yield b
-        b.close()
-
-
-@pytest.fixture
-def app(tmp_path):
-    i18n.set_language("ja")
-    settings = AppSettings(str(tmp_path / "s.ini"))
-    api = Api(settings=settings, events=EventQueue())
-    server = make_server(api)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield type("App", (), {"api": api, "url": server.url, "settings": settings, "tmp": tmp_path})
-    server.shutdown()
-    server.server_close()
-    api.shutdown()
-    i18n.set_language("ja")
-
-
-@pytest.fixture
-def page(browser, app):
-    context = browser.new_context(viewport={"width": 1100, "height": 700})
-    p = context.new_page()
-    p.errors = []
-    p.on("pageerror", lambda e: p.errors.append(str(e)))
-    p.goto(app.url)
-    p.wait_for_selector(".menubar")
-    yield p
-    assert p.errors == [], p.errors
-    context.close()
-
-
-def menu(page, name, item):
-    page.click(f".menubar .menu > button:has-text('{name}')")
-    page.click(f".menu-item:has-text('{item}')")
-
-
-def on_db(app, fn):
-    return app.api._db_thread.submit(lambda: fn(app.api.session.db)).result()
-
-
-def build_minimal(db):
-    db.set_project("テスト", "2026-01-05")
-    team = db.add_team("チームA", 2)
-    ms = db.add_milestone("M1", "2026-06-01")
-    wf = db.add_workflow("WF")
-    t1 = db.add_workflow_task(wf, "設計", team, 3)
-    t2 = db.add_workflow_task(wf, "実装", team, 5)
-    db.add_task_dependency(wf, t1, t2)
-    db.add_job("ジョブ1", wf, ms, 1)
 
 
 def test_empty_state_before_a_project_is_opened(page):
@@ -206,6 +138,8 @@ def set_theme(page, mode):
     page.select_option("#theme", mode)
     page.click(".dialog .btn.primary")
     page.wait_for_selector(".dialog", state="detached")
+    # 保存できたあとに反映される（ダイアログが閉じた直後はまだ）
+    page.wait_for_function("m => (document.documentElement.dataset.theme || 'auto') === m", arg=mode)
 
 
 def test_theme_follows_the_os_and_can_be_switched_by_hand(browser, app):

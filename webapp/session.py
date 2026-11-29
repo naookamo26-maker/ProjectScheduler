@@ -26,9 +26,10 @@ CODE_NO_PROJECT = "no_project"
 class ApiError(Exception):
     """画面に理由を返すための例外。code は画面が分岐に使う短い名前（無ければ None）。"""
 
-    def __init__(self, message, code=None):
+    def __init__(self, message, code=None, data=None):
         super().__init__(message)
         self.code = code
+        self.data = data  # 画面が続きの操作に使う付属の情報（無ければ None）
 
 
 class Session:

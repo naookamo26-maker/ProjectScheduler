@@ -2,9 +2,10 @@
 // 窓（pywebview）でもブラウザ（--browser）でも同じ呼び方で、違いはここに閉じ込める。
 
 export class ApiError extends Error {
-  constructor(message, code) {
+  constructor(message, code, data) {
     super(message);
     this.code = code || null;
+    this.data = data === undefined ? null : data; // 続きの操作に使う付属の情報
   }
 }
 
@@ -38,7 +39,7 @@ export async function call(name, args = []) {
     });
     res = await r.json();
   }
-  if (res.error !== undefined) throw new ApiError(res.error, res.code);
+  if (res.error !== undefined) throw new ApiError(res.error, res.code, res.data);
   return res.result;
 }
 
