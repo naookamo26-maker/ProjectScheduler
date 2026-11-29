@@ -139,23 +139,35 @@ export function ContextMenu({ at, data, edit, openEditor, askDays, close }) {
     onClick=${() => { close(); run(); }}>${label}</button>`;
   const currentStatus = common(rows, (r) => r.status);
   const currentTeam = common(rows, (r) => r.team_id);
-  // 画面の外へはみ出さないように寄せる
-  const style = { left: `${Math.min(at.x, window.innerWidth - 240)}px`, top: `${Math.min(at.y, window.innerHeight - 420)}px` };
+  // 画面の外へはみ出さないように寄せる。サブメニューは、右に出る余地が無ければ左に出す
+  const style = { left: `${Math.min(at.x, window.innerWidth - 200)}px`, top: `${Math.min(at.y, window.innerHeight - 250)}px` };
+  const flip = at.x > window.innerWidth - 400;
   return html`<div class="ctxmenu" role="menu" style=${style}>
     <div class="ctx-title">${title}</div><div class="ctx-sep"></div>
     ${item(tr("編集…"), openEditor)}
-    <div class="ctx-sep"></div>
     ${item(tr("開始日を固定"), () => edit("pin"), { disabled: !notStarted.length })}
     ${item(tr("固定を解除"), () => edit("unpin"), { disabled: !notStarted.some((r) => r.start_pin_date) })}
     ${item(tr("日数を増減…"), askDays, { disabled: !notDone.length })}
     ${item(tr("既定の日数に戻す"), () => edit("days_reset"), { disabled: !notDone.some((r) => r.override_days != null) })}
-    <div class="ctx-head">${tr("状態")}</div>
-    ${[["", tr("未着手")], ["in_progress", tr("進行中")], ["done", tr("完了")]].map(([v, label]) => item(label, () => edit("status", v === "" ? null : v),
-      { checked: (currentStatus === MIXED ? null : (currentStatus || "")) === v }))}
-    <div class="ctx-head ${!notDone.length ? "off" : ""}">${tr("チーム")}</div>
-    ${item(tr("（既定を使用）"), () => edit("team", null), { disabled: !notDone.length, checked: currentTeam === null })}
-    ${data.teams.map((t) => item(t.name, () => edit("team", t.id), { disabled: !notDone.length, checked: currentTeam === t.id }))}
+    <div class="ctx-sep"></div>
+    <${Submenu} label=${tr("状態")} flip=${flip}>
+      ${[["", tr("未着手")], ["in_progress", tr("進行中")], ["done", tr("完了")]].map(([v, label]) => item(label, () => edit("status", v === "" ? null : v),
+        { checked: (currentStatus === MIXED ? null : (currentStatus || "")) === v }))}
+    </${Submenu}>
+    <${Submenu} label=${tr("チーム")} flip=${flip} disabled=${!notDone.length}>
+      ${item(tr("（既定を使用）"), () => edit("team", null), { checked: currentTeam === null })}
+      ${data.teams.map((t) => item(t.name, () => edit("team", t.id), { checked: currentTeam === t.id }))}
+    </${Submenu}>
     <div class="ctx-sep"></div>
     ${item(tr("無効にする"), () => edit("disable"), { disabled: !notStarted.length })}
+  </div>`;
+}
+
+// 右に開く入れ子のメニュー（マウスを乗せる・押すと開く）
+function Submenu({ label, flip, disabled, children }) {
+  const [open, setOpen] = useState(false);
+  return html`<div class="ctx-sub" onMouseEnter=${() => !disabled && setOpen(true)} onMouseLeave=${() => setOpen(false)}>
+    <button class=${"ctx-item has-sub" + (open ? " open" : "")} disabled=${disabled} onClick=${() => setOpen(!open)}>${label}<span class="arrow">▸</span></button>
+    ${open ? html`<div class=${"ctxmenu ctx-submenu" + (flip ? " flip" : "")} role="menu">${children}</div>` : null}
   </div>`;
 }

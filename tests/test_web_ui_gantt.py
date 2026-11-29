@@ -396,6 +396,7 @@ def test_the_placement_slider_commits_once_and_is_undoable(page, ids, app):
     assert app.api.call("gantt_view")["result"].get("state") in ("fresh", "pending", "stale")
     assert app.api.call("app_state")["result"]["project"]["undo_label"] == "配置を変更"
     page.wait_for_function("window.__ps.gantt.model && document.querySelector('.ratio-number').value === '20'")
+    page.wait_for_function("window.__ps.state.app.project.can_undo")  # 状態の更新を待ってから
     menu(page, "編集", "元に戻す")
     page.wait_for_function("document.querySelector('.ratio-number').value === '70'")
 
@@ -556,8 +557,9 @@ def test_the_right_click_menu_acts_on_the_selection_and_disables_what_does_not_a
     # 状態・チームは、今の値に印が付く
     page.mouse.click((b["x1"] + b["x2"]) / 2, b["y"], button="right")
     page.wait_for_selector(".ctxmenu")
-    assert "checked" in page.get_attribute(".ctx-item:has-text('未着手')", "class")
-    page.click(".ctx-item:has-text('進行中')")
+    page.hover(".ctx-sub:has-text('状態')")  # 状態・チームは、右に開くサブメニュー
+    assert "checked" in page.get_attribute(".ctx-submenu .ctx-item:has-text('未着手')", "class")
+    page.click(".ctx-submenu .ctx-item:has-text('進行中')")
     page.wait_for_function("document.querySelector('.e-pin') && document.querySelector('.e-pin').disabled")
     assert override(app, ids, "j1", "a1")["status"] == "in_progress"
 
@@ -589,3 +591,53 @@ def test_a_move_of_started_and_not_started_tasks_says_how_many_were_skipped(page
     drag(page, x, b["y"], x + 34 * 2, b["y"])
     page.wait_for_function("document.title.includes('*')")
     page.wait_for_function("document.querySelector('.gstatus').innerText.includes('進行中・完了の1件には適用しませんでした。')")
+
+
+def test_the_context_menu_is_compact_with_submenus_and_fits_on_the_screen(page, ids):
+    open_gantt(page)
+    select_bars(page, ("ジョブ1", "設計"))
+    box = page.locator(".gscroll").bounding_box()
+    page.mouse.click(box["x"] + 400, box["y"] + 120, button="right")
+    page.wait_for_selector(".ctxmenu")
+    assert page.locator(".ctxmenu >> nth=0").bounding_box()["height"] < 260  # 以前は600px 近かった
+    assert not page.is_visible(".ctx-submenu")
+    page.hover(".ctx-sub:has-text('チーム')")
+    page.wait_for_selector(".ctx-submenu")
+    assert page.locator(".ctx-submenu .ctx-item").count() == 3  # （既定を使用）＋2チーム
+    page.hover(".ctx-item:has-text('開始日を固定')")  # 別の項目へ移ると、サブメニューは閉じる
+    page.wait_for_selector(".ctx-submenu", state="detached")
+
+
+def test_the_side_panel_can_be_collapsed_and_resized_and_is_remembered(page, ids, app):
+    open_gantt(page)
+    width = lambda: page.evaluate("document.querySelector('.gside').getBoundingClientRect().width")  # noqa: E731
+    chart = lambda: page.evaluate("document.querySelector('.gwrap').getBoundingClientRect().width")  # noqa: E731
+    w0, c0 = width(), chart()
+    assert 280 < w0 < 300
+    # 境目をドラッグして広げる
+    r = page.locator(".side-resizer").bounding_box()
+    page.mouse.move(r["x"] + 2, r["y"] + 50); page.mouse.down(); page.mouse.move(r["x"] - 120, r["y"] + 50, steps=5); page.mouse.up()
+    page.wait_for_function(f"document.querySelector('.gside').getBoundingClientRect().width > {w0 + 100}")
+    assert chart() < c0  # チャートは狭くなる
+    # 上限・下限
+    page.mouse.move(r["x"] - 118, r["y"] + 50)
+    r2 = page.locator(".side-resizer").bounding_box()
+    page.mouse.move(r2["x"] + 2, r2["y"] + 50); page.mouse.down(); page.mouse.move(r2["x"] + 2000, r2["y"] + 50, steps=5); page.mouse.up()
+    page.wait_for_function("document.querySelector('.gside').getBoundingClientRect().width <= 222")
+    # たたむ → 細い帯だけが残り、チャートが広がる。開くと戻る
+    page.click(".side-toggle")
+    page.wait_for_selector(".gside.collapsed")
+    assert width() < 40 and chart() > c0
+    page.reload()  # 覚えている
+    page.wait_for_selector(".tab:not([disabled])")
+    open_gantt(page)
+    page.wait_for_selector(".gside.collapsed")
+    saved = AppSettings(app.settings.path)
+    assert saved.get_ui_state("gantt/side_collapsed") == "true" and int(saved.get_ui_state("gantt/side_width")) <= 222
+    page.click(".gside.collapsed .side-toggle")
+    page.wait_for_selector(".gside:not(.collapsed)")
+    assert 200 < width() < 240
+    # 折りたたんだままでも、選択やチャートの操作は効く
+    page.click(".side-toggle")
+    select_bars(page, ("ジョブ1", "設計"))
+    assert page.evaluate("window.__ps.gantt.selected.length") == 1

@@ -13,6 +13,9 @@ import { FilterRow, NONE, splitTags } from "./tab_jobs.js";
 // 受け取ったデータ。タブを行き来しても、内容が変わっていなければ送り直さず、作り直さない
 const cache = { revision: null, payload: null };
 
+const SIDE_MIN = 220;
+const SIDE_MAX = 640;
+
 const PREF_NAMES = ["gantt/grouping", "gantt/order", "gantt/descending", "gantt/arrows"];
 
 // 前回の並びを保ったまま、今の顔ぶれ（fresh＝今の規則での並び）に合わせる（gui/gantt_row_order.py の keep_order）。
@@ -35,20 +38,20 @@ function Side({ gantt, selected, focusTeams, setFocusTeams, onSelectTask, onClea
   const statusText = [tr("未着手"), tr("進行中"), tr("完了")];
   const info = selected.length === 1 ? selected[0] : null;
   if (selected.length > 1) { // 複数選択（編集は次の段階）。選んだタスクの一覧
-    return html`<aside class="gside">
+    return html`<div class="gside-body">
       <h3>${tr("選択中の{n}件のタスク", { n: selected.length })}</h3>
       <div class="side-actions"><button class="btn" onClick=${onClear}>${tr("選択を外す")}</button></div>
       ${editor}
       <div class="link-list">${selected.slice(0, 40).map((d) => html`<button class="link" key=${d.i} onClick=${() => onSelectTask(d.i)}>${d.task}<span class="x"> — ${d.job} (${d.start})</span></button>`)}</div>
-    </aside>`;
+    </div>`;
   }
   if (!info) {
     const model = gantt && gantt.model;
-    if (!model) return html`<aside class="gside"></aside>`;
+    if (!model) return html`<div class="gside-body"></div>`;
     const teamCount = new Map();
     for (let i = 0; i < model.n; i++) teamCount.set(model.T[i], (teamCount.get(model.T[i]) || 0) + 1);
     const late = gantt.rows.filter((j) => model.jobLate[j]).length;
-    return html`<aside class="gside">
+    return html`<div class="gside-body">
       <h3>${model.data.project}</h3>
       <div class="big-stats">
         <div class="stat"><div class="stat-v">${model.n.toLocaleString()}</div><div class="stat-l">${tr("タスク")}</div></div>
@@ -59,10 +62,10 @@ function Side({ gantt, selected, focusTeams, setFocusTeams, onSelectTask, onClea
         key=${k} onClick=${() => { const n = new Set(focusTeams); if (n.has(k)) n.delete(k); else n.add(k); setFocusTeams(n); }}>
         <span class="sw" style=${{ background: t.color }}></span>${t.name}<span class="n">${(teamCount.get(k) || 0).toLocaleString()}</span></button>`)}</div>
       <div class="hint-box"><kbd>Ctrl</kbd>+${tr("ホイール")}　<kbd>A</kbd> ${tr("全体")}　<kbd>F</kbd> ${tr("選択中のタスクにズーム")}　<kbd>Esc</kbd> ${tr("選択を外す")}</div>
-    </aside>`;
+    </div>`;
   }
   const link = (l) => html`<button class="link" key=${l.i} onClick=${() => onSelectTask(l.i)}>${l.task}<span class="x"> — ${l.job} (${l.start})</span></button>`;
-  return html`<aside class="gside">
+  return html`<div class="gside-body">
     <div class="sub">${info.job}</div>
     <h3 class="task-title">${info.task}</h3>
     ${editor}
@@ -75,7 +78,7 @@ function Side({ gantt, selected, focusTeams, setFocusTeams, onSelectTask, onClea
     <div class="link-list">${info.preds.length ? info.preds.map(link) : html`<span class="none">${tr("なし")}</span>`}</div>
     <h3>${tr("このタスクを待っているタスク")}</h3>
     <div class="link-list">${info.succs.length ? info.succs.map(link) : html`<span class="none">${tr("なし")}</span>`}</div>
-  </aside>`;
+  </div>`;
 }
 
 export function GanttTab() {
@@ -101,6 +104,8 @@ export function GanttTab() {
   const highlightTimer = useRef(0);
   const [editData, setEditData] = useState(null);           // 選んだタスクの編集の欄（gantt_task_rows）
   const [menu, setMenu] = useState(null);                   // 右クリックメニュー {at, data}
+  const [side, setSide] = useState({ width: 290, collapsed: false }); // 右の欄の幅・折りたたみ（利用者ごとに覚える）
+  const sideRef = useRef(side);
 
   // キャンバスは1回だけ作る
   useEffect(() => {
@@ -137,6 +142,26 @@ export function GanttTab() {
       arrows: ["none", "selected", "all"].includes(p["gantt/arrows"]) ? p["gantt/arrows"] : "selected",
     })).catch(() => setPrefs({ grouping: "all", order: "start", descending: false, arrows: "selected" }));
   }, []);
+  // 右の欄の幅・折りたたみを、覚えていたものから戻す
+  useEffect(() => {
+    call("get_ui_prefs", [["gantt/side_width", "gantt/side_collapsed"]]).then((p) => {
+      const w = Number(p["gantt/side_width"]);
+      const next = { width: w >= SIDE_MIN && w <= SIDE_MAX ? w : 290, collapsed: p["gantt/side_collapsed"] === "true" };
+      sideRef.current = next; setSide(next);
+    }).catch(() => {});
+  }, []);
+  const saveSide = (next) => {
+    sideRef.current = next; setSide(next);
+    call("set_ui_prefs", [{ "gantt/side_width": String(Math.round(next.width)), "gantt/side_collapsed": String(next.collapsed) }]).catch(() => {});
+  };
+  // 境目をドラッグして幅を変える（動かしている間は表示だけ変え、離したときに覚える）
+  const startResize = (e) => {
+    e.preventDefault();
+    const x0 = e.clientX; const w0 = sideRef.current.width;
+    const move = (ev) => { const w = Math.min(SIDE_MAX, Math.max(SIDE_MIN, w0 + (x0 - ev.clientX))); sideRef.current = { ...sideRef.current, width: w }; setSide(sideRef.current); };
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); saveSide(sideRef.current); };
+    window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+  };
   const prefsRef = useRef(null);
   prefsRef.current = prefs;
   const setPref = (patch) => {
@@ -435,12 +460,18 @@ export function GanttTab() {
       </section>
     </div>
     ${errorText ? html`<div class="galert" role="alert">${errorText}</div>` : null}
-    <div class="gmain">
+    <div class=${"gmain" + (side.collapsed ? " side-collapsed" : "")} style=${{ "--side-w": `${side.collapsed ? 30 : side.width}px` }}>
       <div class="gwrap section" ref=${host}></div>
       ${message ? html`<div class="gmsg">${message}</div>` : null}
-      <${Side} gantt=${g} selected=${selected} focusTeams=${focusTeams} setFocusTeams=${setFocusTeams}
-        onSelectTask=${(i) => g.setSelection([i], { reveal: true })} onClear=${() => g.setSelection([])}
-        editor=${html`<${TaskEditor} data=${editData} edit=${editAction} saveFact=${saveFact} shift=${shiftSelected} askTags=${askTags} />`} />
+      <div class="side-resizer" title=${tr("ドラッグして幅を変更")} onMouseDown=${startResize} hidden=${side.collapsed}></div>
+      ${side.collapsed
+        ? html`<aside class="gside collapsed"><button class="side-toggle" title=${tr("右の欄を開く")} onClick=${() => saveSide({ ...side, collapsed: false })}>«</button></aside>`
+        : html`<aside class="gside">
+            <div class="side-bar"><button class="side-toggle" title=${tr("右の欄をたたむ")} onClick=${() => saveSide({ ...side, collapsed: true })}>»</button></div>
+            <${Side} gantt=${g} selected=${selected} focusTeams=${focusTeams} setFocusTeams=${setFocusTeams}
+              onSelectTask=${(i) => g.setSelection([i], { reveal: true })} onClear=${() => g.setSelection([])}
+              editor=${html`<${TaskEditor} data=${editData} edit=${editAction} saveFact=${saveFact} shift=${shiftSelected} askTags=${askTags} />`} />
+          </aside>`}
     </div>
     ${menu ? html`<${ContextMenu} at=${menu.at} data=${menu.data} edit=${editAction} askDays=${askDays} close=${() => setMenu(null)}
       openEditor=${() => { const el = document.querySelector(".gside .editor input:not(:disabled), .gside .editor select:not(:disabled)"); if (el) el.focus(); }} />` : null}
