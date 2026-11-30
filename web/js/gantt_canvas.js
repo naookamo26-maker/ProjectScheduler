@@ -15,7 +15,8 @@ import { tr } from "./i18n.js";
 
 const NAME_W = 230;   // 左のジョブ名の列
 const HEAD_H = 58;    // 上の日付・マイルストーンの帯
-const LANE = 22, BAR = 16, PAD = 5;
+const LANE = 28, BAR = 20, PAD = 7;
+const RADIUS = 5;     // バーの角の丸み
 const DAY = 86400000;
 const FONT = "'Segoe UI', 'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP', sans-serif";
 const MIN_PPD = 0.15, MAX_PPD = 60;
@@ -198,6 +199,9 @@ export function createGantt(host, {
       if (selJobs.has(view.rows[r])) { ctx.fillStyle = C.rowSel; ctx.fillRect(NAME_W, yTop(r), W, h); }
       else if (r % 2) { ctx.fillStyle = C.rowAlt; ctx.fillRect(NAME_W, yTop(r), W, h); }
     }
+    ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath(); // 行の区切り線
+    for (let r = r0; r < r1; r++) { const y = Math.round(yTop(r + 1)) - 0.5; ctx.moveTo(NAME_W, y); ctx.lineTo(W, y); }
+    ctx.stroke();
     if (ppd >= 5) { // 土曜は薄い水色、日曜・祝日・全チーム共通の休業日は薄い赤の帯（日の区切り線から少し内側に）
       const inset = Math.min(3, ppd * 0.15);
       for (let d = vd0; d <= vd1; d++) {
@@ -228,15 +232,15 @@ export function createGantt(host, {
         const y = base + G.lane[i] * LANE; const w = Math.max(2, x2 - x1 - 1);
         ctx.globalAlpha = (focus && !view.focusTeams.has(G.T[i])) ? 0.15 : (G.ST[i] === 2 ? 0.5 : 1);
         ctx.fillStyle = teams[G.T[i]].color;
-        ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, 3); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, RADIUS); ctx.fill();
         // 締切超過は赤い太枠、固定どおりに置けないものは橙の破線の枠（どちらも内側に白い枠を入れて、塗りと同系色でも埋もれないようにする）。
         // 強調のないバーの黒い枠線は、小さい（幅か高さが5px未満の）ときは描かない（全体表示で塗りが真っ黒にならないように）
         if (G.O[i] > 0) {
           ctx.strokeStyle = C.danger; ctx.lineWidth = 2.4; ctx.stroke();
-          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, 2); ctx.stroke(); ctx.restore();
+          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, RADIUS - 2); ctx.stroke(); ctx.restore();
         } else if (G.V[i]) {
           ctx.save(); ctx.strokeStyle = "#e67e22"; ctx.lineWidth = 2.2; ctx.setLineDash([4, 2.5]); ctx.stroke(); ctx.restore();
-          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, 2); ctx.stroke(); ctx.restore();
+          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, RADIUS - 2); ctx.stroke(); ctx.restore();
         } else if (w >= 5 && BAR >= 5) { ctx.strokeStyle = "rgba(0,0,0,.22)"; ctx.lineWidth = 1; ctx.stroke(); }
         if (G.CS) drawPlanMark(i, x1, y, w, X);
         // 状態（進行中・完了）は、バーの右端の灰色の区画に白い記号。小さいバーでは細い帯だけ
@@ -263,7 +267,7 @@ export function createGantt(host, {
         if (w > 26) drawBarLabel(i, textLeft, textRight, y);
         if (view.highlight.has(i)) { // 編集で動いたタスク（編集したもの以外）の黄色の内枠
           ctx.strokeStyle = "#f5c400"; ctx.lineWidth = 2; ctx.globalAlpha = 1;
-          ctx.beginPath(); ctx.roundRect(x1 + 1.5, y + 1.5, Math.max(1, w - 3), BAR - 3, 2); ctx.stroke();
+          ctx.beginPath(); ctx.roundRect(x1 + 1.5, y + 1.5, Math.max(1, w - 3), BAR - 3, RADIUS - 2); ctx.stroke();
         }
       }
     }
@@ -317,7 +321,7 @@ export function createGantt(host, {
     const y = barY(i, yTop);
     if (y == null) return;
     ctx.strokeStyle = color; ctx.lineWidth = lw;
-    ctx.beginPath(); ctx.roundRect(X(G.S[i]) - 1, y - 1, Math.max(4, X(G.E[i]) - X(G.S[i]) + 1), BAR + 2, 4); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(X(G.S[i]) - 1, y - 1, Math.max(4, X(G.E[i]) - X(G.S[i]) + 1), BAR + 2, RADIUS + 1); ctx.stroke();
   }
 
   // 依存の矢印（ジョブをまたぐ依存だけ）。前のタスクの右端から出て、後のタスクの左端へ入る。
@@ -460,7 +464,8 @@ export function createGantt(host, {
       const j = view.rows[r]; const y = yTop(r); const h = view.rowTop[r + 1] - view.rowTop[r];
       if (selJobs.has(j)) { ctx.fillStyle = C.rowSel; ctx.fillRect(0, y, NAME_W, h); }
       else if (r % 2) { ctx.fillStyle = C.rowAlt; ctx.fillRect(0, y, NAME_W, h); }
-      ctx.fillStyle = workflows[jobs[j].wf].color; ctx.fillRect(0, y + 1, 4, h - 2); // ワークフローの色
+      ctx.fillStyle = workflows[jobs[j].wf].color; ctx.beginPath(); ctx.roundRect(0, y + 5, 5, h - 10, [0, 3, 3, 0]); ctx.fill(); // ワークフローの色
+      ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, Math.round(y + h) - 0.5); ctx.lineTo(NAME_W, Math.round(y + h) - 0.5); ctx.stroke();
       const cy = y + Math.min(h, LANE + PAD * 2) / 2;
       let right = NAME_W - 8;
       if (G.jobLate[j]) { // 締切を何日過ぎるか
@@ -495,7 +500,7 @@ export function createGantt(host, {
   function drawPlanMark(i, x1, y, w, X) {
     const cs = G.CS[i];
     if (cs === NO_CONFIRMED) {
-      ctx.save(); ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, 3); ctx.clip();
+      ctx.save(); ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, RADIUS); ctx.clip();
       ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 1.5; ctx.beginPath();
       for (let k = -BAR; k < w; k += 6) { ctx.moveTo(x1 + k, y + BAR); ctx.lineTo(x1 + k + BAR, y); }
       ctx.stroke(); ctx.restore();
@@ -726,7 +731,7 @@ export function createGantt(host, {
       const y = barY(i, yTop); if (y == null) continue;
       const len = d.mode === "move" ? G.E[i] - G.S[i] : plan.ne - G.S[i];
       ctx.globalAlpha = 0.5; ctx.fillStyle = G.data.teams[G.T[i]].color;
-      ctx.beginPath(); ctx.roundRect(X(ns), y, Math.max(2, len * view.ppd - 1), BAR, 3); ctx.fill(); ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.roundRect(X(ns), y, Math.max(2, len * view.ppd - 1), BAR, RADIUS); ctx.fill(); ctx.globalAlpha = 1;
       ctx.stroke();
     }
     ctx.setLineDash([]);
