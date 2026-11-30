@@ -159,6 +159,9 @@ td .datefield:hover .date-pick:not(:disabled), td .datefield:focus-within .date-
 .menu-item:hover:not(:disabled) { background: var(--accent-soft); }
 .menu-item:disabled { color: var(--text-muted); opacity: .55; }
 .menu-item .shortcut { color: var(--text-muted); font-size: 12px; }
+/* 項目名・ショートカットは折り返さず、メニューの幅を中身に合わせる（長いショートカットで項目名が2行にならない） */
+.menu-list { width: max-content; }
+.menu-item > span { white-space: nowrap; }
 .menu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
 @keyframes pop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
