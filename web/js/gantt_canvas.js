@@ -17,6 +17,18 @@ const NAME_W = 230;   // 左のジョブ名の列
 const HEAD_H = 58;    // 上の日付・マイルストーンの帯
 const LANE = 28, BAR = 20, PAD = 7;
 const RADIUS = 5;     // バーの角の丸み
+// チーム色から、バーの質感に使う色を作る（上を明るく・縁を濃く）。色ごとに一度だけ計算する
+const toneCache = new Map();
+function barTone(hex) {
+  let t = toneCache.get(hex);
+  if (!t) {
+    const n = parseInt(hex.slice(1), 16); const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    const mix = (to, k) => `rgb(${c.map((v) => Math.round(v + (to - v) * k)).join(",")})`;
+    t = { top: mix(255, 0.22), edge: mix(0, 0.3) };
+    toneCache.set(hex, t);
+  }
+  return t;
+}
 const DAY = 86400000;
 const FONT = "'Segoe UI', 'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP', sans-serif";
 const MIN_PPD = 0.15, MAX_PPD = 60;
@@ -231,7 +243,11 @@ export function createGantt(host, {
         if (x2 < NAME_W || x1 > W) continue;
         const y = base + G.lane[i] * LANE; const w = Math.max(2, x2 - x1 - 1);
         ctx.globalAlpha = (focus && !view.focusTeams.has(G.T[i])) ? 0.15 : (G.ST[i] === 2 ? 0.5 : 1);
-        ctx.fillStyle = teams[G.T[i]].color;
+        const color = teams[G.T[i]].color; const tone = /^#[0-9a-f]{6}$/i.test(color) ? barTone(color) : null;
+        if (tone && BAR >= 8) { // 上を少し明るくした縦のグラデーション（色の意味はそのまま）
+          const grad = ctx.createLinearGradient(0, y, 0, y + BAR); grad.addColorStop(0, tone.top); grad.addColorStop(1, color);
+          ctx.fillStyle = grad;
+        } else ctx.fillStyle = color;
         ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, RADIUS); ctx.fill();
         // 締切超過は赤い太枠、固定どおりに置けないものは橙の破線の枠（どちらも内側に白い枠を入れて、塗りと同系色でも埋もれないようにする）。
         // 強調のないバーの黒い枠線は、小さい（幅か高さが5px未満の）ときは描かない（全体表示で塗りが真っ黒にならないように）
@@ -241,7 +257,7 @@ export function createGantt(host, {
         } else if (G.V[i]) {
           ctx.save(); ctx.strokeStyle = "#e67e22"; ctx.lineWidth = 2.2; ctx.setLineDash([4, 2.5]); ctx.stroke(); ctx.restore();
           ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, RADIUS - 2); ctx.stroke(); ctx.restore();
-        } else if (w >= 5 && BAR >= 5) { ctx.strokeStyle = "rgba(0,0,0,.22)"; ctx.lineWidth = 1; ctx.stroke(); }
+        } else if (w >= 5 && BAR >= 5) { ctx.strokeStyle = tone ? tone.edge : "rgba(0,0,0,.22)"; ctx.lineWidth = 1; ctx.stroke(); }
         if (G.CS) drawPlanMark(i, x1, y, w, X);
         // 状態（進行中・完了）は、バーの右端の灰色の区画に白い記号。小さいバーでは細い帯だけ
         let textRight = x1 + w;
