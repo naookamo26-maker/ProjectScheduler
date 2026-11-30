@@ -25,6 +25,13 @@ function installShortcuts() {
     const key = e.key.toLowerCase();
     const project = state.app && state.app.project;
     if (key === "s" && project && project.open) { e.preventDefault(); (e.shiftKey ? saveAs : save)(); return; }
+    // Ctrl+N: 新規プロジェクト / Ctrl+O: プロジェクトを開く（入力欄で打っている途中なら、先に確定させる）
+    if ((key === "n" || key === "o") && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+      if (key === "n") newProject(); else openProject();
+      return;
+    }
     // Ctrl+1〜5: タブの切り替え
     if (/^[1-5]$/.test(e.key) && !e.shiftKey && !e.altKey && project && project.open) {
       // 入力欄で打っている途中なら、先にフォーカスを外して確定させる（外さずにタブを消すと、打った値が失われる）

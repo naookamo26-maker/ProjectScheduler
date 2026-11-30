@@ -63,7 +63,7 @@
 | `core` | `gui/db.py` `gui/db_schema.py` `gui/undo_manager.py` `gui/gantt_edit.py` `gui/resource_histogram.py` `i18n.py` `locales/` `app_version.py` `assets/icon/` | pytestのみ | 173件 / 約4秒 |
 | `scheduler` | `project_scheduler.py` `gui/gantt_generator.py` `gui/summary_metrics.py` `gui/plan_confirmation.py` `gui/plan_actions.py` `gui/gantt_row_order.py` | + pandas, numpy | 211件 / 約5秒 |
 | `webapi` | `webapp/`（画面の Python 側）、`web/js/`の訳（`tests/test_web_i18n.py`） | pytest・pandas・numpy | 180件 / 約30秒 |
-| `web` | `web/`（画面） | + Playwright + Chromium（無ければ skip） | 89件 / 約150秒 |
+| `web` | `web/`（画面） | + Playwright + Chromium（無ければ skip） | 92件 / 約150秒 |
 
 変更したファイル → 実行するコマンド:
 
@@ -82,7 +82,7 @@
 
 ### 全実行（`pytest`）を行う条件
 
-次のいずれかに当てはまるときだけ、引数なしの`pytest`で662件すべてを回す。
+次のいずれかに当てはまるときだけ、引数なしの`pytest`で663件すべてを回す。
 
 - 利用者から明示的に「全部回して」と指示があったとき。
 - 影響が横断的な変更をしたとき。具体的には、DBスキーマの変更（`gui/db_schema.py`・
@@ -94,7 +94,7 @@
 ### 出力を増やさない
 
 - `pytest.ini`の`addopts`で`-q --no-header --tb=short`が既定になっている。
-  **`-v`は付けない**（662件のテスト名が出力を埋めるだけで、得られる情報は増えない）。
+  **`-v`は付けない**（663件のテスト名が出力を埋めるだけで、得られる情報は増えない）。
 - 失敗を追うときは、全体を回し直さず、失敗したテストだけを名指しで再実行する:
   `pytest tests/test_undo_redo.py::test_foo --tb=long`
 

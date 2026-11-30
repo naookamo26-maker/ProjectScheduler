@@ -81,8 +81,8 @@ export function MenuBar() {
   const project = s.app && s.app.project;
   const isOpen = !!(project && project.open);
   const file = [
-    { label: menuLabel(tr("新規プロジェクト(&N)...")), run: newProject },
-    { label: menuLabel(tr("プロジェクトを開く(&O)...")), run: () => openProject() },
+    { label: menuLabel(tr("新規プロジェクト(&N)...")), shortcut: "Ctrl+N", run: newProject },
+    { label: menuLabel(tr("プロジェクトを開く(&O)...")), shortcut: "Ctrl+O", run: () => openProject() },
     "-",
     { label: menuLabel(tr("保存(&S)")), shortcut: "Ctrl+S", run: save, disabled: !isOpen },
     { label: menuLabel(tr("名前を付けて保存(&A)...")), shortcut: "Ctrl+Shift+S", run: saveAs, disabled: !isOpen },
