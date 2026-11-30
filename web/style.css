@@ -872,6 +872,7 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .wanchor.out { cursor: crosshair; fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
 .wedge-line { fill: none; stroke: var(--g-arrow); stroke-width: 2; opacity: .75; }
 .wedge-head { fill: var(--g-arrow); opacity: .75; }
+.wedge.grabbed .wedge-line { stroke-dasharray: 6 4; }
 .wedge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
 .wedge.selected .wedge-line { stroke: var(--accent); stroke-width: 3; opacity: 1; } .wedge.selected .wedge-head { fill: var(--accent); opacity: 1; }
 .wedge-label-bg { fill: var(--surface); stroke: var(--border); } .wedge-label { font-size: 11px; fill: var(--text); pointer-events: none; }

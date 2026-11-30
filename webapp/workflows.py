@@ -81,16 +81,72 @@ def compute_workflow_min_duration(tasks, dependencies):
     return max(finish.values()) if finish else 0
 
 
+def _count_crossings(order, edges):
+    """各列の上下の並び（order: {深さ: [task_id…]}）で、辺が交差する組の数。
+    辺は (列, 行番号) の点を結ぶ線分とみなす（列をまたぐ辺も同じ式で数える）。"""
+    point = {tid: (d, i) for d, ids in order.items() for i, tid in enumerate(ids)}
+    segs = [(p, s, point[p], point[s]) for p, s in edges if p in point and s in point]
+
+    def side(a, b, c):
+        v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        return (v > 0) - (v < 0)
+
+    crossings = 0
+    for i, (p1, s1, a0, a1) in enumerate(segs):
+        for p2, s2, b0, b1 in segs[i + 1:]:
+            if {p1, s1} & {p2, s2}:  # 端のノードを共有する辺は交差に数えない
+                continue
+            if side(a0, a1, b0) * side(a0, a1, b1) < 0 and side(b0, b1, a0) * side(b0, b1, a1) < 0:
+                crossings += 1
+    return crossings
+
+
+def _order_layers(layers, edges):
+    """同じ列のノードの上下を、線が交差しにくい順に並べる（重心法）。初期順は名前順で、同点は名前順に戻すので結果は一定。"""
+    depths = sorted(layers)
+    name_of = {t["id"]: t["name"] for ids in layers.values() for t in ids}
+    order = {d: [t["id"] for t in sorted(layers[d], key=lambda t: t["name"])] for d in depths}
+    preds, succs = {}, {}
+    for p, s in edges:
+        preds.setdefault(s, []).append(p)
+        succs.setdefault(p, []).append(s)
+    best = {d: list(ids) for d, ids in order.items()}
+    best_cost = _count_crossings(best, edges)
+
+    def sweep(depth_seq, neighbors):
+        for d in depth_seq:
+            index = {tid: i for dd, ids in order.items() for i, tid in enumerate(ids)}
+            keyed = []
+            for i, tid in enumerate(order[d]):
+                ns = [index[n] for n in neighbors.get(tid, []) if n in index]
+                # 繋がる相手の行番号の平均。繋がりがなければ今の位置のまま
+                keyed.append((sum(ns) / len(ns) if ns else float(i), name_of[tid], tid))
+            order[d] = [tid for _c, _n, tid in sorted(keyed)]
+
+    for _ in range(8):
+        sweep(depths[1:], preds)
+        sweep(reversed(depths[:-1]), succs)
+        cost = _count_crossings(order, edges)
+        if cost < best_cost:
+            best, best_cost = {d: list(ids) for d, ids in order.items()}, cost
+        if best_cost == 0:
+            break
+    return best
+
+
 def compute_auto_layout(tasks, dependencies, gap_x=NODE_WIDTH + 60, gap_y=NODE_HEIGHT + 30):
-    """深さで列に分け、左→右に深さ順、各列は上→下に名前順。{task_id: (x, y)}"""
+    """深さで列に分け、左→右に深さ順。各列の上下は、線が交差しにくい順（同点は名前順）。{task_id: (x, y)}"""
     depth = compute_task_depths(tasks, dependencies)
     layers = {}
     for t in tasks:
         layers.setdefault(depth[t["id"]], []).append(t)
+    ids = {t["id"] for t in tasks}
+    edges = [(d["predecessor_task_id"], d["successor_task_id"]) for d in dependencies
+             if d["predecessor_task_id"] in ids and d["successor_task_id"] in ids]
     positions = {}
-    for layer_depth, layer_tasks in layers.items():
-        for i, t in enumerate(sorted(layer_tasks, key=lambda t: t["name"])):
-            positions[t["id"]] = (layer_depth * gap_x, i * gap_y)
+    for layer_depth, ordered in _order_layers(layers, edges).items():
+        for i, tid in enumerate(ordered):
+            positions[tid] = (layer_depth * gap_x, i * gap_y)
     return positions
 
 
@@ -106,10 +162,11 @@ def compute_template_positions(task_positions, templates, gap_x=NODE_WIDTH + 60,
         if target is None:
             continue
         label = f'{tpl["depends_on_workflow_name"]} / {tpl["depends_on_task_name"]}'
-        columns.setdefault(target[0] - gap_x, []).append((label, tpl["id"]))
+        columns.setdefault(target[0] - gap_x, []).append((label, tpl["id"], target[1]))
     positions = {}
     for x, entries in columns.items():
-        for i, (_label, template_id) in enumerate(sorted(entries, key=lambda e: e[0])):
+        # 下の段（i が小さい）ほど、下にあるタスクへ繋ぐ並びにして、線が交差しにくくする（同じ高さは名前順）
+        for i, (_label, template_id, _target_y) in enumerate(sorted(entries, key=lambda e: (-e[2], e[0]))):
             positions[("template", template_id)] = (x, band_top - i * gap_y)
     return positions
 

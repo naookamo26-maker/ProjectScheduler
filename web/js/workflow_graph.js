@@ -2,7 +2,7 @@
 // 座標（自動整列）は Python 側（webapp/workflows.py）が決めて渡す。ここでドラッグして動かした位置は、
 // 内容が変わる（読み直す）までの一時的なもの（旧デスクトップ版と同じ。座標は DB に保存しない）。
 // 操作: クリックで選択（Ctrl/Shift で追加）・背景のドラッグで移動・ホイールで拡大縮小・A キーで全体・F キーで選択だけを表示・
-//       ノードの右の丸から別のノードへドラッグして依存を作る・ダブルクリックで編集・右クリックでメニュー・Delete で削除。
+//       ノードの右の丸から別のノードへドラッグして依存を作る・線を掴んで何もない所へドラッグして離すと依存を解除・ダブルクリックで編集・右クリックでメニュー・Delete で削除。
 import { html, useEffect, useLayoutEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import { tr } from "./i18n.js";
 import { Icon, ICON_PATHS } from "./icons.js";
@@ -45,14 +45,13 @@ function Marker({ x0, x1, y, text }) {
     <text x=${left + 11 + 12 + 5} y=${y + 4.2} class="wmarker-text">${text}</text></g>`;
 }
 
-export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete, onFitKey }) {
+export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, onMenu, onDelete, onFitKey, keepLayout }) {
   const box = useRef(null);
   const svgRef = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState({ tx: 40, ty: 40, k: 1 });
   const [moved, setMoved] = useState({});           // ドラッグで動かした一時的な位置 {key: {x, y}}
   const [drag, setDrag] = useState(null);           // 進行中の操作
-  const fitted = useRef(null);
   const selSet = new Set(sel);
 
   // 大きさを測る・全体表示に合わせるのは、画面に描く前（useLayoutEffect）に行う。描いた後だと、最初の倍率（1倍）や
@@ -65,8 +64,20 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
   }, []);
 
   // 内容が変わったら、一時的な位置は捨てる。ワークフローを開いた直後は全体表示にする
-  useEffect(() => { setMoved({}); }, [g]);
+  // ただし、接続の解除・削除（keepLayout が立っている）のときは、残る項目の位置をそのまま保つ（並べ直さない）
+  const lastPos = useRef({});                       // 直前の描画での全項目の位置 {key: {x, y}}
+  useLayoutEffect(() => {
+    if (keepLayout && keepLayout.current) {
+      keepLayout.current = false;
+      const alive = new Set([...g.nodes.map((n) => keyOf("t", n.id)), ...g.templates.map((n) => keyOf("p", n.id))]);
+      setMoved(Object.fromEntries(Object.entries(lastPos.current).filter(([k]) => alive.has(k))));
+    } else setMoved({});
+  }, [g]);
   const place = (kind, item) => moved[keyOf(kind, item.id)] || { x: item.x, y: item.y };
+  useLayoutEffect(() => {  // 次に内容が変わったときのために、今の位置を覚える（上の g の効果より後に走る）
+    lastPos.current = Object.fromEntries([
+      ...g.nodes.map((n) => [keyOf("t", n.id), place("t", n)]), ...g.templates.map((n) => [keyOf("p", n.id), place("p", n)])]);
+  });
   const boxes = (only) => [
     ...g.nodes.filter((n) => !only || only.has(keyOf("t", n.id))).map((n) => ({ ...place("t", n), w: NODE_W, h: NODE_H })),
     ...g.templates.filter((n) => !only || only.has(keyOf("p", n.id))).map((n) => ({ ...place("p", n), w: NODE_W, h: NODE_H })),
@@ -74,11 +85,16 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
   const fit = (only) => { const b = boxes(only && only.size ? only : null); setView(Fit(b, size.w, size.h)); };
   // ワークフローを開いたとき、またはタスク・疑似ノードの数が変わったとき（新しいものが画面の外に出ないように）全体を表示する。
   // 全体表示が済むまでは図を見せない（fitKey が合うまで visibility: hidden）
+  // 減ったとき（削除）は、見ている範囲を動かさない
+  const count = g.nodes.length + g.templates.length;
   const fitKey = `${g.id}:${g.nodes.length}:${g.templates.length}`;
+  const fitState = useRef({ id: null, count: 0 });
   useLayoutEffect(() => {
-    if (size.w > 0 && fitted.current !== fitKey) { fitted.current = fitKey; fit(null); }
+    const st = fitState.current;
+    if (size.w > 0 && (st.id !== g.id || count > st.count)) { fit(null); }
+    if (size.w > 0) fitState.current = { id: g.id, count };
   }, [fitKey, size.w, size.h]);
-  const ready = size.w > 0 && fitted.current === fitKey;
+  const ready = size.w > 0 && fitState.current.id === g.id;
 
   const nodeBy = new Map(g.nodes.map((n) => [n.id, n]));
   const toWorld = (e) => {
@@ -99,21 +115,26 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
       setDrag({ type: "connect", from: id, x0: q.x + NODE_W, y0: q.y + NODE_H / 2, at: toWorld(e) });
       svgRef.current.setPointerCapture(e.pointerId); e.preventDefault(); return;
     }
-    if (kind === "t" || kind === "p" || kind === "e") {
+    if (kind === "e") { // 線を掴む。そのまま動かして何もない所で離すと、依存を解除する
+      const id = Number(target.dataset.id);
+      onSelect(additive ? (selSet.has(keyOf("e", id)) ? sel.filter((k) => k !== keyOf("e", id)) : [...sel, keyOf("e", id)]) : [keyOf("e", id)]);
+      // 動かすまではポインターを捕まえない（捕まえると、ダブルクリックの対象が線でなくなり編集できない）
+      setDrag({ type: "edge", id, x0: e.clientX, y0: e.clientY, at: toWorld(e), moved: false });
+      e.preventDefault(); return;
+    }
+    if (kind === "t" || kind === "p") {
       const key = keyOf(kind, target.dataset.id);
       let next = sel;
       if (additive) next = selSet.has(key) ? sel.filter((k) => k !== key) : [...sel, key];
       else if (!selSet.has(key)) next = [key];
       onSelect(next);
-      if (kind !== "e") {
-        const starts = {};
-        for (const k of next) {
-          const [kk, id] = k.split(":"); if (kk === "e") continue;
-          const item = (kk === "t" ? g.nodes : g.templates).find((n) => String(n.id) === id); if (item) starts[k] = place(kk, item);
-        }
-        setDrag({ type: "nodes", x0: e.clientX, y0: e.clientY, starts, moved: false });
-        svgRef.current.setPointerCapture(e.pointerId);
+      const starts = {};
+      for (const k of next) {
+        const [kk, id] = k.split(":"); if (kk === "e") continue;
+        const item = (kk === "t" ? g.nodes : g.templates).find((n) => String(n.id) === id); if (item) starts[k] = place(kk, item);
       }
+      setDrag({ type: "nodes", x0: e.clientX, y0: e.clientY, starts, moved: false });
+      svgRef.current.setPointerCapture(e.pointerId);
       e.preventDefault(); return;
     }
     // 背景: ドラッグで移動。動かさずに離したら選択を解除
@@ -132,12 +153,19 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
       if (!drag.moved) setDrag({ ...drag, moved: true });
       setMoved((cur) => ({ ...cur, ...Object.fromEntries(Object.entries(drag.starts).map(([k, p]) => [k, { x: p.x + dx, y: p.y + dy }])) }));
     } else if (drag.type === "connect") setDrag({ ...drag, at: toWorld(e) });
+    else if (drag.type === "edge") {
+      const moved = drag.moved || Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) >= 6;
+      if (moved && !drag.moved) svgRef.current.setPointerCapture(e.pointerId);
+      setDrag({ ...drag, moved, at: toWorld(e) });
+    }
   };
   const onPointerUp = (e) => {
     if (!drag) return;
     if (drag.type === "connect") {
       const target = hitNode(toWorld(e));
       if (target && target.id !== drag.from) onConnect(drag.from, target.id);
+    } else if (drag.type === "edge") {
+      if (drag.moved && !hitNode(toWorld(e)) && onDisconnect) onDisconnect(drag.id);  // ノードの上で離したときは、何もしない（取り消し）
     } else if (drag.type === "pan" && !drag.moved && !drag.additive) onSelect([]);
     setDrag(null);
   };
@@ -178,6 +206,8 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
   // ---- 描画 ----
   const anchorOut = (kind, item) => { const q = place(kind, item); return { x: q.x + NODE_W, y: q.y + (kind === "p" ? HEADER_H + (NODE_H - HEADER_H) / 2 : NODE_H / 2) }; };
   const anchorIn = (item) => { const q = place("t", item); return { x: q.x, y: q.y + NODE_H / 2 }; };
+  // 線と▶の先は、入力の丸の縁で止める（丸の中心までだと、丸に隠れて▶が見えない）
+  const tip = (b) => ({ x: b.x - ANCHOR_R, y: b.y });
   const curve = (a, b) => { const dx = Math.max(30, Math.abs(b.x - a.x) / 2); return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`; };
   const arrow = (b) => `${b.x},${b.y} ${b.x - 9},${b.y - 4.5} ${b.x - 9},${b.y + 4.5}`;
   const taskBoxes = g.nodes.map((n) => place("t", n));
@@ -214,8 +244,11 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
       <g transform=${`translate(${view.tx},${view.ty}) scale(${view.k})`}>
         ${g.edges.map((e) => {
           const p = nodeBy.get(e.pred); const s = nodeBy.get(e.succ); if (!p || !s) return null;
-          const a = anchorOut("t", p); const b = anchorIn(s); const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          const a = anchorOut("t", p); const b = tip(anchorIn(s)); const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
           const on = selSet.has(keyOf("e", e.id));
+          const grabbed = drag && drag.type === "edge" && drag.moved && drag.id === e.id;
+          if (grabbed) return html`<g key=${"e" + e.id} class="wedge selected grabbed" pointer-events="none">
+            <path d=${curve(a, drag.at)} class="wedge-line" /></g>`;
           return html`<g key=${"e" + e.id} class=${"wedge" + (on ? " selected" : "")}>
             <path d=${curve(a, b)} class="wedge-line" /><polygon points=${arrow(b)} class="wedge-head" />
             <path d=${curve(a, b)} class="wedge-hit" data-k="e" data-id=${e.id} />
@@ -223,7 +256,7 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
         })}
         ${g.templates.map((t) => {
           const target = nodeBy.get(t.task_id); if (!target) return null;
-          const a = anchorOut("p", t); const b = anchorIn(target);
+          const a = anchorOut("p", t); const b = tip(anchorIn(target));
           return html`<g key=${"te" + t.id}><path d=${curve(a, b)} class="wtpl-line" /><polygon points=${arrow(b)} class="wtpl-head-arrow" /></g>`;
         })}
         ${g.nodes.map((n) => {
@@ -255,7 +288,7 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
       </g>
     </svg>
     ${g.nodes.length === 0 && g.templates.length === 0 && html`<div class="wempty">${tr("何もない場所を右クリックして、タスクを追加してください。")}</div>`}
-    <div class="wgraph-hint">${tr("右クリックで追加・右端の丸からドラッグで依存・ホイールで拡大縮小")}</div>
+    <div class="wgraph-hint">${tr("右クリックで追加・右端の丸からドラッグで依存・線を掴んで外すと解除・ホイールで拡大縮小")}</div>
     <div class="wgraph-tools"><button class="btn small" title=${tr("全体")} onClick=${() => fit(null)}><${Icon} name="fit" size=${14} />${tr("全体")}</button></div>
   </div>`;
 }
