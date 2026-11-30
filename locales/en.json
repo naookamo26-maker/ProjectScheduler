@@ -685,5 +685,6 @@
  "タスクはありません": "No tasks",
  "依存テンプレートはありません": "No dependency templates",
  "サードパーティのライセンス": "Third-party licenses",
- "配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。": "Same as THIRD_PARTY_LICENSES.txt in the distribution folder."
+ "配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。": "Same as THIRD_PARTY_LICENSES.txt in the distribution folder.",
+ "+{days}日": "+{days}d"
 }

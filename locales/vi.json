@@ -685,5 +685,6 @@
  "タスクはありません": "Không có tác vụ",
  "依存テンプレートはありません": "Không có mẫu phụ thuộc",
  "サードパーティのライセンス": "Giấy phép bên thứ ba",
- "配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。": "Nội dung giống tệp THIRD_PARTY_LICENSES.txt trong thư mục phân phối."
+ "配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。": "Nội dung giống tệp THIRD_PARTY_LICENSES.txt trong thư mục phân phối.",
+ "+{days}日": "+{days} ngày"
 }

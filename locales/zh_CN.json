@@ -685,5 +685,6 @@
  "タスクはありません": "没有任务",
  "依存テンプレートはありません": "没有依赖模板",
  "サードパーティのライセンス": "第三方许可",
- "配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。": "与分发文件夹中的 THIRD_PARTY_LICENSES.txt 内容相同。"
+ "配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。": "与分发文件夹中的 THIRD_PARTY_LICENSES.txt 内容相同。",
+ "+{days}日": "+{days} 天"
 }

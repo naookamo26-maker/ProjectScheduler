@@ -56,7 +56,7 @@
 ### 4. 締切に間に合わない作業を見直す
 
 ライン数の上限を入れると、締切に間に合わない作業が出てくることがあります。
-ガントチャートで赤い太枠のタスクを探し、優先度・ライン数・日数・締切のどれを見直すかを検討します
+ガントチャートで枠の一部が赤いタスク（右に「+日数」の赤い札）を探し、優先度・ライン数・日数・締切のどれを見直すかを検討します
 （見直し方は「日程の決まり方」の章）。
 
 <figure>
@@ -88,7 +88,7 @@
 <figure>
 <div class="annotated">
 <img src="images/update_plan_gantt.png" alt="アップデートの計画">
-<span class="pin" style="left:29.2%;top:50.9%">1</span>
+<span class="pin" style="left:29.2%;top:59.8%">1</span>
 </div>
 <figcaption>確定したアップデートの計画</figcaption>
 </figure>

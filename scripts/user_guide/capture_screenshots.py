@@ -186,21 +186,28 @@ class Shooter:
         return self.page.evaluate("""(i) => { const g = window.__ps.gantt, r = g.barRect(i); const b = document.querySelector('.gscroll').getBoundingClientRect();
           return {x1: b.left + r.x1, x2: b.left + r.x2, y: b.top + r.y, h: r.h}; }""", i)
 
-    def swatch(self, name, x1, x2, y, h, below=0):
-        """バーの周りを切り出して見本の画像にする（ガントの見た目の一覧に並べる）。"""
+    def swatch(self, name, x1, x2, y, h, below=0, right=0):
+        """バーの周りを切り出して見本の画像にする（ガントの見た目の一覧に並べる）。right はバーの右に足す幅（外に出る札など）。"""
         pad_x, pad_y = SWATCH_PAD
         box = self.page.locator(".gscroll").bounding_box()
         x0 = max(box["x"], x1 - pad_x)
-        clip = {"x": x0, "y": y - pad_y, "width": min(x2 + pad_x, box["x"] + box["width"]) - x0, "height": h + 2 * pad_y + below}
+        clip = {"x": x0, "y": y - pad_y, "width": min(x2 + pad_x + right, box["x"] + box["width"]) - x0, "height": h + 2 * pad_y + below}
         self.page.screenshot(path=str(self.out / f"{name}.png"), clip=clip)
 
-    def swatch_bar(self, name, job, task, below=0):
+    def swatch_bar(self, name, job, task, below=0, right=0):
         b = self.bar(job, task)
         self.page.evaluate("window.__ps.gantt.setSelection([])")
         self.settle(250)
         b = self.bar(job, task)
         self.page.evaluate("window.__ps.gantt.setSelection([])")
-        self.swatch(name, b["x1"], b["x2"], b["y"], b["h"], below)
+        # バーの右端（状態の丸・締切超過の部分と札）まで見えるよう、はみ出していれば横にスクロールする
+        box = self.page.locator(".gscroll").bounding_box()
+        over = b["x2"] + SWATCH_PAD[0] + right + 40 - (box["x"] + box["width"])
+        if over > 0:
+            self.page.evaluate("(dx) => { document.querySelector('.gscroll').scrollLeft += dx; }", over)
+            self.settle(250)
+            b = {**b, **self.bar_at(b["i"])}
+        self.swatch(name, b["x1"], b["x2"], b["y"], b["h"], below, right)
 
 
 # -- 場面を作る関数（Shooter を受け取る。ウィンドウ全体を撮るなら None、要素の撮影は撮った後に自分で保存して "done" を返す） --
@@ -567,14 +574,14 @@ def _legend_swatches(s, path):
     s.gantt()
     s.page.click("button:has-text('日単位')")
     s.settle(400)
-    for name, job, task in (("swatch_normal", "通常のタスク", "制作"), ("swatch_overrun", "締切に間に合わない", "制作"),
-                            ("swatch_pin_conflict", "固定どおりに置けない", "制作"), ("swatch_pinned", "開始日を固定", "仕様作成")):
-        s.swatch_bar(name, job, task)
+    for name, job, task, right in (("swatch_normal", "通常のタスク", "制作", 0), ("swatch_overrun", "締切に間に合わない", "制作", 46),
+                                   ("swatch_pin_conflict", "固定どおりに置けない", "制作", 0), ("swatch_pinned", "開始日を固定", "仕様作成", 0)):
+        s.swatch_bar(name, job, task, right=right)
     return "done"  # 見本の画像だけを保存する（この場面自体の画像は無い）
 
 
 def _status_swatches(s, path):
-    """完了・進行中の見本（バーの右端の灰色の区画）。バーの見た目の場面のサンプルで、状態を記録してから切り出す。"""
+    """完了・進行中の見本（バーの右端の丸の目印）。バーの見た目の場面のサンプルで、状態を記録してから切り出す。"""
     def mutate(db):
         job = next(j for j in db.list_jobs() if j["name"] == "通常のタスク")
         tasks = {x["name"]: x["id"] for x in db.list_workflow_tasks(job["workflow_id"])}
