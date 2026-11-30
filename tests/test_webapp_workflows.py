@@ -119,3 +119,14 @@ def test_dependency_templates_are_added_edited_deleted_and_cycles_are_refused(jo
     assert [x["name"] for x in ok(api.call("workflow_tasks_of", [ids["wb"]]))] == ["調整"]
     ok(api.call("delete_workflow_items", [ids["wa"], [], [], [t]]))
     assert graph(api, ids["wa"])["templates"] == []
+
+
+def test_the_layout_orders_a_column_so_that_lines_do_not_cross():
+    from webapp.workflows import compute_auto_layout
+    tasks = [{"id": i, "name": n} for i, n in enumerate("abcd", 1)]
+    deps = [{"predecessor_task_id": 1, "successor_task_id": 4}, {"predecessor_task_id": 2, "successor_task_id": 3}]
+    pos = compute_auto_layout(tasks, deps)
+    # 名前順だと c が上になり a→d と b→c が交差する。a→d が上、b→c が下になるよう d を上に置く
+    assert (pos[1][1] < pos[2][1]) == (pos[4][1] < pos[3][1])
+    # 同じ入力なら結果は変わらない
+    assert pos == compute_auto_layout(tasks, deps)

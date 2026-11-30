@@ -678,7 +678,7 @@
  "－ 削除": "− Xóa",
  "－ 変動点": "− Điểm thay đổi",
  "／": " / ",
- "右クリックで追加・右端の丸からドラッグで依存・ホイールで拡大縮小": "Nhấp chuột phải để thêm · Kéo từ vòng tròn bên phải để tạo phụ thuộc · Cuộn chuột để phóng to/thu nhỏ",
+ "右クリックで追加・右端の丸からドラッグで依存・線を掴んで外すと解除・ホイールで拡大縮小": "Nhấp chuột phải để thêm · Kéo từ vòng tròn bên phải để tạo phụ thuộc · Kéo đường ra ngoài để hủy phụ thuộc · Cuộn chuột để phóng to/thu nhỏ",
  "タスク一覧": "Danh sách tác vụ",
  "上流→下流の順に表示": "Theo thứ tự từ đầu → cuối quy trình",
  "他のワークフローに依存するときの、既定のタスクの対応": "Ánh xạ tác vụ mặc định khi quy trình này phụ thuộc quy trình khác",

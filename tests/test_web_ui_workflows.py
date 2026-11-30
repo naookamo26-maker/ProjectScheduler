@@ -161,3 +161,51 @@ def test_double_clicking_a_node_opens_the_editor(page, ids):
     node(page, "検証").locator(".wnode-body").dblclick()
     page.wait_for_selector("#td-name")
     assert page.input_value("#td-name") == "検証"
+
+
+def positions(page):
+    return page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('.wnode')].map(
+        (n) => [n.querySelector('.wnode-name').textContent, n.getAttribute('transform')]))""")
+
+
+def test_the_arrow_head_stops_at_the_edge_of_the_input_circle(page, ids):
+    open_wf(page)
+    head = page.locator(".wedge-head").first.bounding_box()
+    anchor = node(page, "実装").locator(".wanchor:not(.out)").bounding_box()
+    assert head["x"] + head["width"] <= anchor["x"] + 1  # ▶の先が、入力の丸の左端より右に入り込まない
+
+
+def test_grabbing_a_line_and_dropping_it_on_empty_space_removes_the_dependency_without_moving_nodes(page, ids):
+    open_wf(page)
+    before = positions(page)
+    b = page.locator(".wedge-hit").nth(1).bounding_box()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    page.mouse.down(); page.mouse.move(b["x"] + 60, b["y"] + 200, steps=8)
+    page.mouse.up()
+    page.wait_for_function("document.querySelectorAll('.wedge').length === 1")
+    assert positions(page) == before  # 解除しても、ノードは動かない（途中のノードが先頭の列へ飛ばない）
+    page.wait_for_function("window.__ps.state.app.project.can_undo")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("document.querySelectorAll('.wedge').length === 2")
+
+
+def test_dropping_a_grabbed_line_on_a_node_cancels(page, ids):
+    open_wf(page)
+    b = page.locator(".wedge-hit").first.bounding_box()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    page.mouse.down()
+    x, y = center(page, node(page, "検証").locator(".wnode-body"))
+    page.mouse.move(x, y, steps=8); page.mouse.up()
+    assert page.locator(".wedge").count() == 2
+
+
+def test_deleting_a_node_keeps_the_other_nodes_where_they_are(page, ids):
+    open_wf(page)
+    before = positions(page)
+    node(page, "実装").locator(".wnode-body").click()
+    page.keyboard.press("Delete")
+    page.wait_for_selector(".dialog:has-text('参照されています')")
+    page.click(".dialog .btn.primary")
+    page.wait_for_function("document.querySelectorAll('.wnode').length === 2")
+    after = positions(page)
+    assert after == {k: v for k, v in before.items() if k != "実装"}

@@ -114,6 +114,7 @@ export function WorkflowsTab() {
   const [menu, setMenu] = useState(null);
   const [dragId, setDragId] = useState(null);
   const fitRef = useRef(null);
+  const keepLayout = useRef(false);
 
   const loadList = () => call("workflow_list").then(setList).catch((e) => showError(e));
   useEffect(() => { loadList(); }, [s.dataRevision]);
@@ -225,8 +226,15 @@ export function WorkflowsTab() {
         if (!yes) return;
       }
     }
+    keepLayout.current = true;  // 削除では、残るノードを並べ直さない（どれを消したか分かるように）
     const r = await act("delete_workflow_items", [wfId, tasks, edges, tpls], tr("削除できません"));
-    if (r.ok) setSel([]);
+    if (r.ok) setSel([]); else keepLayout.current = false;
+  };
+  // 線を掴んで外した依存の解除（接続だけを直し、ノードの配置は変えない）
+  const disconnect = async (edgeId) => {
+    keepLayout.current = true;
+    const r = await act("delete_workflow_items", [wfId, [], [edgeId], []], tr("削除できません"));
+    if (r.ok) setSel(sel.filter((k) => k !== keyOf("e", edgeId))); else keepLayout.current = false;
   };
 
   const connect = async (from, to) => { await act("add_edge", [wfId, from, to]); };
@@ -314,7 +322,7 @@ export function WorkflowsTab() {
             ${[["node", tr("ノードビュー"), "workflow"], ["table", tr("テーブルビュー"), "jobs"]].map(([v, label, icon]) => html`<button role="tab" class=${"asubtab" + (view === v ? " active" : "")} aria-selected=${view === v}
               onClick=${() => setWs({ view: v })}><${Icon} name=${icon} size=${13} />${label}</button>`)}</div></header>
           ${view === "node"
-            ? html`<${NodeView} g=${g} sel=${sel} onSelect=${setSel} onConnect=${connect} onOpen=${open} onMenu=${showMenu} onDelete=${() => deleteSelected()} onFitKey=${fitRef} />`
+            ? html`<${NodeView} g=${g} sel=${sel} onSelect=${setSel} onConnect=${connect} onDisconnect=${disconnect} keepLayout=${keepLayout} onOpen=${open} onMenu=${showMenu} onDelete=${() => deleteSelected()} onFitKey=${fitRef} />`
             : tableView}`}
     </section>
     ${menu && html`<${Menu} at=${menu.at} items=${menu.items} close=${() => setMenu(null)} />`}
