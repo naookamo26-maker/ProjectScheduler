@@ -4,7 +4,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import { tr } from "./i18n.js";
 import { DateField } from "./date_field.js";
-import { CommitInput, Select } from "./tab_jobs.js";
+import { CommitInput, OverrideNumber, Select } from "./tab_jobs.js";
 
 const MIXED = "__mixed__";
 const STARTED = ["in_progress", "done"];
@@ -53,8 +53,8 @@ export function TaskEditor({ data, edit, saveFact, shift, askTags, onClear }) {
           onChange=${(v) => edit("set_pin", v || null)} />
         <button class="btn small e-pin-now" disabled=${started || !r.start} onClick=${() => edit("pin")}>${tr("今の開始日で固定")}</button></${Row}>
       <${Row} label=${tr("日数")}>
-        <${CommitInput} class="e-days" type="number" min="0" max="9999" value=${r.override_days} disabled=${done} title=${done ? lockTip : ""}
-          placeholder=${tr("既定（{default_days}日）", { default_days: r.default_days })} onCommit=${(v) => edit("days", num(v))} /></${Row}>
+        <${OverrideNumber} className="e-days" value=${r.override_days} defaultValue=${r.default_days} disabled=${done} title=${done ? lockTip : ""}
+          placeholder=${tr("既定（{default_days}日）", { default_days: r.default_days })} onCommit=${(v) => edit("days", v)} /></${Row}>
       <${Row} label=${tr("チーム")}>
         <${Select} className="e-team" value=${r.team_id} options=${teamOpts(tr("（既定: {default_team_name}）", { default_team_name: r.default_team_name }))}
           disabled=${done} title=${done ? lockTip : ""} onChange=${(v) => edit("team", num(v))} /></${Row}>

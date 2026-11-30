@@ -195,3 +195,15 @@ def test_the_about_box_shows_the_third_party_licenses(page):
     assert "Third-party software notices" in text and "pandas" in text and "Jason Miller" in text
     page.click(".dialog .btn:has-text('閉じる')")
     page.wait_for_selector(".dialog", state="detached")
+
+
+def test_a_file_dropped_on_the_window_is_opened(page, app, tmp_path):
+    # 窓へのドロップは Python 側が受け取り、file_dropped の知らせで画面に開かせる（webapp/main.py の run_window）
+    path = tmp_path / "dropped.pschedule"
+    db = ProjectDatabase.create_new(str(path))
+    build_minimal(db)
+    db.save()
+    db.close()
+    app.api.events.emit("file_dropped", {"path": str(path)})
+    page.wait_for_selector(".tab:not([disabled])")
+    page.wait_for_function("window.__ps.state.app.project.name === 'dropped.pschedule'")

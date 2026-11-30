@@ -43,6 +43,65 @@ export function CommitInput({ value, onCommit, disabled, title, type = "text", .
     onKeyDown=${(e) => { if (e.key === "Enter") e.target.blur(); else if (e.key === "Escape") { setText(shown); } }} />`;
 }
 
+// 既定値を上書きする数値の欄（タスクの日数など）。空欄は「既定」で、placeholder に既定値を出す。
+// - 増減（▲▼のボタン・上下の矢印キー・ホイール）は既定値（上書きしていればその値）を基準にする
+//   （ブラウザ標準の数値の欄は、空欄から増減すると最小値などから数え始めてしまうため、自前で行う）
+// - 既定値と同じ数になったら空欄（既定）に戻す。手で既定値と同じ数を打ったときも同じ
+// - 保存は CommitInput と同じく、欄を出たとき・Enter のときに1回だけ（増減の間は保存しない＝1回の Undo）
+// onCommit(値): 値は数か null（既定に戻す）。false を返したら元の値に戻す
+export function OverrideNumber({ value, defaultValue, onCommit, min = 0, max = 9999, disabled, title, placeholder, className }) {
+  const shown = value == null ? "" : String(value);
+  const [text, setText] = useState(shown);
+  const latest = useRef(shown);
+  latest.current = shown;
+  const input = useRef(null);
+  useEffect(() => setText(shown), [shown]);
+  const hasDefault = defaultValue != null;
+  const normalize = (t) => {
+    const s = String(t).trim();
+    if (s === "") return "";
+    const n = Math.round(Number(s));
+    if (!Number.isFinite(n)) return null;
+    const clamped = Math.min(max, Math.max(min, n));
+    return hasDefault && clamped === defaultValue ? "" : String(clamped);
+  };
+  const step = (delta) => {
+    if (disabled) return;
+    const current = normalize(text);
+    const base = current === "" || current == null ? (hasDefault ? defaultValue : min) : Number(current);
+    setText(normalize(base + delta));
+  };
+  const commit = async () => {
+    const t = normalize(text);
+    if (t == null) { setText(latest.current); return; }
+    setText(t);
+    if (t === latest.current) return;
+    if ((await onCommit(t === "" ? null : Number(t))) === false) setText(latest.current);
+  };
+  // ボタンを押してもフォーカスは欄に残す（欄を出たときに1回だけ保存するため）
+  const press = (delta) => (e) => {
+    e.preventDefault();
+    if (disabled) return;
+    if (document.activeElement !== input.current) input.current.focus();
+    step(delta);
+  };
+  return html`<span class=${"override-number" + (disabled ? " disabled" : "")}>
+    <input ref=${input} type="text" inputmode="numeric" value=${text} disabled=${disabled} title=${title || ""}
+      placeholder=${placeholder} class=${className || ""}
+      onInput=${(e) => setText(e.target.value.replace(/[^0-9-]/g, ""))} onBlur=${commit}
+      onWheel=${(e) => { if (document.activeElement === e.currentTarget) { e.preventDefault(); step(e.deltaY < 0 ? 1 : -1); } }}
+      onKeyDown=${(e) => {
+        if (e.key === "Enter") e.target.blur();
+        else if (e.key === "Escape") setText(latest.current);
+        else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); step(e.key === "ArrowUp" ? 1 : -1); }
+      }} />
+    <span class="spin" aria-hidden="true">
+      <button type="button" tabindex="-1" disabled=${disabled} onMouseDown=${press(1)}>▲</button>
+      <button type="button" tabindex="-1" disabled=${disabled} onMouseDown=${press(-1)}>▼</button>
+    </span>
+  </span>`;
+}
+
 export function Select({ value, onChange, options, disabled, title, className }) {
   return html`<select class=${className || ""} value=${value == null ? "" : String(value)} disabled=${disabled}
     title=${title || ""} onChange=${(e) => onChange(e.target.value)}>
@@ -335,10 +394,10 @@ function TaskRow({ task, data, teams, onSet }) {
       title=${changed ? plan.reasons.join("\n") : ""}>${plan.confirmed == null ? tr("未確定") : plan.confirmed}</td>`}
     <td class="t-active"><input type="checkbox" checked=${task.is_active} disabled=${!!lock.is_active} title=${lock.is_active || ""}
       onChange=${(e) => onSet(task.id, { is_active: e.target.checked })} /></td>
-    <td><${CommitInput} class=${"t-days" + (task.override_days != null ? " ovr" : "") + (plan && plan.days_tip ? " changed" : "")} type="number" min="0" max="9999"
-      value=${task.override_days} placeholder=${tr("既定（{default_days}日）", { default_days: task.default_days })}
+    <td><${OverrideNumber} className=${"t-days" + (task.override_days != null ? " ovr" : "") + (plan && plan.days_tip ? " changed" : "")}
+      value=${task.override_days} defaultValue=${task.default_days} placeholder=${tr("既定（{default_days}日）", { default_days: task.default_days })}
       disabled=${!!lock.override_days} title=${lock.override_days || (plan && plan.days_tip) || ""}
-      onCommit=${(v) => onSet(task.id, { override_days: v === "" ? null : Number(v) })} /></td>
+      onCommit=${(v) => onSet(task.id, { override_days: v })} /></td>
     <td><${Select} className=${task.milestone_id != null ? "ovr" : ""} value=${task.milestone_id} options=${msOptions}
       onChange=${(v) => onSet(task.id, { milestone_id: v === "" ? null : Number(v) })} /></td>
     <td><${Select} className=${(task.team_id != null ? "ovr" : "") + (plan && plan.team_tip ? " changed" : "")} value=${task.team_id} options=${teamOptions}

@@ -1,7 +1,7 @@
 // 画面の操作（ファイル・保存・Undo・オプションなど）。部品（ui.js）はここを呼ぶ。
 import { ApiError, call, pickOpenPath, pickSavePath, setWindowTitle } from "./bridge.js";
 import { menuLabel, tr } from "./i18n.js";
-import { state, update } from "./store.js";
+import { clearGanttCache, state, update } from "./store.js";
 
 export const TAB_COUNT = 5;
 
@@ -113,6 +113,7 @@ export async function confirmDiscard() {
 // 別のプロジェクトを開いたとき: 画面の状態（タブ・選択・各タブの表示状態）を初期に戻し、各タブに読み直させる
 // （開いたまま同じタブにいると、前のプロジェクトの内容が残るため）
 function resetUiState() {
+  clearGanttCache();
   update({
     tab: 0, selectedJobId: null, selectedDep: null, selectedTasks: [],
     analysis: { section: 0, breakdown: "all", team: null, workflow: null, teamRow: null, workflowRow: null, granularity: "week" },

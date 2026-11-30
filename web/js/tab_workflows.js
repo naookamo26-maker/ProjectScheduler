@@ -287,6 +287,7 @@ export function WorkflowsTab() {
           <td class="strong">${t.target_name}</td></tr>`)}</tbody></table></div></section></div>`;
 
   const current = list.find((w) => w.id === wfId);
+  // 選んだワークフローの内容（g）を読み込んでいる間は、名前だけを出して中身は空けておく（案内や前のワークフローの図を出さない）
   return html`<div class="workflows">
     <aside class="wlist section card"><header class="section-head list-head">
       <h3>${tr("ワークフロー")}</h3><span class="count">${list.length}</span>
@@ -301,7 +302,9 @@ export function WorkflowsTab() {
         <span class="wl-text"><span class="wl-name">${w.name}</span>
           <span class="wl-meta">${tr("{tasks} タスク", { tasks: w.tasks })} · ${tr("{n} ジョブ", { n: w.jobs })}</span></span></li>`)}</ul></aside>
     <section class="wmain section card">
-      ${wfId == null || !g ? html`<div class="empty-state"><h2>${tr("ワークフロー設計")}</h2><p class="wguide">${tr("左のリストからワークフローを選択するか、「＋追加」で新規作成してください。")}</p></div>`
+      ${wfId == null ? html`<div class="empty-state"><h2>${tr("ワークフロー設計")}</h2><p class="wguide">${tr("左のリストからワークフローを選択するか、「＋追加」で新規作成してください。")}</p></div>`
+        : !g || g.id !== wfId ? html`<header class="wmain-head loading">
+            <h2><i class="dot" style=${{ background: current && current.color }}></i>${current && current.name}</h2></header>`
         : html`<header class="wmain-head">
             <h2><i class="dot" style=${{ background: current && current.color }}></i>${current && current.name}</h2>
             <span class="chip static"><${Icon} name="layers" size=${12} />${tr("{tasks} タスク", { tasks: g.nodes.length })}</span>

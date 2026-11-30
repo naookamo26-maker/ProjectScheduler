@@ -169,6 +169,18 @@ class JsApi:
         self._holder["window"].set_title(str(title))
 
 
+def dropped_project_path(event):
+    """窓へのドロップの知らせ（pywebview の DOM イベント）から、開く .pschedule のパスを取り出す。無ければ None。
+    pywebview は、Python 側でドロップを受け取る処理を登録したときだけ、ファイルに実際の場所
+    （pywebviewFullPath）を付ける（画面側の File には付かない）。"""
+    files = ((event or {}).get("dataTransfer") or {}).get("files") or []
+    for f in files:
+        path = (f or {}).get("pywebviewFullPath")
+        if path and str(path).lower().endswith(".pschedule"):
+            return str(path)
+    return None
+
+
 def run_window(api, width=1400, height=860):
     import webview  # pywebview（Windows では WebView2 を使う）
 
@@ -205,6 +217,24 @@ def run_window(api, width=1400, height=860):
 
     window.events.closing += on_closing
     api.quit_hook = quit_now
+
+    # ファイルのドロップ: 文書全体で受け取り、.pschedule なら画面に開かせる（未保存の確認は画面の「開く」と同じ）
+    def on_drop(event):
+        path = dropped_project_path(event)
+        if path:
+            api.events.emit("file_dropped", {"path": path})
+
+    registered = threading.Event()
+
+    def on_loaded():
+        if registered.is_set():
+            return
+        registered.set()
+        from webview.dom import DOMEventHandler
+
+        window.dom.document.events.drop += DOMEventHandler(on_drop, prevent_default=True, stop_propagation=True)
+
+    window.events.loaded += on_loaded
     webview.start()
 
 

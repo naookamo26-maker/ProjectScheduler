@@ -367,3 +367,44 @@ def test_switching_tabs_with_ctrl_number_keeps_a_value_being_typed(page, ids, ap
     page.wait_for_selector(".bproject-fields")
     page.wait_for_function("() => !document.querySelector('.statusbar').innerText.includes('保存済み')")
     assert on_db(app, lambda db: {j["id"]: j["name"] for j in db.list_jobs()}[ids["j2"]]) == "途中で切り替え"
+
+
+def _days(app):
+    rows = on_db(app, lambda d: d.list_all_job_task_overrides())
+    return [r["override_days"] for r in rows if r["override_days"] is not None]
+
+
+def test_the_days_override_steps_from_the_default_and_goes_back_to_it(page, ids, app):
+    # 「設計」の既定は3日。空欄（既定）から増減すると既定値を基準にし、既定値に戻ったら空欄（既定）に戻す
+    select(page, ids["j1"])
+    days = task_row(page, "設計").locator(".t-days")
+    assert days.input_value() == "" and days.get_attribute("placeholder") == "既定（3日）"
+    days.focus()
+    page.keyboard.press("ArrowUp")
+    assert days.input_value() == "4"
+    page.keyboard.press("ArrowUp")
+    assert days.input_value() == "5"
+    assert _days(app) == []  # 増減の間は保存しない
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.title.includes('*')")
+    assert _days(app) == [5]
+    # 下げて既定値に戻ると空欄になり、上書きが消える
+    days.focus()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    assert days.input_value() == ""
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('table.tasks tbody tr .t-days.ovr') === null")
+    assert _days(app) == []
+    # ▲のボタンでも既定値から上がり、欄を出たときに1回だけ保存する
+    task_row(page, "設計").locator(".override-number .spin button").first.click()
+    assert days.input_value() == "4"
+    task_row(page, "設計").locator(".override-number .spin button").first.click()
+    page.click("h3:has-text('タスク上書き')")
+    page.wait_for_function("document.querySelector('table.tasks tbody tr .t-days.ovr') !== null")
+    assert _days(app) == [5]
+    # 既定値と同じ数を打つと、上書きなしに戻る
+    days.fill("3")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('table.tasks tbody tr .t-days.ovr') === null")
+    assert _days(app) == [] and days.input_value() == ""

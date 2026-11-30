@@ -7,12 +7,13 @@ import { showDialog, showError } from "./actions.js";
 import { ContextMenu, TaskEditor } from "./gantt_editor.js";
 import { tr } from "./i18n.js";
 import { createGantt } from "./gantt_canvas.js";
-import { state, update, useStore } from "./store.js";
+import { ganttCache, state, update, useStore } from "./store.js";
 import { FilterPopover, FilterRow, NONE, splitTags } from "./tab_jobs.js";
 import { Icon } from "./icons.js";
 
 // 受け取ったデータ。タブを行き来しても、内容が変わっていなければ送り直さず、作り直さない
-const cache = { revision: null, payload: null };
+// 受け取った最新の結果。再計算の間も前の結果（チャート・警告文・件数の文）を見せ続けるために持つ（store.js）
+const cache = ganttCache;
 
 const SIDE_MIN = 220;
 const SIDE_MAX = 640;
@@ -216,8 +217,10 @@ export function GanttTab() {
       .then((r) => {
         if (!live) return;
         if (r.payload) { cache.payload = r.payload; cache.revision = r.revision; }
-        // 計算中は、前のチャートを残す（続けて編集しても、チャートが消えない）。エラーのときだけ捨てる
-        if (r.state === "error") { cache.payload = null; cache.revision = null; }
+        if (r.state === "fresh") { cache.errors = r.errors || ""; cache.summary = r.summary || ""; }
+        // 計算中は、前のチャートと警告文を残す（続けて編集しても、チャートや警告の帯が消えて画面ががくつかない）。
+        // エラーのときだけ捨てる
+        if (r.state === "error") { cache.payload = null; cache.revision = null; cache.errors = ""; cache.summary = ""; }
         // どの並びの選択肢で受け取った結果か（選択肢を変えた直後は、古い並びの結果がまだ表示されている）
         setView({ ...r, opts: `${prefs.grouping}|${prefs.order}|${prefs.descending}` });
       })
@@ -407,8 +410,12 @@ export function GanttTab() {
 
   const model = ganttRef.current && ganttRef.current.model;
   const ready = view && view.state === "fresh";
+  // 受け取った結果を、もうチャートに読み込んだか（読み込む前の一瞬に「タスクがありません」などと判断しない）
+  const drawn = ready && !!model && !!cache.payload && model.data === cache.payload;
   const total = model ? model.n : 0;
-  const filtered = ready && shown.tasks !== total;
+  const filtered = drawn && shown.tasks !== total;
+  // 再計算中（前のチャートを見せたまま）。チャートの上に「計算中」の札を重ねる
+  const busy = !!view && view.state !== "fresh" && view.state !== "error" && !!cache.payload;
 
   // 絞り込みの選択肢（今の結果に合わせる）
   const payload = cache.payload;
@@ -433,10 +440,13 @@ export function GanttTab() {
 
   const message = !view ? null
     : view.state === "error" ? tr("スケジューリングできないため、チャートを表示できません。上の赤字の内容を確認してください。")
-      : view.state === "pending" ? (cache.payload ? null : tr("計算中"))  // 再計算中は前のチャートを見せたまま
-        : ready && shown.tasks === 0 && total > 0 ? tr("絞り込みの条件に合うタスクがありません。「絞り込み」の条件を見直してください。")
-          : ready && total === 0 ? tr("有効なタスクがありません。") : null;
-  const errorText = view && (view.state === "error" ? view.message : view.errors);
+      : view.state !== "fresh" ? (cache.payload ? null : "pending")  // 再計算中は前のチャートを見せたまま
+        : drawn && shown.tasks === 0 && total > 0 ? tr("絞り込みの条件に合うタスクがありません。「絞り込み」の条件を見直してください。")
+          : drawn && total === 0 ? tr("有効なタスクがありません。") : null;
+  // 警告文は、再計算中も前の結果のものを出し続ける（帯が消えて現れると、下のチャートが上下に動くため）
+  // タブに戻った直後（まだ受け取っていない間）も、前の結果があればその警告文を出しておく
+  const errorText = !view ? (cache.payload ? cache.errors : "")
+    : view.state === "error" ? view.message : view.state === "fresh" ? view.errors : cache.errors;
   const g = ganttRef.current;
   const filterTitle = filtered ? tr("絞り込み（{total}件中{shown}件のタスクを表示）", { total, shown: shown.tasks }) : tr("絞り込み");
   const sel = (name, value, options) => html`<select value=${value} onChange=${(e) => setPref({ [name]: e.target.value })}>
@@ -504,7 +514,9 @@ export function GanttTab() {
     ${errorText ? html`<div class="galert" role="alert">${errorText}</div>` : null}
     <div class=${"gmain" + (side.collapsed ? " side-collapsed" : "")} style=${{ "--side-w": `${side.collapsed ? 30 : side.width}px` }}>
       <div class="gwrap section" ref=${host}></div>
-      ${message ? html`<div class="gmsg">${message}</div>` : null}
+      ${message === "pending" ? html`<div class="gmsg busy" role="status"><span><i class="spinner"></i>${tr("スケジューリング結果を計算中です...")}</span></div>`
+        : message ? html`<div class="gmsg">${message}</div>` : null}
+      ${busy ? html`<div class="gbusy" role="status"><i class="spinner"></i>${tr("スケジューリング結果を計算中です...")}</div>` : null}
       <div class="side-resizer" title=${tr("ドラッグして幅を変更")} onMouseDown=${startResize} hidden=${side.collapsed}></div>
       ${side.collapsed
         ? html`<aside class="gside collapsed"><button class="side-toggle" title=${tr("右の欄を開く")} onClick=${() => saveSide({ ...side, collapsed: false })}>«</button></aside>`
@@ -517,6 +529,6 @@ export function GanttTab() {
     </div>
     ${menu ? html`<${ContextMenu} at=${menu.at} data=${menu.data} edit=${editAction} askDays=${askDays} close=${() => setMenu(null)}
       openEditor=${openEditor} />` : null}
-    <div class="gstatus">${ready ? view.summary + note + (filtered ? tr("絞り込みで{shown}件を表示しています。", { shown: shown.tasks }) : "") : ""}</div>
+    <div class=${"gstatus" + (busy ? " stale" : "")}>${ready ? view.summary + note + (filtered ? tr("絞り込みで{shown}件を表示しています。", { shown: shown.tasks }) : "") : cache.summary}</div>
   </div>`;
 }

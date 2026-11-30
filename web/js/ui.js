@@ -3,6 +3,7 @@ import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.j
 import {
   TAB_COUNT, newProject, openProject, quit, redo, save, saveAs, setThemeMode, showAbout, showOptions, undo,
 } from "./actions.js";
+import { isWindow } from "./bridge.js";
 import { Icon } from "./icons.js";
 import { menuLabel, tr } from "./i18n.js";
 import { WorkflowsTab } from "./tab_workflows.js";
@@ -32,7 +33,8 @@ function Menu({ id, label, items, openId, setOpenId }) {
 
 const THEME_NEXT = { auto: "light", light: "dark", dark: "auto" };
 
-// 上部バー: ロゴ・ファイル名・メニュー・タブ・Undo/Redo・保存・表示テーマ。
+// 上部バー: ロゴ・ファイル名・メニュー・タブ・Undo/Redo・保存・表示テーマ。窓（exe）では、ファイル名と未保存の印は
+// 窓のタイトルバーと下の状態帯に出るので、ロゴとファイル名を出さず、メニューを左端に置く。
 export function AppBar() {
   const s = useStore();
   const project = s.app && s.app.project;
@@ -40,13 +42,13 @@ export function AppBar() {
   const themeTitle = { auto: tr("システムに合わせる"), light: tr("ライト"), dark: tr("ダーク") };
   const themeIcon = { auto: "auto", light: "sun", dark: "moon" };
   return html`<header class="appbar">
-    <div class="brand">
+    ${!isWindow && html`<div class="brand">
       <span class="logo" aria-hidden="true"><${Icon} name="gantt" size=${16} /></span>
       <span class="doc" title=${isOpen ? (project.path || "") : ""}>
         ${isOpen ? (project.name || tr("無題（未保存）")) : "Project Scheduler"}
         ${isOpen && project.dirty && html`<span class="dirty" title=${tr("未保存の変更があります")}>●</span>`}
       </span>
-    </div>
+    </div>`}
     <${MenuBar} />
     <${TabStrip} />
     <div class="appbar-actions">
