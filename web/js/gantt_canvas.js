@@ -24,7 +24,7 @@ function barTone(hex) {
   if (!t) {
     const n = parseInt(hex.slice(1), 16); const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
     const mix = (to, k) => `rgb(${c.map((v) => Math.round(v + (to - v) * k)).join(",")})`;
-    t = { top: mix(255, 0.22), edge: mix(0, 0.3) };
+    t = { top: mix(255, 0.22), edge: mix(0, 0.18) };
     toneCache.set(hex, t);
   }
   return t;
