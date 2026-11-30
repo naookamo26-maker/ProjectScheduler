@@ -25,6 +25,13 @@ function installShortcuts() {
     const key = e.key.toLowerCase();
     const project = state.app && state.app.project;
     if (key === "s" && project && project.open) { e.preventDefault(); (e.shiftKey ? saveAs : save)(); return; }
+    // Ctrl+N: 新規プロジェクト / Ctrl+O: プロジェクトを開く（入力欄で打っている途中なら、先に確定させる）
+    if ((key === "n" || key === "o") && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+      if (key === "n") newProject(); else openProject();
+      return;
+    }
     // Ctrl+1〜5: タブの切り替え
     if (/^[1-5]$/.test(e.key) && !e.shiftKey && !e.altKey && project && project.open) {
       // 入力欄で打っている途中なら、先にフォーカスを外して確定させる（外さずにタブを消すと、打った値が失われる）
@@ -39,15 +46,12 @@ function installShortcuts() {
   });
 }
 
-// ファイルを窓へドロップして開く（pywebview は pywebviewFullPath でパスが取れる）。
+// ファイルを窓へドロップして開く。ファイルの場所は画面側では取れないので、Python 側（webapp/main.py の
+// run_window）が受け取り、file_dropped の知らせで渡す。ここではブラウザがファイルを開いて画面を
+// 置き換えないよう、既定の動作だけを止める。
 function installDrop() {
   window.addEventListener("dragover", (e) => e.preventDefault());
-  window.addEventListener("drop", (e) => {
-    e.preventDefault();
-    const file = e.dataTransfer && e.dataTransfer.files[0];
-    const path = file && file.pywebviewFullPath;
-    if (path && path.endsWith(".pschedule")) openProject(path);
-  });
+  window.addEventListener("drop", (e) => e.preventDefault());
 }
 
 function installEvents() {
@@ -61,6 +65,8 @@ function installEvents() {
       requestScheduleSoon();
     } else if (event.type === "close_requested") {
       quit();
+    } else if (event.type === "file_dropped" && event.payload && event.payload.path) {
+      if (!state.dialog) openProject(event.payload.path);
     }
   });
   startEvents();

@@ -159,6 +159,9 @@ td .datefield:hover .date-pick:not(:disabled), td .datefield:focus-within .date-
 .menu-item:hover:not(:disabled) { background: var(--accent-soft); }
 .menu-item:disabled { color: var(--text-muted); opacity: .55; }
 .menu-item .shortcut { color: var(--text-muted); font-size: 12px; }
+/* 項目名・ショートカットは折り返さず、メニューの幅を中身に合わせる（長いショートカットで項目名が2行にならない） */
+.menu-list { width: max-content; }
+.menu-item > span { white-space: nowrap; }
 .menu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
 @keyframes pop { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
@@ -505,7 +508,15 @@ table.plain th, table.plain td { padding: 4px 8px; border-bottom: 1px solid var(
 
 table.tasks { min-width: 900px; }
 .jobs-main table.tasks td select { min-width: 120px; }
-.jobs-main table.tasks input.t-days { min-width: 112px; }
+.jobs-main table.tasks input.t-days { min-width: 96px; }
+/* 既定値を上書きする数値の欄（web/js/tab_jobs.js の OverrideNumber）: 入力欄の右に小さな ▲▼ */
+.override-number { display: inline-flex; align-items: stretch; gap: 2px; width: 100%; min-width: 0; }
+.override-number > input { flex: 1; min-width: 0; }
+.override-number .spin { flex: none; display: flex; flex-direction: column; gap: 1px; justify-content: center; }
+.override-number .spin button { width: 18px; height: 12px; padding: 0; border: 1px solid var(--border); border-radius: 3px; display: grid; place-items: center;
+  background: var(--surface-2); color: var(--text-muted); font-size: 7px; line-height: 1; cursor: pointer; }
+.override-number .spin button:hover:not(:disabled) { color: var(--text); border-color: var(--border-strong); background: var(--hover); }
+.override-number .spin button:disabled { opacity: .4; cursor: default; }
 .jobs-main table.tasks input.t-pin { min-width: 128px; }
 .jobs-main table.tasks input.t-tags { min-width: 90px; }
 table.deps { min-width: 420px; }
@@ -561,6 +572,13 @@ table.deps { min-width: 420px; }
 .gmsg { position: absolute; left: 0; top: 0; bottom: 0; right: 296px; display: flex; align-items: center; justify-content: center;
   pointer-events: none; color: var(--text-muted); padding: 24px; text-align: center; white-space: pre-line; background: color-mix(in srgb, var(--surface) 80%, transparent); }
 .gmsg { right: calc(var(--side-w) + 6px); }
+.gmsg.busy span { display: inline-flex; align-items: center; gap: 8px; color: var(--accent); }
+/* 再計算中の札（前のチャートの右上に重ねる。ほかの部分の位置は動かさない） */
+.gbusy { position: absolute; bottom: 16px; right: calc(var(--side-w) + 24px); z-index: 6; pointer-events: none;
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 999px; font-size: 12px;
+  color: var(--accent); background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: var(--shadow); animation: fade .15s ease-out .25s both; }
+.gstatus.stale { opacity: .55; }
 .gside { overflow: auto; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 13px; box-shadow: var(--shadow-sm); }
 .gside h3 { margin: 10px 0 6px; font-size: 13px; }
 .gside .side-project { margin-top: 2px; font-size: 15px; padding-right: 26px; }
@@ -629,7 +647,7 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; backg
   background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 2px 6px; min-width: 0; max-width: 100%;
 }
 .editor input:disabled, .editor select:disabled, .editor button:disabled { opacity: .5; }
-.editor .e-shift { width: 4.5em; } .editor .e-days { width: 8em; }
+.editor .e-shift { width: 4.5em; } .editor .override-number { width: 10em; flex: none; }
 .editor .hint { margin: 2px 0 4px; font-size: 11px; color: var(--text-muted); width: 100%; }
 .muted { color: var(--text-muted); }
 .ctxmenu { position: fixed; z-index: 60; min-width: 220px; max-height: 80vh; overflow: auto; padding: 4px 0; background: var(--surface); color: var(--text);

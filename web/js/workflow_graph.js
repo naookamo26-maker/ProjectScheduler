@@ -3,7 +3,7 @@
 // 内容が変わる（読み直す）までの一時的なもの（旧デスクトップ版と同じ。座標は DB に保存しない）。
 // 操作: クリックで選択（Ctrl/Shift で追加）・背景のドラッグで移動・ホイールで拡大縮小・A キーで全体・F キーで選択だけを表示・
 //       ノードの右の丸から別のノードへドラッグして依存を作る・ダブルクリックで編集・右クリックでメニュー・Delete で削除。
-import { html, useEffect, useRef, useState } from "../vendor/preact-htm.module.js";
+import { html, useEffect, useLayoutEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import { tr } from "./i18n.js";
 import { Icon, ICON_PATHS } from "./icons.js";
 
@@ -55,7 +55,9 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
   const fitted = useRef(null);
   const selSet = new Set(sel);
 
-  useEffect(() => {
+  // 大きさを測る・全体表示に合わせるのは、画面に描く前（useLayoutEffect）に行う。描いた後だと、最初の倍率（1倍）や
+  // 前のワークフローの倍率のまま一瞬映ってしまう（重いファイルで目立つ）
+  useLayoutEffect(() => {
     const el = box.current; if (!el) return undefined;
     const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
     measure(); const ro = new ResizeObserver(measure); ro.observe(el);
@@ -70,11 +72,13 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
     ...g.templates.filter((n) => !only || only.has(keyOf("p", n.id))).map((n) => ({ ...place("p", n), w: NODE_W, h: NODE_H })),
   ];
   const fit = (only) => { const b = boxes(only && only.size ? only : null); setView(Fit(b, size.w, size.h)); };
-  useEffect(() => {
-    // ワークフローを開いたとき、またはタスク・疑似ノードの数が変わったとき（新しいものが画面の外に出ないように）全体を表示する
-    const key = `${g.id}:${g.nodes.length}:${g.templates.length}`;
-    if (size.w > 0 && fitted.current !== key) { fitted.current = key; fit(null); }
-  }, [g.id, g.nodes.length, g.templates.length, size.w, size.h]);
+  // ワークフローを開いたとき、またはタスク・疑似ノードの数が変わったとき（新しいものが画面の外に出ないように）全体を表示する。
+  // 全体表示が済むまでは図を見せない（fitKey が合うまで visibility: hidden）
+  const fitKey = `${g.id}:${g.nodes.length}:${g.templates.length}`;
+  useLayoutEffect(() => {
+    if (size.w > 0 && fitted.current !== fitKey) { fitted.current = fitKey; fit(null); }
+  }, [fitKey, size.w, size.h]);
+  const ready = size.w > 0 && fitted.current === fitKey;
 
   const nodeBy = new Map(g.nodes.map((n) => [n.id, n]));
   const toWorld = (e) => {
@@ -200,6 +204,7 @@ export function NodeView({ g, sel, onSelect, onConnect, onOpen, onMenu, onDelete
 
   return html`<div class="wgraph" ref=${box}>
     <svg ref=${svgRef} tabindex="0" class=${"wsvg" + (drag && drag.type === "pan" && drag.moved ? " panning" : "")}
+      style=${{ visibility: ready ? "visible" : "hidden" }}
       onPointerDown=${onPointerDown} onPointerMove=${onPointerMove} onPointerUp=${onPointerUp}
       onDblClick=${onDouble} onContextMenu=${onContext} onKeyDown=${onKeyDown}>
       <defs><marker id="warrow" markerWidth="1" markerHeight="1"></marker>

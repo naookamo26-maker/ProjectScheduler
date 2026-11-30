@@ -2,7 +2,8 @@
 Python から画面への知らせ（docs/web_migration_plan.md 2-3）。
 
 計算の完了など、画面の操作とは関係なく起きることを知らせる。種類は最小限:
-`schedule_updated`・`db_changed`・`settings_changed`・`close_requested`。
+`schedule_updated`・`db_changed`・`settings_changed`・`close_requested`・`file_dropped`（窓へファイルがドロップされた。
+payload は {"path": …}）。
 
 窓（pywebview）では `add_listener` で登録した関数が呼ばれる（`window.evaluate_js` で画面の
 関数を呼ぶ）。ブラウザで開く開発用モードでは、`poll` による長めの待ち問い合わせで受け取る。
@@ -11,7 +12,7 @@ Python から画面への知らせ（docs/web_migration_plan.md 2-3）。
 import threading
 import time
 
-EVENT_TYPES = ("schedule_updated", "db_changed", "settings_changed", "close_requested")
+EVENT_TYPES = ("schedule_updated", "db_changed", "settings_changed", "close_requested", "file_dropped")
 
 _KEEP = 200  # 古い知らせはこの件数だけ残す（画面が追いつけなかったときの取りこぼし防止）
 

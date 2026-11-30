@@ -19,6 +19,14 @@ export const state = {
 
 const listeners = new Set();
 
+// ガントチャートで受け取った最新の結果（web/js/tab_gantt.js）。タブを離れても残し、戻ったときや再計算の間に
+// 前のチャート・警告文・件数の文を見せ続けるために使う。別のプロジェクトを開いたら空にする（actions.js の resetUiState）
+export const ganttCache = { revision: null, payload: null, errors: "", summary: "" };
+
+export function clearGanttCache() {
+  Object.assign(ganttCache, { revision: null, payload: null, errors: "", summary: "" });
+}
+
 export function update(patch) {
   Object.assign(state, patch);
   listeners.forEach((fn) => fn());
