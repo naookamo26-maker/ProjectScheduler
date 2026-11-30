@@ -650,10 +650,18 @@ export function createGantt(host, {
     return NAME_W + 8;
   }
 
+  // 縮小の限度: プロジェクト全体（タスクとマイルストーンの範囲＋前後の余白）が幅に収まる倍率まで。
+  // それより縮めても、データのない何年も先の日付を映すだけで意味がない
+  function minPpd() {
+    if (!G || view.d1 <= view.d0) return MIN_PPD;
+    return Math.min(MAX_PPD, Math.max(MIN_PPD, (cw - NAME_W - 16) / (view.d1 - view.d0)));
+  }
+  const clampPpd = (ppd) => Math.min(MAX_PPD, Math.max(minPpd(), ppd));
+
   function setZoom(ppd, anchorX) {
     if (!G) { view.ppd = ppd; return; }
     if (anchorX === undefined) anchorX = defaultAnchor();
-    ppd = Math.min(MAX_PPD, Math.max(MIN_PPD, ppd));
+    ppd = clampPpd(ppd);
     const day = view.d0 + (anchorX - NAME_W + sc.scrollLeft) / view.ppd;
     view.ppd = ppd;
     resizeSpacer();
@@ -906,6 +914,7 @@ export function createGantt(host, {
     cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
     cv.style.width = `${cw}px`; cv.style.height = `${ch}px`;
     textCache.clear();
+    if (G && view.ppd < minPpd()) { view.ppd = minPpd(); resizeSpacer(); }  // 窓を狭めたとき、縮小の限度より小さい倍率のままにしない
     schedule();
   }
   const resizer = new ResizeObserver(resize);
@@ -944,7 +953,7 @@ export function createGantt(host, {
     dayKinds: (d) => dayKind(d),
     // 日付の範囲 [day0, day1] を幅いっぱいに表示し、タスク i の行が見える位置へ動かす（利用者ガイドの撮影用）
     showRange(day0, day1, i) {
-      view.ppd = Math.min(MAX_PPD, Math.max(MIN_PPD, (cw - NAME_W - 16) / (day1 - day0))); resizeSpacer();
+      view.ppd = clampPpd((cw - NAME_W - 16) / (day1 - day0)); resizeSpacer();
       sc.scrollLeft = (day0 - view.d0) * view.ppd;
       if (i != null && i >= 0) { const r = view.jobRow[G.J[i]]; if (r >= 0) sc.scrollTop = Math.max(0, view.rowTop[r] - 40); }
       schedule();

@@ -103,6 +103,28 @@ def test_zoom_buttons_and_keys(page, ids):
     page.wait_for_function("window.__ps.gantt.ppd > 20")
 
 
+def test_zooming_out_stops_at_the_whole_project(page, ids):
+    """縮小は、プロジェクト全体が収まる倍率まで。データのない何年も先までは映さない。"""
+    open_gantt(page)
+    ppd = lambda: page.evaluate("window.__ps.gantt.ppd")  # noqa: E731
+    page.keyboard.press("a")  # 全体
+    fit = ppd()
+    page.evaluate("window.__ps.gantt.setZoom(0.001)")
+    assert ppd() == pytest.approx(fit)
+    box = page.locator(".gscroll").bounding_box()
+    page.mouse.move(box["x"] + 500, box["y"] + 200)
+    page.keyboard.down("Control")
+    for _ in range(5):
+        page.mouse.wheel(0, 600)  # Ctrl+ホイールで縮小
+    page.keyboard.up("Control")
+    page.wait_for_timeout(200)
+    assert ppd() == pytest.approx(fit)
+    # 窓を広げても、全体より縮んだままにならない（広げた幅の全体表示まで引き上げる）
+    page.set_viewport_size({"width": 1500, "height": 700})
+    page.wait_for_timeout(300)
+    assert ppd() > fit
+
+
 def test_filters_narrow_jobs_and_tasks_and_the_header_says_so(page, ids):
     open_gantt(page)
     page.click(".collapse-head")
