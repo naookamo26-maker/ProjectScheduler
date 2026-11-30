@@ -70,6 +70,7 @@ def test_clicking_a_job_name_selects_all_its_tasks_and_a_bar_shows_the_details(p
     page.click(".gside .link:has-text('設計')")  # 一覧のタスクを押すと、そのタスクだけを選ぶ
     page.wait_for_selector(".gside .task-title")
     assert page.inner_text(".gside .sub") == "ジョブ1" and page.inner_text(".gside .task-title") == "設計"
+    page.wait_for_selector(".gside .editor .e-team")  # 編集欄（計算上の日程など）は、名前より少し遅れて届く
     side = page.inner_text(".gside")
     assert "3営業日" in side and "M2" in side and page.input_value(".e-team") == ""  # 計算上の日程・締切・チーム（既定）
     page.click(".gside button:has-text('選択を外す')")

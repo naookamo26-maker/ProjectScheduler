@@ -102,6 +102,37 @@ export function OverrideNumber({ value, defaultValue, onCommit, min = 0, max = 9
   </span>`;
 }
 
+// プロジェクトの内容を変えるトグルスイッチ（チェックボックス）。押したら、保存して読み直した値が届くまで、
+// 押した後の値を見せ続ける。素のチェックボックスでは、応答の前に画面が描き直されると、古い値（props）で
+// 表示が戻ってしまい（Preact は checked を DOM の値と比べて直す）、「オフ→オン→オフ」とちらついていた。
+// onChange(値) が false を返したとき（断られたとき）は元の値に戻す。届かないまま時間が経ったときも戻す。
+// indeterminate: 値がそろっていない（複数選択）ときの「中間」の表示
+export function Toggle({ checked, onChange, disabled, title, className, indeterminate, onClick }) {
+  const [pending, setPending] = useState(null);
+  const ref = useRef(null);
+  const timer = useRef(null);
+  useEffect(() => { setPending(null); clearTimeout(timer.current); }, [checked, indeterminate]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const shown = pending == null ? !!checked : pending;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.checked = shown;
+    el.indeterminate = pending == null && !!indeterminate;
+  });
+  const change = async (e) => {
+    const next = e.target.checked;
+    setPending(next);
+    clearTimeout(timer.current);
+    const result = await onChange(next);
+    if (result === false) { setPending(null); return; }
+    // 読み直した値が届けば上の useEffect で外れる。届かないとき（変更が無かった等）の保険
+    timer.current = setTimeout(() => setPending(null), 3000);
+  };
+  return html`<input ref=${ref} type="checkbox" class=${className || ""} checked=${shown} disabled=${disabled}
+    title=${title || ""} onClick=${onClick} onChange=${change} />`;
+}
+
 export function Select({ value, onChange, options, disabled, title, className }) {
   return html`<select class=${className || ""} value=${value == null ? "" : String(value)} disabled=${disabled}
     title=${title || ""} onChange=${(e) => onChange(e.target.value)}>
@@ -392,8 +423,8 @@ function TaskRow({ task, data, teams, onSet }) {
     <td class="t-name">${task.name}</td>
     ${data.plan_on && html`<td class=${"t-plan" + (plan.confirmed == null ? " unconfirmed" : "") + (changed ? " changed" : "")}
       title=${changed ? plan.reasons.join("\n") : ""}>${plan.confirmed == null ? tr("未確定") : plan.confirmed}</td>`}
-    <td class="t-active"><input type="checkbox" checked=${task.is_active} disabled=${!!lock.is_active} title=${lock.is_active || ""}
-      onChange=${(e) => onSet(task.id, { is_active: e.target.checked })} /></td>
+    <td class="t-active"><${Toggle} checked=${task.is_active} disabled=${!!lock.is_active} title=${lock.is_active || ""}
+      onChange=${(v) => onSet(task.id, { is_active: v })} /></td>
     <td><${OverrideNumber} className=${"t-days" + (task.override_days != null ? " ovr" : "") + (plan && plan.days_tip ? " changed" : "")}
       value=${task.override_days} defaultValue=${task.default_days} placeholder=${tr("既定（{default_days}日）", { default_days: task.default_days })}
       disabled=${!!lock.override_days} title=${lock.override_days || (plan && plan.days_tip) || ""}
@@ -536,8 +567,8 @@ function LinkRows({ link, isSel, select, addPair, toggleActive }) {
     ${link.pairs.map((p) => html`<tr class=${"dep-pair" + (isSel("pair", p.dep_id) ? " selected" : "")} key=${p.dep_id}
         data-dep-id=${p.dep_id} onClick=${() => select({ kind: "pair", id: p.dep_id })}>
       <td class="indent">${p.dep_task_name} → ${p.task_name}</td>
-      <td><input type="checkbox" checked=${p.active} onClick=${(e) => e.stopPropagation()}
-        onChange=${(e) => toggleActive(p, e.target.checked)} /></td>
+      <td><${Toggle} checked=${p.active} onClick=${(e) => e.stopPropagation()}
+        onChange=${(v) => toggleActive(p, v)} /></td>
       <td>${p.auto ? tr("自動") : tr("手動")}</td></tr>`)}`;
 }
 

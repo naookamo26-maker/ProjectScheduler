@@ -17,6 +17,7 @@ Web 版の起動（docs/web_migration_plan.md 1-1）。
 import argparse
 import json
 import mimetypes
+import queue
 import secrets
 import sys
 import threading
@@ -169,6 +170,38 @@ class JsApi:
         self._holder["window"].set_title(str(title))
 
 
+class EventSender:
+    """Python からの知らせを画面へ送る係（窓）。知らせる側は渡すだけで待たず、専用のスレッドが順番に
+    `window.evaluate_js` で画面の関数を呼ぶ。
+
+    evaluate_js は、JavaScript の結果が窓の UI スレッドに戻るのを待つ。pywebview は窓の「閉じる」の合図
+    （closing）の処理を UI スレッドの上で呼ぶので、そこから直接 evaluate_js を呼ぶと、UI スレッドが自分を
+    待って止まる（✕ボタン → 未保存の確認 → 操作に反応しなくなる、の原因だった）。"""
+
+    def __init__(self, evaluate_js):
+        self._evaluate_js = evaluate_js
+        self._queue = queue.Queue()
+        self._thread = threading.Thread(target=self._run, name="event-sender", daemon=True)
+        self._thread.start()
+
+    def __call__(self, event):
+        self._queue.put(event)
+
+    def stop(self):
+        self._queue.put(None)
+
+    def _run(self):
+        while True:
+            event = self._queue.get()
+            if event is None:
+                return
+            # 画面の関数を呼んで知らせる。窓が閉じかけのときは黙って捨てる
+            try:
+                self._evaluate_js(f"window.__onApiEvent && window.__onApiEvent({json.dumps(event)})")
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def dropped_project_path(event):
     """窓へのドロップの知らせ（pywebview の DOM イベント）から、開く .pschedule のパスを取り出す。無ければ None。
     pywebview は、Python 側でドロップを受け取る処理を登録したときだけ、ファイルに実際の場所
@@ -192,12 +225,8 @@ def run_window(api, width=1400, height=860):
     holder["window"] = window
     forced = threading.Event()
 
-    def deliver(event):
-        # 画面の関数を呼んで知らせる。窓が閉じかけのときは黙って捨てる
-        try:
-            window.evaluate_js(f"window.__onApiEvent && window.__onApiEvent({json.dumps(event)})")
-        except Exception:  # noqa: BLE001
-            pass
+    # 知らせは専用のスレッドから送る（UI スレッドの上で evaluate_js を待たない。EventSender の説明）
+    deliver = EventSender(window.evaluate_js)
     api.events.add_listener(deliver)
 
     def on_closing():
@@ -235,7 +264,10 @@ def run_window(api, width=1400, height=860):
         window.dom.document.events.drop += DOMEventHandler(on_drop, prevent_default=True, stop_propagation=True)
 
     window.events.loaded += on_loaded
-    webview.start()
+    try:
+        webview.start()
+    finally:
+        deliver.stop()
 
 
 # -- 入口 ---------------------------------------------------------------------------------------
