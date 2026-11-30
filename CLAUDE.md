@@ -62,7 +62,7 @@
 | --- | --- | --- | --- |
 | `core` | `gui/db.py` `gui/db_schema.py` `gui/undo_manager.py` `gui/gantt_edit.py` `gui/resource_histogram.py` `i18n.py` `locales/` `app_version.py` `assets/icon/` | pytestのみ | 173件 / 約4秒 |
 | `scheduler` | `project_scheduler.py` `gui/gantt_generator.py` `gui/summary_metrics.py` `gui/plan_confirmation.py` `gui/plan_actions.py` `gui/gantt_row_order.py` | + pandas, numpy | 211件 / 約5秒 |
-| `webapi` | `webapp/`（画面の Python 側）、`web/js/`の訳（`tests/test_web_i18n.py`） | pytest・pandas・numpy | 182件 / 約30秒 |
+| `webapi` | `webapp/`（画面の Python 側）、`web/js/`の訳（`tests/test_web_i18n.py`） | pytest・pandas・numpy | 189件 / 約30秒 |
 | `web` | `web/`（画面） | + Playwright + Chromium（無ければ skip） | 93件 / 約150秒 |
 
 変更したファイル → 実行するコマンド:
