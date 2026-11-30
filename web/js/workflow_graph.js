@@ -209,6 +209,8 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
   // 線と▶の先は、入力の丸の縁で止める（丸の中心までだと、丸に隠れて▶が見えない）
   const tip = (b) => ({ x: b.x - ANCHOR_R, y: b.y });
   const curve = (a, b) => { const dx = Math.max(30, Math.abs(b.x - a.x) / 2); return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`; };
+  // 線は矢印の付け根（先から9px手前）で終え、矢印は付け根から先へ水平に描く（線の延長上に乗る）
+  const base = (b) => ({ x: b.x - 9, y: b.y });
   const arrow = (b) => `${b.x},${b.y} ${b.x - 9},${b.y - 4.5} ${b.x - 9},${b.y + 4.5}`;
   const taskBoxes = g.nodes.map((n) => place("t", n));
   const allBoxes = [...taskBoxes, ...g.templates.map((n) => place("p", n))];
@@ -250,14 +252,14 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
           if (grabbed) return html`<g key=${"e" + e.id} class="wedge selected grabbed" pointer-events="none">
             <path d=${curve(a, drag.at)} class="wedge-line" /></g>`;
           return html`<g key=${"e" + e.id} class=${"wedge" + (on ? " selected" : "")}>
-            <path d=${curve(a, b)} class="wedge-line" /><polygon points=${arrow(b)} class="wedge-head" />
-            <path d=${curve(a, b)} class="wedge-hit" data-k="e" data-id=${e.id} />
+            <path d=${curve(a, base(b))} class="wedge-line" /><polygon points=${arrow(b)} class="wedge-head" />
+            <path d=${curve(a, base(b))} class="wedge-hit" data-k="e" data-id=${e.id} />
             ${e.label && html`<g><rect x=${mid.x - 18} y=${mid.y - 9} width="36" height="18" rx="3" class="wedge-label-bg" /><text x=${mid.x} y=${mid.y + 4} text-anchor="middle" class="wedge-label">${e.label}</text></g>`}</g>`;
         })}
         ${g.templates.map((t) => {
           const target = nodeBy.get(t.task_id); if (!target) return null;
           const a = anchorOut("p", t); const b = tip(anchorIn(target));
-          return html`<g key=${"te" + t.id}><path d=${curve(a, b)} class="wtpl-line" /><polygon points=${arrow(b)} class="wtpl-head-arrow" /></g>`;
+          return html`<g key=${"te" + t.id}><path d=${curve(a, base(b))} class="wtpl-line" /><polygon points=${arrow(b)} class="wtpl-head-arrow" /></g>`;
         })}
         ${g.nodes.map((n) => {
           const q = place("t", n); const on = selSet.has(keyOf("t", n.id));
