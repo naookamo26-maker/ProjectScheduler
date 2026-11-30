@@ -408,3 +408,15 @@ def test_the_days_override_steps_from_the_default_and_goes_back_to_it(page, ids,
     page.keyboard.press("Enter")
     page.wait_for_function("document.querySelector('table.tasks tbody tr .t-days.ovr') === null")
     assert _days(app) == [] and days.input_value() == ""
+
+
+def test_the_active_toggle_does_not_flicker_and_keeps_its_color_with_focus(page, ids, app):
+    # 押した後の値から逆に戻らない（保存の応答の前に画面が描き直されても、古い値で戻さない）。
+    # フォーカスがあっても、入力欄の背景の指定で色が消えない
+    from web_toggle import click_and_check
+
+    select(page, ids["j1"])
+    sel = "table.tasks tbody tr td.t-active input"
+    click_and_check(page, sel, False)
+    assert on_db(app, lambda d: d.list_all_job_task_overrides())[0]["is_active"] == 0
+    click_and_check(page, sel, True)

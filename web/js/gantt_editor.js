@@ -4,7 +4,7 @@
 import { html, useEffect, useLayoutEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import { tr } from "./i18n.js";
 import { DateField } from "./date_field.js";
-import { CommitInput, OverrideNumber, Select } from "./tab_jobs.js";
+import { CommitInput, OverrideNumber, Select, Toggle } from "./tab_jobs.js";
 
 const MIXED = "__mixed__";
 const STARTED = ["in_progress", "done"];
@@ -69,9 +69,9 @@ export function TaskEditor({ data, edit, saveFact, shift, askTags, onClear }) {
         <${DateField} class="e-fact-end" value=${r.fact_last_day} onChange=${(v) => (v ? saveFact(r.fact_start, v) : false)} /></${Row}>` : null}
       ${started ? html`<div class="hint e-note">${note}${holiday}</div>` : null}
       <${Row} label=${tr("有効")}>
-        <label><input type="checkbox" class="e-active" checked=${r.is_active} disabled=${started}
+        <label><${Toggle} className="e-active" checked=${r.is_active} disabled=${started}
           title=${started ? tr("進行中・完了のタスクは無効にできません（実行しないことにするときは、先に状態を未着手に戻してください）。") : ""}
-          onChange=${(e) => edit("active", e.target.checked)} /> ${tr("このタスクを実行する")}</label></${Row}>
+          onChange=${(v) => edit("active", v)} /> ${tr("このタスクを実行する")}</label></${Row}>
       <${Row} label=${tr("タグ")}>
         <${CommitInput} class="e-tags" value=${r.tags} placeholder=${tr("カンマ区切り")} onCommit=${(v) => edit("tags", v)} /></${Row}>
     </div>`;
@@ -114,10 +114,8 @@ function ShiftRow({ disabled, shift }) {
 
 // 値が揃っていないときは「中間」の印を出すチェックボックス
 function TriCheck({ value, disabled, onChange }) {
-  const ref = useRef(null);
-  useEffect(() => { if (ref.current) ref.current.indeterminate = value === MIXED; }, [value]);
-  return html`<input type="checkbox" class="e-active-multi" ref=${ref} checked=${value === true} disabled=${disabled}
-    onChange=${(e) => onChange(e.target.checked)} />`;
+  return html`<${Toggle} className="e-active-multi" checked=${value === true} indeterminate=${value === MIXED} disabled=${disabled}
+    onChange=${onChange} />`;
 }
 
 // ---- 右クリックメニュー --------------------------------------------------------------------------

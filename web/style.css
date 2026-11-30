@@ -399,7 +399,7 @@ body.resizing, body.resizing * { cursor: col-resize !important; user-select: non
 .jobs-main select.cell:not(:hover):not(:focus), .jobs-main table.grid select:not(:hover):not(:focus) { background-image: none; }
 .jobs-main .cell:hover:not(:disabled), .jobs-main table.grid input:not([type="checkbox"]):hover:not(:disabled),
 .jobs-main table.grid select:hover:not(:disabled) { border-color: var(--border-strong); background-color: var(--field); }
-.jobs-main .cell:focus, .jobs-main table.grid input:focus, .jobs-main table.grid select:focus {
+.jobs-main .cell:focus, .jobs-main table.grid input:not([type="checkbox"]):focus, .jobs-main table.grid select:focus {
   border-color: var(--accent); background-color: var(--field); box-shadow: var(--focus); }
 .jobs-main input:disabled, .jobs-main select:disabled { opacity: .5; }
 .jobs-main option { background: var(--surface); color: var(--text); }
@@ -800,9 +800,9 @@ kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; backg
 .btable td { padding: 2px 4px; border-bottom: 1px solid var(--border); }
 .btable tbody tr:hover, .tree-row:hover { background: var(--hover); }
 /* 表の中の入力欄: ふだんは文字に見せる（ジョブ作成タブと同じ） */
-.btable input, .btable select, .tree input { width: 100%; box-sizing: border-box; font: inherit; background: transparent; border-color: transparent; box-shadow: none; }
-.btable input:hover:not(:focus), .btable select:hover:not(:focus), .tree input:hover:not(:focus) { background: var(--field); border-color: var(--border-strong); }
-.btable input:focus, .btable select:focus, .tree input:focus { background: var(--field); }
+.btable input:not([type="checkbox"]), .btable select, .tree input:not([type="checkbox"]) { width: 100%; box-sizing: border-box; font: inherit; background: transparent; border-color: transparent; box-shadow: none; }
+.btable input:not([type="checkbox"]):hover:not(:focus), .btable select:hover:not(:focus), .tree input:not([type="checkbox"]):hover:not(:focus) { background: var(--field); border-color: var(--border-strong); }
+.btable input:not([type="checkbox"]):focus, .btable select:focus, .tree input:not([type="checkbox"]):focus { background: var(--field); }
 .btable select { appearance: none; -webkit-appearance: none; }
 .btable select:hover, .btable select:focus { appearance: auto; -webkit-appearance: menulist; }
 .btable option { background: var(--surface); color: var(--text); }
