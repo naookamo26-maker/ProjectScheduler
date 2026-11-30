@@ -98,7 +98,7 @@
 
 <figure>
 <img src="images/plan_draft_new.png" alt="未確定のタスク">
-<figcaption>確定の後に追加した「村人」のタスクは、斜線のバーで表示されます（下端の色は担当チーム）</figcaption>
+<figcaption>確定の後に追加した「村人」のタスクは、バーの下に青の点線が付きます</figcaption>
 </figure>
 
 ジョブ作成タブでも、どこが変わったかを確かめられます。

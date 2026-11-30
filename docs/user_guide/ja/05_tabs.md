@@ -214,7 +214,7 @@
 
 **開始固定日**は、「この日に始めると決まっている」タスクに使います。
 例えば、外部の収録スタジオの予約日や、実際に作業を始めた日です。
-依存やライン数と矛盾する日付でも入力できます。矛盾はガントチャートで知らせます（オレンジの破線の枠）。
+依存やライン数と矛盾する日付でも入力できます。矛盾はガントチャートで知らせます（バーの左端の橙の丸に「!」）。
 土日・祝日・休業日を入力すると、次の稼働日に直してメッセージで知らせます。
 Delete キーで固定を外せます。
 
@@ -283,16 +283,17 @@ Delete キーで固定を外せます。
 | --- | --- | --- |
 | <span class="pinref">1</span> | 赤字の文 | 締切に間に合わないタスクや、固定どおりに置けないタスクがあるときだけ、その件数と内容が出ます（作られたタスクの件数は、画面下部の右端に出ます） |
 | <span class="pinref">2</span> | 赤い縦の破線 | マイルストーンの締切（上に名前） |
-| <span class="pinref">3</span> | 黒い細枠のバー | 通常のタスク |
-| <span class="pinref">4</span> | **赤い太枠**のバー | 締切（マイルストーン）に間に合わないタスク |
-| <span class="pinref">5</span> | **オレンジの破線の枠**のバー | 開始固定日が依存やライン数と矛盾しているタスク。固定した日のまま置かれますが、先行タスクが終わる前に始まる、チームのライン数を超える、といった無理があることを示します |
-| <span class="pinref">6</span> | 左上に**赤いピン**が付いたバー | 開始固定日が設定されているタスク |
+| <span class="pinref">3</span> | チーム色で塗ったバー | 通常のタスク |
+| <span class="pinref">4</span> | 締切の位置で切れ目が入り、**はみ出した部分の枠が赤い**バー | 締切（マイルストーン）に間に合わないタスク。右隣のバーとの間に余白があれば、右に「+3日」のように何日過ぎるかの赤い札が付きます |
+| <span class="pinref">5</span> | 左端に**橙の丸に「!」**が付いたバー | 開始固定日が依存やライン数と矛盾しているタスク。固定した日のまま置かれますが、先行タスクが終わる前に始まる、チームのライン数を超える、といった無理があることを示します |
+| <span class="pinref">6</span> | 左端に**白い丸にピン**が付いたバー | 開始固定日が設定されているタスク |
 
 バーにマウスを乗せると、そのタスクの日程や締切からの遅れなどが表示されます。
 
 ### 見た目の一覧
 
 ガントチャートに出てくるバーと線の見た目を、すべてまとめます。
+バーは情報ごとに置き場所が決まっています。塗りが担当チーム、右端の丸が状態、左端の丸が開始日の固定、はみ出した部分の赤い枠が締切超過、バーのすぐ下の線が確定との差、バーを囲む輪が選択です。そのため、状態がいくつ重なっても互いを隠しません。
 編集しているときや、計画を確定しているときにだけ出る見た目もあります。詳しくは右の列の説明を参照してください。
 
 **いつでも出る表示**
@@ -300,12 +301,12 @@ Delete キーで固定を外せます。
 <div class="swatches" markdown="1">
 | 見た目 | 意味 | 詳しくは |
 | --- | --- | --- |
-| <span class="swatch"><img src="images/swatch_normal.png" alt=""></span><br>黒い細枠 | 通常のタスク。色は担当チーム | |
-| <span class="swatch"><img src="images/swatch_overrun.png" alt=""></span><br>赤い太枠 | 締切（マイルストーン）に間に合わないタスク | 「日程の決まり方」の章の「締切に間に合わないとき」 |
-| <span class="swatch"><img src="images/swatch_pin_conflict.png" alt=""></span><br>オレンジの破線の枠 | 開始固定日が依存やライン数と矛盾しているタスク | 「日程の決まり方」の章の「開始固定日が矛盾しているとき」 |
-| <span class="swatch"><img src="images/swatch_pinned.png" alt=""></span><br>左上の赤いピン | 開始固定日が設定されているタスク | この章のジョブ作成の「タスク上書き」 |
-| <span class="swatch"><img src="images/swatch_done.png" alt=""></span><br>右端の灰色の区画に ✔ | 完了と記録したタスク（バーが短いときは記号の無い灰色の帯） | この章のジョブ作成の「状態」 |
-| <span class="swatch"><img src="images/swatch_in_progress.png" alt=""></span><br>右端の灰色の区画に ▶ | 進行中と記録したタスク（同上）。「今日」の線をまたいでいるのに ▶ が無いタスクは、まだ着手していません | 同上 |
+| <span class="swatch"><img src="images/swatch_normal.png" alt=""></span><br>チーム色の塗り | 通常のタスク。色は担当チーム（少し淡くして塗ります。濃い色のチームは文字が白になります） | |
+| <span class="swatch"><img src="images/swatch_overrun.png" alt=""></span><br>はみ出した部分の赤い枠 | 締切（マイルストーン）に間に合わないタスク。締切の位置でバーに切れ目が入り、締切を過ぎた部分の枠が赤くなります。右隣のバーとの間に余白があれば、右に何日過ぎるかの赤い札（「+3日」など）が付きます | 「日程の決まり方」の章の「締切に間に合わないとき」 |
+| <span class="swatch"><img src="images/swatch_pin_conflict.png" alt=""></span><br>左端の橙の丸に「!」 | 開始固定日が依存やライン数と矛盾しているタスク | 「日程の決まり方」の章の「開始固定日が矛盾しているとき」 |
+| <span class="swatch"><img src="images/swatch_pinned.png" alt=""></span><br>左端の白い丸にピン | 開始固定日が設定されているタスク（バーが短いときは左端の赤い細い帯） | この章のジョブ作成の「タスク上書き」 |
+| <span class="swatch"><img src="images/swatch_done.png" alt=""></span><br>灰色寄りの塗りと、右端の白い丸に ✔ | 完了と記録したタスク（バーが短いときは右端の濃い灰色の細い帯） | この章のジョブ作成の「状態」 |
+| <span class="swatch"><img src="images/swatch_in_progress.png" alt=""></span><br>右端の白い丸に ▶ | 進行中と記録したタスク（バーが短いときは右端の濃い灰色の細い帯）。「今日」の線をまたいでいるのに ▶ が無いタスクは、まだ着手していません | 同上 |
 
 </div>
 
@@ -314,9 +315,9 @@ Delete キーで固定を外せます。
 <div class="swatches" markdown="1">
 | 見た目 | 意味 | 詳しくは |
 | --- | --- | --- |
-| <span class="swatch"><img src="images/swatch_selected.png" alt=""></span><br>青い枠 | 選んでいるタスク | この章の「タスクを調整する」 |
+| <span class="swatch"><img src="images/swatch_selected.png" alt=""></span><br>青い輪 | 選んでいるタスク（バーの外側を囲みます） | この章の「タスクを調整する」 |
 | <span class="swatch"><img src="images/swatch_drag_shadow.png" alt=""></span><br>青い破線の半透明の影 | ドラッグしているあいだ、動かす先を示す影 | 同上 |
-| <span class="swatch"><img src="images/swatch_moved.png" alt=""></span><br>黄色の枠 | 直前の編集の影響で日程が動いたタスク（次にチャートをクリックすると消えます） | 同上 |
+| <span class="swatch"><img src="images/swatch_moved.png" alt=""></span><br>黄色の輪 | 直前の編集の影響で日程が動いたタスク（次にチャートをクリックすると消えます） | 同上 |
 
 </div>
 
@@ -325,7 +326,7 @@ Delete キーで固定を外せます。
 <div class="swatches" markdown="1">
 | 見た目 | 意味 | 詳しくは |
 | --- | --- | --- |
-| <span class="swatch"><img src="images/swatch_unconfirmed.png" alt=""></span><br>斜線（下端に担当チームの色） | まだ確定していないタスク（確定の後に追加したタスクなど） | 「計画の確定と再計画」の章の「変更案の見え方」 |
+| <span class="swatch"><img src="images/swatch_unconfirmed.png" alt=""></span><br>バーの下の青の点線 | まだ確定していないタスク（確定の後に追加したタスクなど） | 「計画の確定と再計画」の章の「変更案の見え方」 |
 | <span class="swatch"><img src="images/swatch_baseline.png" alt=""></span><br>バーの下の灰色の線 | 変更案で動いたタスクの、確定していた位置 | 同上 |
 
 </div>

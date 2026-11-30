@@ -528,6 +528,7 @@ table.deps { min-width: 420px; }
   --g-holiday: rgba(209, 69, 59, .08); --g-grid: #eceff3; --g-grid-strong: #d3d9e0; --g-head-text: #5b6573;
   --g-milestone: #d1453b; --g-milestone-soft: #fde8e6; --g-today: #2f6fdb; --g-today-text: #ffffff;
   --g-bar-text: #1d2229; --g-arrow: #44505e; --tpl: #c2158c;
+  --g-done: #a2aab4; --g-rail: #7b8591; --g-badge: #ffffff; --g-badge-ink: #2b3440; --g-warn: #e67e22;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -535,6 +536,7 @@ table.deps { min-width: 420px; }
     --g-holiday: rgba(240, 113, 103, .09); --g-grid: #272d34; --g-grid-strong: #39424c; --g-head-text: #a3acb8;
     --g-milestone: #f07167; --g-milestone-soft: #42272a; --g-today: #6ea2f5; --g-today-text: #0f1720;
     --g-bar-text: #15181c; --g-arrow: #c6cdd6; --tpl: #f06cc4;
+    --g-done: #6b737d; --g-rail: #8c96a3; --g-badge: #f3f5f8; --g-badge-ink: #1d2229; --g-warn: #f0a050;
   }
 }
 :root[data-theme="dark"] {
@@ -542,6 +544,7 @@ table.deps { min-width: 420px; }
   --g-holiday: rgba(240, 113, 103, .09); --g-grid: #272d34; --g-grid-strong: #39424c; --g-head-text: #a3acb8;
   --g-milestone: #f07167; --g-milestone-soft: #42272a; --g-today: #6ea2f5; --g-today-text: #0f1720;
   --g-bar-text: #15181c; --g-arrow: #c6cdd6; --tpl: #f06cc4;
+  --g-done: #6b737d; --g-rail: #8c96a3; --g-badge: #f3f5f8; --g-badge-ink: #1d2229; --g-warn: #f0a050;
 }
 .gantt-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 12px; gap: 10px; position: relative; }
 .gbar { display: flex; flex-direction: column; flex: none; position: relative; z-index: 4; }

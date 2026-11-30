@@ -18,20 +18,13 @@ const HEAD_H = 64;    // 上の日付・マイルストーンの帯（1段目: �
 const HEAD_ROW1 = 24; // 1段目の高さ
 const LANE = 30, BAR = 22, PAD = 8;
 const RADIUS = 6;     // バーの角の丸み
-// チーム色から、バーの縁の色と文字の色を作る（暗い色のバーは白い文字）。色ごとに一度だけ計算する
-const toneCache = new Map();
-function barTone(hex) {
-  let t = toneCache.get(hex);
-  if (!t) {
-    const n = parseInt(hex.slice(1), 16); const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-    const mix = (to, k) => `rgb(${c.map((v) => Math.round(v + (to - v) * k)).join(",")})`;
-    const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-    const lum = 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
-    t = { edge: mix(0, 0.2), text: lum < 0.3 ? "#ffffff" : null };
-    toneCache.set(hex, t);
-  }
-  return t;
-}
+const TINT = 0.15;    // バーの塗り: チーム色をこの割合だけ面の色に寄せる
+const rgbOf = (c) => {
+  if (c.startsWith("#")) { const h = c.length === 4 ? c.slice(1).split("").map((x) => x + x).join("") : c.slice(1, 7); const n = parseInt(h, 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
+  return (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
+};
+const mixColor = (a, b, k) => { const x = rgbOf(a); const y = rgbOf(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * k)).join(",")})`; };
+const luminance = (c) => { const l = rgbOf(c).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]; };
 const DAY = 86400000;
 const FONT = "'Segoe UI', 'Yu Gothic UI', 'Meiryo', 'Noto Sans CJK JP', sans-serif";
 const MIN_PPD = 0.15, MAX_PPD = 60;
@@ -69,8 +62,27 @@ export function createGantt(host, {
       rowAlt: v("--g-row-alt"), weekend: v("--g-weekend"), grid: v("--g-grid"), gridStrong: v("--g-grid-strong"),
       ms: v("--g-milestone"), today: v("--g-today"), barText: v("--g-bar-text"), arrow: v("--g-arrow"),
       rowSel: v("--g-row-sel"), holiday: v("--g-holiday"), msSoft: v("--g-milestone-soft"), todayText: v("--g-today-text"),
-      headText: v("--g-head-text"),
+      headText: v("--g-head-text"), done: v("--g-done"), rail: v("--g-rail"), badge: v("--g-badge"), badgeInk: v("--g-badge-ink"),
+      warn: v("--g-warn"),
     };
+    toneCache.clear();
+  }
+
+  // チーム色から、バーの塗り・縁・文字の色を作る（完了は灰色に寄せる。暗い塗りは白い文字）。色ごとに一度だけ計算する
+  const toneCache = new Map();
+  function barTone(hex, done) {
+    const key = done ? `${hex}|done` : hex;
+    let t = toneCache.get(key);
+    if (!t) {
+      if (!/^#[0-9a-f]{6}$/i.test(hex)) t = { fill: hex, edge: "rgba(0,0,0,.22)", text: null };
+      else {
+        let fill = mixColor(hex, C.surface, TINT);
+        if (done) fill = mixColor(fill, C.done, 0.6);
+        t = { fill, edge: mixColor(fill, "#000000", 0.22), text: luminance(fill) < 0.28 ? "#ffffff" : null };
+      }
+      toneCache.set(key, t);
+    }
+    return t;
   }
 
   // ---- 日付 -----------------------------------------------------------------------------
@@ -265,50 +277,51 @@ export function createGantt(host, {
         const x1 = X(G.S[i]); const x2 = X(G.E[i]);
         if (x2 < NAME_W || x1 > W) continue;
         const y = base + G.lane[i] * LANE; const w = Math.max(2, x2 - x1 - 1);
-        ctx.globalAlpha = (focus && !view.focusTeams.has(G.T[i])) ? 0.15 : (G.ST[i] === 2 ? 0.5 : 1);
-        const color = teams[G.T[i]].color; const tone = /^#[0-9a-f]{6}$/i.test(color) ? barTone(color) : null;
+        // 情報ごとに置き場所を決めている: 塗り = チーム（完了は灰色寄り）、右端の丸 = 状態、左端の丸 = 開始の制約、
+        // はみ出した部分の赤い枠 = 締切超過、下のレール = 確定との差、外側の輪 = 選択・直前の編集で動いた
+        ctx.globalAlpha = (focus && !view.focusTeams.has(G.T[i])) ? 0.15 : 1;
+        const tone = barTone(teams[G.T[i]].color, G.ST[i] === 2);
         const radius = Math.min(RADIUS, w / 2);
-        ctx.fillStyle = color; ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, radius); ctx.fill();
-        // 締切超過は赤い太枠、固定どおりに置けないものは橙の破線の枠（どちらも内側に白い枠を入れて、塗りと同系色でも埋もれないようにする）。
-        // 強調のないバーの黒い枠線は、小さい（幅か高さが5px未満の）ときは描かない（全体表示で塗りが真っ黒にならないように）
-        if (G.O[i] > 0) {
-          ctx.strokeStyle = C.danger; ctx.lineWidth = 2.4; ctx.stroke();
-          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, RADIUS - 2); ctx.stroke(); ctx.restore();
-        } else if (G.V[i]) {
-          ctx.save(); ctx.strokeStyle = "#e67e22"; ctx.lineWidth = 2.2; ctx.setLineDash([4, 2.5]); ctx.stroke(); ctx.restore();
-          ctx.save(); ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1; ctx.beginPath(); ctx.roundRect(x1 + 2, y + 2, Math.max(0, w - 4), BAR - 4, RADIUS - 2); ctx.stroke(); ctx.restore();
-        } else if (w >= 5 && BAR >= 5) { // 塗りより少し濃い細い縁（白い背景の上でも淡い色のバーの輪郭が分かるように）
-          ctx.strokeStyle = tone ? tone.edge : "rgba(0,0,0,.22)"; ctx.lineWidth = 1;
+        ctx.fillStyle = tone.fill; ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, radius); ctx.fill();
+        if (w >= 5 && BAR >= 5) { // 塗りより少し濃い細い縁（小さいときは描かない。全体表示で塗りが縁の色だけにならないように）
+          ctx.strokeStyle = tone.edge; ctx.lineWidth = 1;
           ctx.beginPath(); ctx.roundRect(x1 + 0.5, y + 0.5, w - 1, BAR - 1, Math.max(0, radius - 0.5)); ctx.stroke();
         }
+        if (G.O[i] > 0) drawOverrun(x1, y, w, X(G.E[i] - G.O[i]), radius);
         if (G.CS) drawPlanMark(i, x1, y, w, X);
-        // 状態（進行中・完了）は、バーの右端の灰色の区画に白い記号（区画はバーの角の丸みに合わせて切り抜く）。小さいバーでは細い帯だけ
-        let textRight = x1 + w;
-        if (G.ST[i] > 0 && w >= 6 && BAR >= 6) {
-          const wide = w >= 32 && BAR >= 10; const bw = wide ? 18 : 4;
-          ctx.save(); ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, radius); ctx.clip();
-          ctx.fillStyle = "#5c636d"; ctx.fillRect(x1 + w - bw, y, bw, BAR); ctx.restore();
-          textRight -= bw;
-          if (wide) {
-            ctx.fillStyle = "#fff"; ctx.font = `600 10px ${FONT}`; ctx.textAlign = "center";
-            ctx.fillText(G.ST[i] === 2 ? "✔" : "▶", x1 + w - bw / 2, y + BAR / 2 + 0.5);
-            ctx.textAlign = "left"; ctx.font = `11.5px ${FONT}`;
+        const big = w >= 34 && BAR >= 14; // 丸の目印を置ける大きさ。小さいバーは端の細い帯にする
+        const strip = (x, color) => { ctx.save(); ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, radius); ctx.clip(); ctx.fillStyle = color; ctx.fillRect(x, y, 3, BAR); ctx.restore(); };
+        let textLeft = x1 + 7; let textRight = x1 + w;
+        // 左端: 開始日の固定（白い丸にピン）。固定どおりに置けないときは橙の丸に「!」
+        if (G.P[i] || G.V[i]) {
+          if (big) {
+            const bx = x1 + 10; const by = y + BAR / 2;
+            if (G.V[i]) drawBadge(bx, by, C.warn, "!", "#ffffff", 10);
+            else { drawBadge(bx, by, C.badge); drawPin(bx, by); }
+            textLeft = x1 + 20;
+          } else if (w >= 6) strip(x1, G.V[i] ? C.warn : "#d1453b");
+        }
+        // 右端: 状態（進行中 ▶・完了 ✔）
+        if (G.ST[i] > 0) {
+          if (big) { drawBadge(x1 + w - 10, y + BAR / 2, C.badge, G.ST[i] === 2 ? "✔" : "▶", C.badgeInk, G.ST[i] === 2 ? 9 : 7.5); textRight = x1 + w - 19; }
+          else if (w >= 6) { strip(x1 + w - 3, "#3f4650"); textRight -= 3; }
+        }
+        // 締切を何日過ぎるかの札は、バーの右（同じ段の次のバーまでに入るときだけ）。タスク名はその右に出す
+        const outLimit = Math.min(X(G.next[i]) - 6, W - 4);
+        let outX = x1 + w + 6;
+        if (G.O[i] > 0 && outX > NAME_W) {
+          ctx.font = `700 10.5px ${FONT}`;
+          const s = tr("+{days}日", { days: G.O[i] }); const cw2 = ctx.measureText(s).width + 10;
+          if (outX + cw2 <= outLimit) {
+            ctx.fillStyle = C.danger; ctx.beginPath(); ctx.roundRect(outX, y + BAR / 2 - 8, cw2, 16, 8); ctx.fill();
+            ctx.fillStyle = "#ffffff"; ctx.fillText(s, outX + 5, y + BAR / 2 + 0.5); outX += cw2 + 5;
           }
+          ctx.font = `11.5px ${FONT}`;
         }
-        // 開始日を固定したタスクは、左上に小さなピン（赤い丸の頭と針）。小さいバーは左端の赤い帯
-        let textLeft = x1 + 5;
-        if (G.P[i]) {
-          if (w >= 12 && BAR >= 12) {
-            ctx.fillStyle = "#d1453b"; ctx.strokeStyle = "#d1453b"; ctx.lineWidth = 1;
-            ctx.beginPath(); ctx.arc(x1 + 6, y + 5.5, 2.8, 0, Math.PI * 2); ctx.fill();
-            ctx.beginPath(); ctx.moveTo(x1 + 6, y + 7); ctx.lineTo(x1 + 6, y + 11.5); ctx.stroke();
-            textLeft = x1 + 12;
-          } else if (w >= 6) { ctx.fillStyle = "#d1453b"; ctx.fillRect(x1, y, 3, BAR); }
-        }
-        drawBarLabel(i, textLeft + 2, textRight, y, w, x1 + w + 6, Math.min(X(G.next[i]) - 6, W - 4), tone);
-        if (view.highlight.has(i)) { // 編集で動いたタスク（編集したもの以外）の黄色の内枠
+        drawBarLabel(i, textLeft, textRight, y, w, outX, outLimit, tone);
+        if (view.highlight.has(i)) { // 編集で動いたタスク（編集したもの以外）の黄色の輪
           ctx.strokeStyle = "#f5c400"; ctx.lineWidth = 2; ctx.globalAlpha = 1;
-          ctx.beginPath(); ctx.roundRect(x1 + 1.5, y + 1.5, Math.max(1, w - 3), BAR - 3, RADIUS - 2); ctx.stroke();
+          ctx.beginPath(); ctx.roundRect(x1 - 3.5, y - 3.5, w + 7, BAR + 7, radius + 2.5); ctx.stroke();
         }
       }
     }
@@ -343,7 +356,41 @@ export function createGantt(host, {
     const y = barY(i, yTop);
     if (y == null) return;
     ctx.strokeStyle = color; ctx.lineWidth = lw;
-    ctx.beginPath(); ctx.roundRect(X(G.S[i]) - 1, y - 1, Math.max(4, X(G.E[i]) - X(G.S[i]) + 1), BAR + 2, RADIUS + 1); ctx.stroke();
+    const w = Math.max(2, X(G.E[i]) - X(G.S[i]) - 1);
+    ctx.beginPath(); ctx.roundRect(X(G.S[i]) - 2.5, y - 2.5, w + 5, BAR + 5, Math.min(RADIUS, w / 2) + 2.5); ctx.stroke();
+  }
+
+  // 丸の目印（右端の状態・左端の開始の制約）
+  function drawBadge(x, y, fill, glyph = null, ink = null, size = 9) {
+    ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
+    if (!glyph) return;
+    ctx.fillStyle = ink; ctx.font = `700 ${size}px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(glyph, x + (glyph === "▶" ? 0.6 : 0), y + 0.5);
+    ctx.textAlign = "left"; ctx.font = `11.5px ${FONT}`;
+  }
+  function drawPin(x, y) { // 赤い丸の頭と針
+    ctx.fillStyle = "#d1453b"; ctx.strokeStyle = "#d1453b"; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.arc(x, y - 2, 2.8, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + 4.5); ctx.stroke();
+  }
+
+  // 締切超過: 締切の位置（xd）でバーに切れ目を入れ、はみ出した部分の枠だけを赤い線にする。
+  // 赤に近いチーム色でも塗りに溶けないよう、赤い枠の内側に白い細線を挟む（はみ出しが狭いときは省く）
+  function drawOverrun(x1, y, w, xd, radius) {
+    const x2 = x1 + w;
+    if (xd >= x2 - 1) return;
+    const cut = xd > x1 + 4;
+    if (cut) { ctx.fillStyle = C.surface; ctx.fillRect(Math.round(xd) - 1, y - 1, 2.5, BAR + 2); }
+    ctx.save(); ctx.beginPath(); ctx.rect(xd + (cut ? 1.5 : 0), y - 3, x2 - xd + 3, BAR + 6); ctx.clip();
+    ctx.strokeStyle = C.danger; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.roundRect(x1 + 1, y + 1, Math.max(0, w - 2), BAR - 2, Math.max(0, radius - 1)); ctx.stroke();
+    if (cut) { ctx.fillStyle = C.danger; ctx.fillRect(xd + 1.5, y, 2.2, BAR); }
+    if (x2 - xd >= 12 && BAR >= 12) {
+      ctx.strokeStyle = "rgba(255,255,255,.95)"; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect(x1 + 3, y + 3, Math.max(0, w - 6), BAR - 6, Math.max(0, radius - 2.5)); ctx.stroke();
+      if (cut) { ctx.fillStyle = "rgba(255,255,255,.95)"; ctx.fillRect(xd + 3.7, y + 3, 1, BAR - 6); }
+    }
+    ctx.restore();
   }
 
   // 依存の矢印（ジョブをまたぐ依存だけ）。前のタスクの右端から出て、後のタスクの左端へ入る。
@@ -538,19 +585,17 @@ export function createGantt(host, {
     return { row: r, job: j };
   }
 
-  // 計画の確定との差: 未確定のバーは斜線、確定の位置と違うバーは、確定の位置に細い線を引く
+  // 計画の確定との差は、バーのすぐ下のレールで示す: 未確定（確定の後に追加した）タスクは青の点線、
+  // 確定の位置と違うタスクは、確定していた位置に灰色のレール
   const NO_CONFIRMED = -1000000;
   function drawPlanMark(i, x1, y, w, X) {
-    const cs = G.CS[i];
+    const cs = G.CS[i]; const ry = y + BAR + 3;
     if (cs === NO_CONFIRMED) {
-      ctx.save(); ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, RADIUS); ctx.clip();
-      ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.lineWidth = 1.5; ctx.beginPath();
-      for (let k = -BAR; k < w; k += 6) { ctx.moveTo(x1 + k, y + BAR); ctx.lineTo(x1 + k + BAR, y); }
-      ctx.stroke(); ctx.restore();
+      ctx.save(); ctx.setLineDash([3, 2.5]); ctx.strokeStyle = C.accent; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(x1, ry + 1.5); ctx.lineTo(x1 + w, ry + 1.5); ctx.stroke(); ctx.restore();
     } else if (cs !== G.S[i] || G.CE[i] !== G.E[i]) {
       const bx1 = X(cs); const bx2 = X(G.CE[i]);
-      ctx.strokeStyle = C.muted; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(bx1, y + BAR + 2.5); ctx.lineTo(Math.max(bx1 + 2, bx2 - 1), y + BAR + 2.5); ctx.stroke();
+      ctx.fillStyle = C.rail; ctx.beginPath(); ctx.roundRect(bx1, ry, Math.max(2, bx2 - bx1 - 1), 3, 1.5); ctx.fill();
     }
   }
 
@@ -598,7 +643,7 @@ export function createGantt(host, {
       }
       return text;
     };
-    ctx.fillStyle = (tone && tone.text) || C.barText;
+    ctx.fillStyle = tone.text || C.barText;
     const spare = avail - 10;
     if (!name) { const s = fitExtras("", spare); if (s) ctx.fillText(s, left, y + BAR / 2 + 0.5); return; }
     if (ctx.measureText(name).width > avail) { const s = fitText(name, avail); if (s) ctx.fillText(s, left, y + BAR / 2 + 0.5); return; }
