@@ -894,6 +894,11 @@ export function createGantt(host, {
     if (!G) return;
     const [px, py] = local(e);
     if (px > sc.clientWidth || py > sc.clientHeight) return; // スクロールバーの上
+    // 下の preventDefault（文字の選択・ドラッグを防ぐ）は、フォーカスの移動も止めてしまう。
+    // そのままだと、前に触った欄（プルダウン・検索・右の欄の入力など）にフォーカスが残り、A・F のキーが届かない。
+    // 図をクリックしたら、その欄からフォーカスを外す（入力中の欄は、ここで保存される）
+    const active = document.activeElement;
+    if (active && active !== document.body && !sc.contains(active) && active.blur) active.blur();
     if (e.button === 1) { // 中ボタンで移動
       view.pan = { x: e.clientX, y: e.clientY, sl: sc.scrollLeft, st: sc.scrollTop }; sc.classList.add("panning"); e.preventDefault(); return;
     }

@@ -802,3 +802,33 @@ def test_double_clicking_a_bar_opens_the_editor_even_when_the_side_panel_is_coll
     page.wait_for_selector(".gside .editor")
     assert page.locator(".gside.collapsed").count() == 0
     page.wait_for_function("document.activeElement && document.activeElement.closest('.editor')")
+
+
+@pytest.mark.parametrize("control", ["select", "input[type=checkbox]", "input[type=range]", "#gantt-q"])
+def test_a_and_f_keys_work_after_touching_a_control_and_clicking_the_chart(page, ids, control):
+    """プルダウン・チェックボックス・スライダー・検索欄を触った後でも、図をクリックすれば A・F が効く。
+    （図の mousedown の preventDefault でフォーカスが前の欄に残り、キーが届かなかった）"""
+    open_gantt(page)
+    ppd = lambda: page.evaluate("window.__ps.gantt.ppd")  # noqa: E731
+    page.click("button:has-text('月単位')")
+    page.locator(control).first.focus()
+    box = page.locator(".gscroll").bounding_box()
+    page.mouse.click(box["x"] + 600, box["y"] + 300)  # 図の空いた所
+    page.keyboard.press("a")
+    assert ppd() < 3
+
+
+def test_a_and_f_keys_work_while_a_non_text_control_has_focus_but_not_while_typing(page, ids):
+    open_gantt(page)
+    ppd = lambda: page.evaluate("window.__ps.gantt.ppd")  # noqa: E731
+    page.click("button:has-text('月単位')")
+    select = page.locator("select").first
+    value = select.input_value()
+    select.focus()
+    page.keyboard.press("a")  # プルダウンにいても全体表示。プルダウンの選択は変えない
+    fit = ppd()
+    assert fit < 3 and select.input_value() == value
+    page.click("button:has-text('月単位')")
+    page.click("#gantt-q")
+    page.keyboard.press("a")  # 検索欄では文字として入る
+    assert ppd() == 3 and page.locator("#gantt-q").input_value() == "a"

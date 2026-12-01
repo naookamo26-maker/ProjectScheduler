@@ -436,6 +436,36 @@ def add_edge(api, workflow_id, pred_id, succ_id, repair=False):
     return result["id"]
 
 
+@handler("reconnect_edge")
+def reconnect_edge(api, workflow_id, edge_id, succ_id, repair=False):
+    """線の先（後続のタスク）を別のタスクへ付け替える（線を掴んで別のノードの入力の丸で離したとき）。
+    元の依存を消して新しい依存を足すのを1回の Undo にまとめる。種別（FS/SS）・ラグはそのまま引き継ぐ。
+    返り値は新しい依存の id。付け替える先が今と同じなら何もしない（None）。"""
+    db = _db(api)
+    _workflow(db, workflow_id)
+    current = db.get_task_dependency(edge_id)
+    if current is None or current["workflow_id"] != workflow_id:
+        raise ApiError(tr("依存関係が見つかりません"))
+    pred_id = current["predecessor_task_id"]
+    if succ_id == current["successor_task_id"]:
+        return None
+    if succ_id == pred_id:
+        raise ApiError(tr("この依存関係は既に存在するか、不正です"))
+    others = [d for d in db.list_task_dependencies(workflow_id) if d["id"] != edge_id]
+    if any(d["predecessor_task_id"] == pred_id and d["successor_task_id"] == succ_id for d in others):
+        raise ApiError(tr("この依存関係は既に存在するか、不正です"))
+    if would_create_cycle(others, pred_id, succ_id):
+        raise ApiError(tr("この依存関係を追加すると循環依存になるため、追加できません。"), "cycle")
+    result = {}
+
+    def change():
+        db.delete_task_dependency(edge_id)
+        result["id"] = db.add_task_dependency(workflow_id, pred_id, succ_id, current["dep_type"], current["lag_days"])
+
+    _with_milestone_repair(db, tr("依存関係を付け替え"), tr("この依存関係の付け替え"), change, repair)
+    return result["id"]
+
+
 @handler("update_edge")
 def update_edge(api, dependency_id, dep_type, lag_days):
     db = _db(api)

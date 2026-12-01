@@ -237,6 +237,13 @@ export function WorkflowsTab() {
     if (r.ok) setSel(sel.filter((k) => k !== keyOf("e", edgeId))); else keepLayout.current = false;
   };
 
+  // 線の先を別のタスクへ付け替える（解除と接続を1回の Undo で。ノードの配置は変えない）。付け替えた線を選んだままにする
+  const reconnect = async (edgeId, succ) => {
+    keepLayout.current = true;
+    const r = await act("reconnect_edge", [wfId, edgeId, succ]);
+    if (r.ok && r.value != null) setSel([...sel.filter((k) => k !== keyOf("e", edgeId)), keyOf("e", r.value)]);
+    else if (!r.ok) keepLayout.current = false;
+  };
   const connect = async (from, to) => { await act("add_edge", [wfId, from, to]); };
   const open = (kind, id) => {
     if (kind === "t") return taskFlow(g.nodes.find((n) => n.id === id));
@@ -322,7 +329,7 @@ export function WorkflowsTab() {
             ${[["node", tr("ノードビュー"), "workflow"], ["table", tr("テーブルビュー"), "jobs"]].map(([v, label, icon]) => html`<button role="tab" class=${"asubtab" + (view === v ? " active" : "")} aria-selected=${view === v}
               onClick=${() => setWs({ view: v })}><${Icon} name=${icon} size=${13} />${label}</button>`)}</div></header>
           ${view === "node"
-            ? html`<${NodeView} g=${g} sel=${sel} onSelect=${setSel} onConnect=${connect} onDisconnect=${disconnect} keepLayout=${keepLayout} onOpen=${open} onMenu=${showMenu} onDelete=${() => deleteSelected()} onFitKey=${fitRef} />`
+            ? html`<${NodeView} g=${g} sel=${sel} onSelect=${setSel} onConnect=${connect} onDisconnect=${disconnect} onReconnect=${reconnect} keepLayout=${keepLayout} onOpen=${open} onMenu=${showMenu} onDelete=${() => deleteSelected()} onFitKey=${fitRef} />`
             : tableView}`}
     </section>
     ${menu && html`<${Menu} at=${menu.at} items=${menu.items} close=${() => setMenu(null)} />`}

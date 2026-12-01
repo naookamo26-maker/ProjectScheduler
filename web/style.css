@@ -876,10 +876,24 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .wgraph { background-color: var(--bg); background-image: radial-gradient(circle, var(--border-strong) 1px, transparent 1.2px); background-size: 22px 22px; }
 .wanchor { fill: var(--surface); stroke: var(--text-muted); stroke-width: 1.5; }
 .wanchor.out { cursor: crosshair; fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+/* 接続・付け替えのドラッグ中: つなげられる入力の丸を目立たせ、カーソルの下（離すとつながる先）を大きく光らせる */
+.wanchor.in.candidate { stroke: var(--accent); stroke-width: 2; }
+.wanchor.in.target { fill: var(--accent); stroke: var(--surface); stroke-width: 2.5; }
+.wanchor.in.target.bad { fill: var(--danger); }
+.wanchor-glow { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; opacity: .9; }
+.wanchor-glow.bad { fill: color-mix(in srgb, var(--danger) 18%, transparent); stroke: var(--danger); }
 .wedge-line { fill: none; stroke: var(--g-arrow); stroke-width: 2; opacity: .75; }
 .wedge-head { fill: var(--g-arrow); opacity: .75; }
 .wedge.grabbed .wedge-line { stroke-dasharray: 6 4; }
-.wedge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+.wedge-hit { fill: none; stroke: transparent; stroke-width: 14; cursor: grab; }
+/* 線のホバー: 掴める（ドラッグで解除・付け替えできる）ことが分かるように、線と▶を強調する。ほかのドラッグ中は出さない */
+.wsvg:not(.linking):not(.panning) .wedge:hover .wedge-line { stroke: var(--accent); stroke-width: 3.5; opacity: 1; }
+.wsvg:not(.linking):not(.panning) .wedge:hover .wedge-head { fill: var(--accent); opacity: 1; }
+.wsvg.grabbing, .wsvg.grabbing * { cursor: grabbing; }
+.wsvg.linking .wedge-hit { cursor: inherit; }
+/* 付け替え中: どこにもつながらない間は破線（離すと解除）。入力の丸に吸い付いたら実線（離すと付け替え）。循環になる先は警告の色 */
+.wedge.grabbed.snapped .wedge-line { stroke-dasharray: none; }
+.wedge.grabbed.bad .wedge-line { stroke: var(--danger); } .wedge.grabbed.bad .wedge-head { fill: var(--danger); }
 .wedge.selected .wedge-line { stroke: var(--accent); stroke-width: 3; opacity: 1; } .wedge.selected .wedge-head { fill: var(--accent); opacity: 1; }
 .wedge-label-bg { fill: var(--surface); stroke: var(--border); } .wedge-label { font-size: 11px; fill: var(--text); pointer-events: none; }
 /* 依存テンプレート: 線・矢印・枠・見出しの帯をすべて --tpl の色にそろえる（ダークでは明るいピンク） */
@@ -900,6 +914,8 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .wmarker-icon { fill: none; stroke: var(--accent); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .wmarker-text { font-size: 12px; font-weight: 700; fill: var(--text); }
 .wconnect { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; pointer-events: none; }
+.wconnect-line { fill: none; stroke: var(--accent); stroke-width: 2.5; } .wconnect-head { fill: var(--accent); }
+.wconnect-snap.bad .wconnect-line { stroke: var(--danger); } .wconnect-snap.bad .wconnect-head { fill: var(--danger); }
 .wtables { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; background: var(--bg); }
 /* 表の見出し: 題＋件数のラベル、その下に薄い説明 */
 .wt-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); }

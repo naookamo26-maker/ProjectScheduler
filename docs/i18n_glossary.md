@@ -64,6 +64,7 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | バー（ガントのタスクの棒） | bar | thanh | 条形 |
 | 依存の矢印（ガントでジョブ間の依存を示す線） | dependency arrows | mũi tên phụ thuộc | 依赖箭头 |
 | 依存のつながり（依存でつながったジョブのまとまり） | dependency chain | chuỗi phụ thuộc | 依赖链 |
+| 付け替え（依存の線の先を別のタスクへ移す） | reconnect | nối lại | 重新连接 |
 | ラグ | lag | độ trễ | 滞后 |
 | タスク対応（依存先ジョブの先行→本ジョブの後続） | task mapping | ánh xạ tác vụ | 任务对应 |
 | 変動点（同時ライン数の変更点） | change point | điểm thay đổi | 变更点 |

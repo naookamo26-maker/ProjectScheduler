@@ -10,6 +10,7 @@ import { createGantt } from "./gantt_canvas.js";
 import { ganttCache, state, update, useStore } from "./store.js";
 import { FilterPopover, FilterRow, NONE, splitTags } from "./tab_jobs.js";
 import { Icon } from "./icons.js";
+import { isTextEntry, letterKey } from "./keys.js";
 
 // 受け取ったデータ。タブを行き来しても、内容が変わっていなければ送り直さず、作り直さない
 // 受け取った最新の結果。再計算の間も前の結果（チャート・警告文・件数の文）を見せ続けるために持つ（store.js）
@@ -393,16 +394,22 @@ export function GanttTab() {
   useEffect(() => { if (ganttRef.current) ganttRef.current.setFocusTeams(focusTeams); }, [focusTeams]);
 
   // ショートカット: A 全体表示、F 選択中のタスクにズーム、Esc 選択を外す
+  // 文字を打つ欄（検索・右の欄の入力）にいるときだけ横取りしない。プルダウン・チェックボックス・スライダーを
+  // 触った後でも効くようにする（以前はこれらにフォーカスが残ると A・F が効かなかった）
   useEffect(() => {
     const onKey = (e) => {
-      if (state.dialog || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      if (state.dialog || isTextEntry(e.target)) return;
       const g = ganttRef.current;
       if (!g || !g.model) return;
-      if ((e.ctrlKey || e.metaKey) && (e.key === "a" || e.key === "A")) { e.preventDefault(); g.selectAll(); return; } // すべてのタスクを選ぶ
-      if (e.ctrlKey || e.metaKey) return;
-      if (e.key === "a" || e.key === "A") g.fit();
-      else if (e.key === "f" || e.key === "F") g.zoomToSelection();
-      else if (e.key === "Escape") g.setSelection([]);
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "a" || e.key === "A" || e.code === "KeyA")) {
+        if (e.target.tagName === "SELECT") return;
+        e.preventDefault(); g.selectAll(); return; // すべてのタスクを選ぶ
+      }
+      const key = letterKey(e);
+      if (key === "a" || key === "f") {
+        e.preventDefault(); // プルダウンにフォーカスがあるとき、その文字で始まる項目へ選び直されないように
+        if (key === "a") g.fit(); else g.zoomToSelection();
+      } else if (e.key === "Escape" && !e.ctrlKey && !e.metaKey) g.setSelection([]);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
