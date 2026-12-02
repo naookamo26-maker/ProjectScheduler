@@ -17,10 +17,10 @@ const NAME_W = 230;   // 左のジョブ名の列
 const HEAD_H = 64;    // 上の日付・マイルストーンの帯（1段目: マイルストーン・今日、2段目: 年・月、3段目: 週・日）
 const HEAD_ROW1 = 24; // 1段目の高さ
 // 1段の高さ・バーの高さ・ジョブの行の上下の余白。表示の密度（setDensity）で変わる
-let LANE = 30, BAR = 22, PAD = 8;
+let LANE = 26, BAR = 20, PAD = 6;
 // 表示の密度: normal（標準）・compact（コンパクト: 細いバー、文字はジョブ名だけ）・
 // overview（俯瞰: 1ジョブ1行。タスクの期間を1本に重ね、全ジョブが縦に収まる高さに自動で合わせる）
-const DENSITY = { normal: { LANE: 30, BAR: 22, PAD: 8 }, compact: { LANE: 13, BAR: 9, PAD: 3 } };
+const DENSITY = { normal: { LANE: 26, BAR: 20, PAD: 6 }, compact: { LANE: 13, BAR: 9, PAD: 3 } };
 const OVERVIEW_MIN = 3, OVERVIEW_MAX = 14; // 俯瞰の1行の高さの範囲（px）
 const RADIUS = 6;     // バーの角の丸み
 const TINT = 0.15;    // バーの塗り: チーム色をこの割合だけ面の色に寄せる
