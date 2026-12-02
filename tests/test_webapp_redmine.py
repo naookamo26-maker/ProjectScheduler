@@ -7,6 +7,7 @@ pytest.importorskip("requests")
 pytest.importorskip("keyring")
 
 from fake_redmine import API_KEY, FakeRedmine  # noqa: E402
+from redmine_helpers import run_task  # noqa: E402
 
 from gui.db import ProjectDatabase  # noqa: E402
 from redmine_sync.probe import candidate_roots, project_from_url  # noqa: E402
@@ -141,7 +142,7 @@ def test_preview_classifies_issues_without_writing(api, fake):
     ok(api.call("redmine_save", [r["url"], API_KEY, "p1", r["project"]["id"], mapping]))
     requests_before = len(fake.requests)
 
-    p = ok(api.call("redmine_preview"))
+    p = ok(run_task(api, "redmine_preview"))
     assert p["total"] == 5
     assert [(i["id"], i["role"]) for i in p["issues"]] == [
         (1, "job"), (2, "task"), (3, "task"), (4, "split"), (5, "job")]
@@ -155,7 +156,7 @@ def test_preview_classifies_issues_without_writing(api, fake):
 
 
 def test_preview_needs_a_saved_configuration(api):
-    assert api.call("redmine_preview")["code"] == "not_configured"
+    assert run_task(api, "redmine_preview")["code"] == "not_configured"
 
 
 def test_missing_categories_and_versions_can_be_created(api, fake):

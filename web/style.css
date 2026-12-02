@@ -1038,6 +1038,10 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .rm-confirm { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius-sm);
   border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); font-size: 13px; }
 .rm-confirm-buttons { display: flex; gap: 8px; flex: none; margin-left: auto; }
+.rm-more { padding: 8px; text-align: center; }
+.rm-progress { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface-2); font-size: 13px; }
+.rm-progress progress { flex: 1; min-width: 120px; accent-color: var(--accent); }
 .rm-send-table td.changes { white-space: normal; min-width: 22em; }
 .rm-send-table tr.kind-job td.subject { font-weight: 600; }
 .rm-send-table td.act-create, .chip-s.act-create, .rm-send-table td.act-update, .chip-s.act-update { color: var(--accent); }
@@ -1051,6 +1055,8 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .redmine-dialog .row input.rm-url, .redmine-dialog .row input.rm-project, .redmine-dialog .row input.rm-key { flex: 1; }
 .redmine-dialog .hint { font-size: 12px; margin: 2px 0 6px; }
 .rm-test-row { display: flex; align-items: flex-start; gap: 12px; margin: 8px 0 4px; }
+/* 接続テストのボタンと結果の枠の高さ・文字の位置を揃える（2行の失敗はそのまま下へ伸びる） */
+.redmine-dialog .rm-test-row .rm-result { margin: 0; min-height: 30px; box-sizing: border-box; align-items: center; padding: 4px 12px; line-height: 20px; }
 .rm-result { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-radius: var(--radius-sm);
   border: 1px solid var(--border); background: var(--surface-2); font-size: 13px; }
 .rm-result.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }

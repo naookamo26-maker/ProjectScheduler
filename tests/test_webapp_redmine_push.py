@@ -11,6 +11,7 @@ pytest.importorskip("keyring")
 pytest.importorskip("pandas")
 
 from fake_redmine import API_KEY, FakeRedmine  # noqa: E402
+from redmine_helpers import push, run_task  # noqa: E402
 
 from gui.db import ProjectDatabase  # noqa: E402
 from webapp.api import Api  # noqa: E402
@@ -103,15 +104,15 @@ def opened(tmp_path, fake):
 
 
 def _send_all(api):
-    plan = ok(api.call("redmine_push_plan"))
+    plan = ok(run_task(api, "redmine_push_plan"))
     keys = [i["key"] for i in plan["items"] if i["sendable"]]
-    return plan, ok(api.call("redmine_push", [keys]))
+    return plan, ok(push(api, keys))
 
 
 def test_sending_requires_a_confirmed_plan(tmp_path, fake):
     api, _ = _open(tmp_path, fake, confirm=False)
     try:
-        assert api.call("redmine_push_plan")["code"] == "not_confirmed"
+        assert run_task(api, "redmine_push_plan")["code"] == "not_confirmed"
     finally:
         api.shutdown()
 
@@ -120,7 +121,7 @@ def test_sending_requires_the_custom_fields(tmp_path, fake):
     fake.custom_fields = fake.custom_fields[:2]
     api, _ = _open(tmp_path, fake)
     try:
-        r = api.call("redmine_push_plan")
+        r = run_task(api, "redmine_push_plan")
         assert r["code"] == "custom_fields" and "同期元ID" in r["error"]
     finally:
         api.shutdown()
@@ -142,7 +143,7 @@ def test_first_send_creates_the_job_and_its_tasks(opened, fake):
     assert (job["start_date"], job["due_date"]) == (design["start_date"], impl["due_date"])
     assert job["fixed_version"]["id"] == 21
     # 二度目は送るものが無い
-    plan = ok(api.call("redmine_push_plan"))
+    plan = ok(run_task(api, "redmine_push_plan"))
     assert {i["action"] for i in plan["items"]} == {"unchanged"}
 
 
@@ -151,7 +152,7 @@ def test_changes_in_redmine_are_not_overwritten(opened, fake):
     _plan, result = _send_all(api)
     design_id = [r for r in result["results"] if not r["key"].startswith("MS_")][1]["issue_id"]
     fake.issues[design_id]["due_date"] = "2026-10-20"  # 担当者が期日を延ばした
-    plan = ok(api.call("redmine_push_plan"))
+    plan = ok(run_task(api, "redmine_push_plan"))
     item = next(i for i in plan["items"] if i["issue_id"] == design_id)
     assert item["action"] == "unchanged" and not item["sendable"]
     assert item["changes"] == [{"field": "due_date", "action": "propose", "app": item["changes"][0]["app"],
@@ -165,12 +166,12 @@ def test_an_issue_updated_after_review_is_not_sent(opened, fake):
     # アプリで日数を変えて確定し直す → 送信の計画には更新が出る
     api._db_thread.submit(lambda: api.session.db.update_job_task_override_fields(ids["j1"], ids["b"], override_days=6)).result()
     api._db_thread.submit(lambda: _confirm(api.session.db)).result()
-    plan = ok(api.call("redmine_push_plan"))
+    plan = ok(run_task(api, "redmine_push_plan"))
     update = next(i for i in plan["items"] if i["action"] == "update" and i["kind"] == "task")
     assert update["push"]["plan_days"] == 6
     fake.set_status(update["issue_id"], 2)  # 確認した後に、担当者がチケットを更新した
     fake.issues[update["issue_id"]]["updated_on"] = "2099-01-01T00:00:00Z"  # 更新日時は秒単位なので、はっきり進める
-    result = ok(api.call("redmine_push", [[update["key"]]]))
+    result = ok(push(api, [update["key"]]))
     assert result["results"][0]["ok"] is False and "もう一度確認" in result["results"][0]["error"]
 
 
@@ -179,11 +180,11 @@ def test_lost_links_are_restored_from_the_ps_key_not_duplicated(opened, fake):
     _send_all(api)
     count = len(fake.issues)
     api._db_thread.submit(lambda: api.session.db._conn.execute("DELETE FROM redmine_links")).result()
-    plan = ok(api.call("redmine_push_plan"))
+    plan = ok(run_task(api, "redmine_push_plan"))
     assert {i["action"] for i in plan["items"] if i["kind"] != "version"} == {"relink"}
     _plan, result = _send_all(api)
     assert all(r["ok"] for r in result["results"]) and len(fake.issues) == count
-    assert {i["action"] for i in ok(api.call("redmine_push_plan"))["items"]} == {"unchanged"}
+    assert {i["action"] for i in ok(run_task(api, "redmine_push_plan"))["items"]} == {"unchanged"}
 
 
 def test_undo_does_not_forget_the_links(opened, fake):
@@ -203,7 +204,7 @@ def test_issues_from_another_file_are_not_touched(opened, fake):
     for cf in fake.issues[job_id]["custom_fields"]:
         if cf["id"] == ORIGIN:
             cf["value"] = "another-file"
-    plan = ok(api.call("redmine_push_plan"))
+    plan = ok(run_task(api, "redmine_push_plan"))
     assert next(i for i in plan["items"] if i["issue_id"] == job_id)["action"] == "foreign"
 
 
@@ -214,7 +215,7 @@ def test_discarding_a_draft_does_not_forget_the_links(opened, fake):
     db_call(lambda db: db.update_job_task_override_fields(ids["j1"], ids["b"], override_days=9))  # 変更案になる
     db_call(lambda db: db.discard_draft())
     assert len(db_call(lambda db: db.list_redmine_links())) == 4  # ジョブ・タスク2・バージョン
-    assert {i["action"] for i in ok(api.call("redmine_push_plan"))["items"]} == {"unchanged"}
+    assert {i["action"] for i in ok(run_task(api, "redmine_push_plan"))["items"]} == {"unchanged"}
 
 
 def test_a_milestone_deadline_is_sent_as_the_version_due_date(opened, fake):
@@ -222,10 +223,33 @@ def test_a_milestone_deadline_is_sent_as_the_version_due_date(opened, fake):
     plan, _result = _send_all(api)
     assert [i["action"] for i in plan["items"] if i["kind"] == "version"] == ["update"]  # 21 の期日を合わせる
     assert fake.versions[21]["due_date"] == "2026-11-30"
-    assert {i["action"] for i in ok(api.call("redmine_push_plan"))["items"]} == {"unchanged"}
+    assert {i["action"] for i in ok(run_task(api, "redmine_push_plan"))["items"]} == {"unchanged"}
     # 締切を動かすと、期日の更新が送信に載る
     db_call = lambda fn: api._db_thread.submit(lambda: fn(api.session.db)).result()  # noqa: E731
     ms = db_call(lambda db: db.list_milestones())[0]
     db_call(lambda db: db.update_milestone(ms["id"], ms["name"], "2026-12-15", ms.get("note", "")))
-    item = next(i for i in ok(api.call("redmine_push_plan"))["items"] if i["kind"] == "version")
+    item = next(i for i in ok(run_task(api, "redmine_push_plan"))["items"] if i["kind"] == "version")
     assert item["action"] == "update" and item["push"] == {"due_date": "2026-12-14"}
+
+
+def test_the_app_stays_responsive_while_sending_and_sending_can_be_cancelled(opened, fake):
+    """送信は裏で動く: 送信中もほかの操作がすぐ返る。中止すると止まり、送り終えた分は結び付きが残る。"""
+    import time
+
+    api, _ = opened
+    plan = ok(run_task(api, "redmine_push_plan"))
+    keys = [i["key"] for i in plan["items"] if i["sendable"]]
+    fake.delay = 0.3  # Redmine が遅い
+    assert ok(api.call("redmine_push", [keys]))["total"] == len(keys)
+    t0 = time.monotonic()
+    ok(api.call("jobs_snapshot"))  # DB の流れは空いている
+    assert time.monotonic() - t0 < 0.25
+    assert api.call("redmine_push", [keys])["code"] == "busy"  # 送信中は二重に始めない
+    time.sleep(1.0)
+    ok(api.call("redmine_push_cancel"))
+    while ok(api.call("redmine_push_status", [0]))["running"]:
+        time.sleep(0.05)
+    st = ok(api.call("redmine_push_status", [0]))
+    assert st["cancelled"] and 0 < st["done"] < len(keys)
+    links = api._db_thread.submit(lambda: api.session.db.list_redmine_links()).result()
+    assert len(links) == st["ok"]

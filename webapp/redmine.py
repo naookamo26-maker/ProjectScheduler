@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import threading
+
 from i18n import N_, tr
 from redmine_sync.client import RedmineClient, normalize_url, same_server
 from redmine_sync.errors import ErrorCode, RedmineError
@@ -171,6 +173,74 @@ def redmine_save(api, url, api_key, project_identifier, project_id, mapping):
     return True
 
 
+# -- 裏で動く処理（チケットの取得・送信の計画） ------------------------------------------------------
+#
+# 数千〜数万件のチケットを読むのは数分かかりうる。ハンドラは DB の流れで動くので、そのまま通信すると
+# その間アプリ全体が固まる。そこで、すぐ分かる誤り（設定が無い等）はその場で返し、通信が要る部分は
+# 裏の流れで動かす。画面は redmine_task_status で進み具合と結果を問い合わせる。
+
+class _Task:
+    def __init__(self, api, name, fn):
+        self.api, self.name, self.fn = api, name, fn
+        self.db = api.session.db
+        self.running = True
+        self.progress = {"done": 0, "total": None}
+        self.result = None
+        self.error = None
+        self.thread = threading.Thread(target=self._run, name=f"redmine-{name}", daemon=True)
+
+    def on_db(self, fn):
+        """DB を読む・書く処理を DB の流れで行う。"""
+        return self.api._db_thread.submit(fn).result()
+
+    def set_progress(self, done, total):
+        self.progress = {"done": done, "total": total}
+
+    def _run(self):
+        try:
+            self.result = self.fn(self)
+        except RedmineError as e:
+            err = _redmine_error(e)
+            self.error = {"message": str(err), "code": err.code}
+        except ApiError as e:
+            self.error = {"message": str(e), "code": e.code}
+        except Exception as e:  # noqa: BLE001 - 画面へ理由を出すため
+            self.error = {"message": str(e) or e.__class__.__name__, "code": "error"}
+        finally:
+            self.running = False
+
+
+def _tasks(api):
+    tasks = getattr(api.session, "_redmine_tasks", None)
+    if tasks is None:
+        tasks = {}
+        setattr(api.session, "_redmine_tasks", tasks)
+    return tasks
+
+
+def _start_task(api, name, fn):
+    current = _tasks(api).get(name)
+    if current is not None and current.running:
+        raise ApiError(tr("取得中です。終わるまでお待ちください。"), code="busy")
+    task = _Task(api, name, fn)
+    _tasks(api)[name] = task
+    task.thread.start()
+    return {"task": name}
+
+
+@handler("redmine_task_status")
+def redmine_task_status(api, name):
+    """裏で動く処理の進み具合（終わっていれば結果か誤り）。"""
+    task = _tasks(api).get(name)
+    if task is None:
+        return {"running": False, "progress": None, "result": None, "error": None}
+    if task.db is not api.session.db:
+        return {"running": False, "progress": None, "result": None,
+                "error": {"message": tr("ファイルが替わったため、取得し直してください。"), "code": "stale"}}
+    return {"running": task.running, "progress": task.progress,
+            "result": None if task.running else task.result, "error": None if task.running else task.error}
+
+
 # 取得して確認（読み取りだけ）での、チケットの役割（チケットの階層から推す。§7-2）
 ROLE_JOB, ROLE_TASK, ROLE_SPLIT = "job", "task", "split"
 PREVIEW_LIMIT = 3000  # 一覧に載せる件数の上限（集計は全件）
@@ -189,16 +259,23 @@ def redmine_preview(api):
     key = _stored_key(config["base_url"])
     if not key:
         raise ApiError(tr("APIアクセスキーを入力してください。"), code="key_required")
+    return _start_task(api, "preview", lambda task: _preview(task, config, key))
+
+
+def _preview(task, config, key):
+    """redmine_preview の裏の処理（通信はこの流れで、DB は task.on_db で読む）。"""
+    db = task.db
     client = RedmineClient(config["base_url"], key)
     try:
         project_id = config["project_id"] or client.project(config["project_identifier"])["id"]
-        issues = client.issues(project_id)
+        issues = client.issues(project_id, progress=task.set_progress)
         statuses = {s["id"]: s for s in client.issue_statuses()}
-    except RedmineError as e:
-        raise _redmine_error(e) from e
     finally:
         client.close()
+    return task.on_db(lambda: _preview_result(db, config, issues, statuses))
 
+
+def _preview_result(db, config, issues, statuses):
     mapping = config.get("mapping") or {}
     status_map = mapping.get("statuses") or {}
     team_by_category = {cat: int(team) for team, cat in (mapping.get("teams") or {}).items() if cat is not None}
@@ -389,19 +466,26 @@ def _item_json(item, names):
 
 @handler("redmine_push_plan")
 def redmine_push_plan(api):
-    """送信の計画（Redmine へは書き込まない）。"""
+    """送信の計画（Redmine へは書き込まない）。チケットを読む通信は裏で行う（redmine_task_status("plan")）。"""
     db, config, fields, key = _push_context(api)
-    items = _app_items(db, config.get("mapping") or {})
+    return _start_task(api, "plan", lambda task: _push_plan(task, config, fields, key))
+
+
+def _push_plan(task, config, fields, key):
+    db, api = task.db, task.api
     client = RedmineClient(config["base_url"], key)
     try:
         project = client.project(config["project_id"] or config["project_identifier"])
         project_id = project["id"]
-        issues = {i["id"]: i for i in client.issues(project_id)}
+        issues = {i["id"]: i for i in client.issues(project_id, progress=task.set_progress)}
         versions = client.versions(project_id)
-    except RedmineError as e:
-        raise _redmine_error(e) from e
     finally:
         client.close()
+    return task.on_db(lambda: _push_plan_result(api, db, config, fields, project, project_id, issues, versions))
+
+
+def _push_plan_result(api, db, config, fields, project, project_id, issues, versions):
+    items = _app_items(db, config.get("mapping") or {})
     links = _links_by_ps_key(db, items)
     base = db.redmine_sync_base()
     plan = push_plan.plan_versions(
@@ -449,46 +533,125 @@ def _to_redmine(fields, cf_ids, *, project_id=None, parent_id=None, ps_key=None,
     return data
 
 
+_JOB_ATTR = "_redmine_push_job"
+# 続けても同じように失敗する（接続・キーの問題）ので、そこで止めるエラー
+_FATAL = (ErrorCode.UNAUTHORIZED, ErrorCode.CONNECTION_FAILED, ErrorCode.TIMEOUT, ErrorCode.SSL_ERROR,
+          ErrorCode.PROXY_ERROR)
+
+
+class _PushJob:
+    """裏で動く送信。通信は自分の流れで行い、結び付きの記録・ファイルの保存だけを DB の流れに頼む
+    （DB の流れを通信で占有すると、送信の間アプリ全体が固まる。数千件では数十分〜数時間かかりうる）。"""
+
+    def __init__(self, api, db, config, fields, key, plan, project_id, wanted):
+        self.api, self.db, self.config, self.fields = api, db, config, fields
+        self.items = [i for i in plan if i.key in wanted and i.sendable]
+        self.project_id = project_id
+        self.total = len(self.items)
+        self.results = []
+        self.running = True
+        self.cancelled = False
+        self.saved = False
+        self.lock = threading.Lock()
+        self.client = RedmineClient(config["base_url"], key)
+        self.thread = threading.Thread(target=self._run, name="redmine-push", daemon=True)
+
+    def _on_db(self, fn):
+        return self.api._db_thread.submit(fn).result()
+
+    def _record(self, *args, **kwargs):
+        if self.api.session.db is not self.db:
+            raise _Skip(tr("送信の途中でファイルが閉じられたため、止めました。"))
+        # 1件ごとには知らせない（画面がそのたびに読み直して重くなる）。終わったときに1回だけ知らせる
+        return self._on_db(lambda: self.db.record_redmine_link(*args, notify=False, **kwargs))
+
+    def _add(self, result):
+        with self.lock:
+            self.results.append(result)
+
+    def _run(self):
+        origin = self.config["sync_origin_id"]
+        issue_of = self._on_db(lambda: {
+            k: v["issue_id"] for k, v in
+            _links_by_ps_key(self.db, _app_items(self.db, self.config.get("mapping") or {})).items()})
+        now = _now()
+        try:
+            for item in self.items:
+                if self.cancelled:
+                    break
+                try:
+                    issue_id = _send_one(self.client, self._record, item, self.fields, self.project_id, origin,
+                                         issue_of, now)
+                    issue_of[item.key] = issue_id
+                    self._add({"key": item.key, "ok": True, "issue_id": issue_id, "error": None})
+                except _Skip as e:
+                    self._add({"key": item.key, "ok": False, "issue_id": item.issue_id, "error": str(e)})
+                except RedmineError as e:
+                    if e.code == ErrorCode.CANCELLED:
+                        break
+                    self._add({"key": item.key, "ok": False, "issue_id": item.issue_id,
+                               "error": str(_redmine_error(e)) + (f" ({e.detail})" if e.detail else "")})
+                    if e.code in _FATAL:
+                        break
+        finally:
+            self.client.close()
+            if any(r["ok"] for r in self.results) and self.api.session.db is self.db:
+                self._on_db(self.db.notify_change)
+                try:
+                    self.saved = bool(self._on_db(lambda: self.api.session.save()).get("saved"))
+                except Exception:  # noqa: BLE001 - 保存できなくても、結果は画面に返す
+                    self.saved = False
+            self.running = False
+
+    def cancel(self):
+        """今の1件を送り終えてから止める（通信を途中で切ると、作ったチケットの結び付きを記録し損ねるため）。"""
+        self.cancelled = True
+
+    def status(self, since=0):
+        with self.lock:
+            results = self.results[since:]
+            done = len(self.results)
+        ok = sum(1 for r in self.results if r["ok"])
+        return {"running": self.running, "total": self.total, "done": done, "ok": ok, "ng": done - ok,
+                "cancelled": self.cancelled, "saved": self.saved, "results": results}
+
+
 @handler("redmine_push")
 def redmine_push(api, keys):
-    """選んだもの（PS キーの一覧）を、直前の計画のとおりに送る。送った後はファイルを保存する
-    （結び付きを失わないため）。Undo では取り消せない（Redmine への書き込みのため）。
-
-    Returns: {"results": [{"key", "ok", "issue_id", "error"}], "saved": bool}"""
+    """選んだもの（PS キーの一覧）を、直前の計画のとおりに、裏で送り始める。進み具合は
+    redmine_push_status で問い合わせる。送った後はファイルを保存する（結び付きを失わないため）。
+    Undo では取り消せない（Redmine への書き込みのため）。"""
     db, config, fields, key = _push_context(api)
+    running = getattr(api.session, _JOB_ATTR, None)
+    if running is not None and running.running:
+        raise ApiError(tr("送信中です。終わるまでお待ちください。"), code="busy")
     stored = getattr(api.session, _PLAN_ATTR, None)
     if stored is None or stored["db"] != id(db):
         raise ApiError(tr("先に送信の内容を確認してください。"), code="no_plan")
     setattr(api.session, _PLAN_ATTR, None)  # 同じ計画で二度送らない
-    plan, project_id = stored["plan"], stored["project_id"]
-    wanted = set(keys)
-    origin = config["sync_origin_id"]
-    issue_of = {k: v["issue_id"] for k, v in _links_by_ps_key(db, _app_items(db, config.get("mapping") or {})).items()}
-    results = []
-    client = RedmineClient(config["base_url"], key)
-    now = _now()
-    try:
-        for item in plan:
-            if item.key not in wanted or not item.sendable:
-                continue
-            try:
-                issue_id = _send_one(client, db, item, fields, project_id, origin, issue_of, now)
-                issue_of[item.key] = issue_id
-                results.append({"key": item.key, "ok": True, "issue_id": issue_id, "error": None})
-            except _Skip as e:
-                results.append({"key": item.key, "ok": False, "issue_id": item.issue_id, "error": str(e)})
-            except RedmineError as e:
-                results.append({"key": item.key, "ok": False, "issue_id": item.issue_id,
-                                "error": str(_redmine_error(e)) + (f" ({e.detail})" if e.detail else "")})
-                if e.code in (ErrorCode.UNAUTHORIZED, ErrorCode.CONNECTION_FAILED, ErrorCode.TIMEOUT,
-                              ErrorCode.SSL_ERROR, ErrorCode.PROXY_ERROR):
-                    break  # 続けても同じように失敗する
-    finally:
-        client.close()
-    saved = False
-    if any(r["ok"] for r in results):
-        saved = bool(api.session.save().get("saved"))
-    return {"results": results, "saved": saved, "state": api.app_state()}
+    job = _PushJob(api, db, config, fields, key, stored["plan"], stored["project_id"], set(keys))
+    setattr(api.session, _JOB_ATTR, job)
+    job.thread.start()
+    return {"total": job.total}
+
+
+@handler("redmine_push_status")
+def redmine_push_status(api, since=0):
+    """送信の進み具合。results は since 件目より後の分だけ（数千件を毎回返さない）。"""
+    job = getattr(api.session, _JOB_ATTR, None)
+    if job is None:
+        return {"running": False, "total": 0, "done": 0, "ok": 0, "ng": 0, "cancelled": False, "saved": False,
+                "results": [], "state": api.app_state()}
+    return {**job.status(since), "state": api.app_state()}
+
+
+@handler("redmine_push_cancel")
+def redmine_push_cancel(api):
+    """送信を止める（送り終えた分は Redmine に残る）。"""
+    job = getattr(api.session, _JOB_ATTR, None)
+    if job is not None:
+        job.cancel()
+    return True
 
 
 class _Skip(Exception):
@@ -501,7 +664,8 @@ def _now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _send_one(client, db, item, fields, project_id, origin, issue_of, now):
+def _send_one(client, record, item, fields, project_id, origin, issue_of, now):
+    """1件を送り、結び付きを記録する（record は db.record_redmine_link を DB の流れで呼ぶもの）。"""
     plan_days = fields[FIELD_PLAN_DAYS]
     if item.kind == "version":
         current = client.get_json(f"/versions/{item.issue_id}.json")["version"]
@@ -509,7 +673,7 @@ def _send_one(client, db, item, fields, project_id, origin, issue_of, now):
             raise _Skip(tr("確認した後に Redmine で更新されました。もう一度確認してから送ってください。"))
         client.update_version(item.issue_id, item.push_fields)
         after = client.get_json(f"/versions/{item.issue_id}.json")["version"]
-        db.record_redmine_link("version", None, None, item.issue_id, after.get("updated_on"),
+        record("version", None, None, item.issue_id, after.get("updated_on"),
                                push_plan.base_after_push(item, after, None), now,
                                milestone_id=int(item.ps_key.split("_", 1)[1]))
         return item.issue_id
@@ -536,7 +700,7 @@ def _send_one(client, db, item, fields, project_id, origin, issue_of, now):
         if data or needs_origin:
             client.update_issue(item.issue_id, _to_redmine(data, fields, origin=origin if needs_origin else None))
         issue = client.issue(item.issue_id, include=None)
-    db.record_redmine_link(
+    record(
         item.kind, item.job_id, item.task_id, issue["id"], issue.get("updated_on"),
         push_plan.base_after_push(item, issue, plan_days), now)
     return issue["id"]

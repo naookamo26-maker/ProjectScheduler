@@ -1317,11 +1317,17 @@ class ProjectDatabase:
 
     # -- Redmine との結び付きと同期の基準値（Undo の対象外。§5-3） ------------------------------
 
-    def _commit_outside_undo(self):
+    def _commit_outside_undo(self, notify=True):
         """Undo に記録しない書き込みの確定（Redmine との結び付き・基準値だけに使う）。
-        ファイルには保存するものなので、未保存の印は付ける。"""
+        ファイルには保存するものなので、未保存の印は付ける。notify=False なら変更の知らせを出さない
+        （数千件を続けて記録するとき、1件ごとに画面が読み直さないように。最後に1回だけ知らせる）。"""
         self._conn.commit()
         self._dirty = True
+        if notify:
+            self._notify_change()
+
+    def notify_change(self):
+        """notify=False で記録した後に、まとめて1回知らせる。"""
         self._notify_change()
 
     def list_redmine_links(self):
@@ -1335,7 +1341,7 @@ class ProjectDatabase:
         return result
 
     def record_redmine_link(self, local_kind, job_id, workflow_task_id, issue_id, remote_updated_on,
-                            base_values, synced_at, role="primary", milestone_id=None):
+                            base_values, synced_at, role="primary", milestone_id=None, notify=True):
         """Redmine のチケット（local_kind が 'version' ならバージョン）との結び付きを記録し（無ければ作る）、
         項目の基準値を置き換える。Redmine へ送った・読んで一致を確かめた直後に呼ぶ。戻り値は結び付きの id。"""
         row = self._conn.execute(
@@ -1360,7 +1366,7 @@ class ProjectDatabase:
                 "INSERT OR REPLACE INTO redmine_sync_base(link_id, field, value, synced_at) VALUES (?, ?, ?, ?)",
                 (link_id, field, None if value is None else str(value), synced_at),
             )
-        self._commit_outside_undo()
+        self._commit_outside_undo(notify)
         return link_id
 
     def count_job_local_tasks(self):

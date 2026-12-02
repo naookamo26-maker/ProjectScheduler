@@ -14,6 +14,36 @@ import { call } from "./bridge.js";
 import { showDialog, showError } from "./actions.js";
 import { tr } from "./i18n.js";
 
+// 裏で動く処理（チケットの取得・送信の計画。webapp/redmine.py の _Task）を始め、終わるまで問い合わせる。
+// onProgress({done, total}) で進み具合を知らせる。誤りは call() と同じ形で投げる
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function runTask(start, args, task, onProgress) {
+  await call(start, args);
+  for (;;) {
+    await sleep(250);
+    const st = await call("redmine_task_status", [task]);
+    if (st.progress && onProgress) onProgress(st.progress);
+    if (!st.running) {
+      if (st.error) { const e = new Error(st.error.message); e.code = st.error.code; throw e; }
+      return st.result;
+    }
+  }
+}
+
+function progressText(p) {
+  if (!p || !p.done) return tr("取得しています…");
+  return p.total ? tr("取得しています… {done} / {total}件", { done: p.done, total: p.total })
+    : tr("取得しています… {done}件", { done: p.done });
+}
+
+// 件数が多いときは、先頭から PAGE 件ずつ描く（数万件の行を一度に描くと画面が固まるため）
+const PAGE = 500;
+function MoreRows({ shown, total, onMore }) {
+  if (shown >= total) return "";
+  return html`<div class="rm-more"><button class="btn small rm-more-btn" onClick=${onMore}>
+    ${tr("さらに表示（残り {n}件）", { n: total - shown })}</button></div>`;
+}
+
 function STATE_LABELS() {
   return { not_started: tr("未着手"), in_progress: tr("進行中"), done: tr("完了") };
 }
@@ -98,13 +128,15 @@ function IssuesView() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState({ role: "", state: "", problems: false, query: "" });
+  const [limit, setLimit] = useState(PAGE);
+  const [progress, setProgress] = useState(null);
   const load = async () => {
-    setLoading(true); setError(null);
-    try { setData(await call("redmine_preview")); } catch (e) { setError(e.message); }
+    setLoading(true); setError(null); setProgress(null);
+    try { setData(await runTask("redmine_preview", [], "preview", setProgress)); } catch (e) { setError(e.message); }
     setLoading(false);
   };
   useEffect(() => { load(); }, []);
-  const set = (k, v) => setFilter({ ...filter, [k]: v });
+  const set = (k, v) => { setFilter({ ...filter, [k]: v }); setLimit(PAGE); };
   const states = STATE_LABELS();
   const roles = ROLE_LABELS();
   const rows = data ? data.issues.filter((i) => matches(i, filter)) : [];
@@ -113,7 +145,7 @@ function IssuesView() {
   return html`<div class="rm-pane">
       <div class="rm-toolbar">
         <button class="btn rm-reload" disabled=${loading} onClick=${load}>
-          ${loading ? html`<i class="spinner"></i> ${tr("取得しています…")}` : tr("取得し直す")}</button>
+          ${loading ? html`<i class="spinner"></i> ${progressText(progress)}` : tr("取得し直す")}</button>
         <span class="hint">${tr("Redmine には書き込みません。")}${data ? " " + data.base_url : ""}</span>
         <span class="grow"></span>
         <select class="rm-filter-role" value=${filter.role} onChange=${(e) => set("role", e.target.value)}>
@@ -146,7 +178,7 @@ function IssuesView() {
       ${data && html`<div class="table-scroll rm-issues"><table class="grid">
         <thead><tr><th>#</th><th>${tr("題名")}</th><th>${tr("役割")}</th><th>${tr("ステータス")}</th><th>${tr("状態")}</th>
           <th>${tr("カテゴリ → チーム")}</th><th>${tr("バージョン → マイルストーン")}</th><th>${tr("開始日")}</th><th>${tr("期日")}</th><th>${tr("担当者")}</th></tr></thead>
-        <tbody>${rows.map((i) => html`<tr key=${i.id} class=${"role-" + i.role}>
+        <tbody>${rows.slice(0, limit).map((i) => html`<tr key=${i.id} class=${"role-" + i.role}>
           <td class="num">${i.id}</td>
           <td class="subject" style=${{ paddingLeft: `${6 + i.depth * 16}px` }}>${i.subject}</td>
           <td>${roles[i.role]}</td><td>${i.status}</td>
@@ -158,7 +190,8 @@ function IssuesView() {
           <td>${i.start_date || "—"}</td><td>${i.due_date || "—"}</td><td>${i.assigned_to || "—"}</td>
         </tr>`)}
         ${rows.length === 0 && html`<tr class="empty-row"><td colspan="10">${tr("条件に合うチケットはありません")}</td></tr>`}
-        </tbody></table></div>`}
+        </tbody></table>
+        <${MoreRows} shown=${Math.min(limit, rows.length)} total=${rows.length} onMore=${() => setLimit(limit + PAGE)} /></div>`}
     </div>`;
 }
 
@@ -181,12 +214,15 @@ function SendView() {
   const [confirming, setConfirming] = useState(false);
   const [results, setResults] = useState(null);   // {key: {ok, error, issue_id}}
   const [summary, setSummary] = useState(null);
+  const [limit, setLimit] = useState(PAGE);
+  const [progress, setProgress] = useState(null);   // 取得の進み具合
+  const [sending, setSending] = useState(null);     // 送信の進み具合 { done, total, ok, ng, cancelled }
   const labels = FIELD_LABELS();
   const actions = ACTION_LABELS();
   const load = async () => {
-    setLoading(true); setError(null); setResults(null); setSummary(null); setConfirming(false);
+    setLoading(true); setError(null); setResults(null); setSummary(null); setConfirming(false); setProgress(null);
     try {
-      const p = await call("redmine_push_plan");
+      const p = await runTask("redmine_push_plan", [], "plan", setProgress);
       setPlan(p);
       setPicked(new Set(p.items.filter((i) => i.sendable).map((i) => i.key)));
     } catch (e) { setPlan(null); setError(e.message); }
@@ -198,17 +234,29 @@ function SendView() {
     const names = plan.names[field];
     return names ? (names[String(v)] || `#${v}`) : String(v);
   };
+  // 送信は裏で動く。進み具合を問い合わせ、結果は届いた分から表に出す
   const send = async () => {
     setConfirming(false); setLoading(true);
+    const got = {};
     try {
-      const r = await call("redmine_push", [[...picked]]);
-      setResults(Object.fromEntries(r.results.map((x) => [x.key, x])));
-      const ok = r.results.filter((x) => x.ok).length;
-      setSummary({ ok, ng: r.results.length - ok, saved: r.saved });
+      const start = await call("redmine_push", [[...picked]]);
+      setSending({ done: 0, total: start.total, ok: 0, ng: 0, cancelled: false });
+      for (;;) {
+        await sleep(300);
+        const st = await call("redmine_push_status", [Object.keys(got).length]);
+        for (const r of st.results) got[r.key] = r;
+        setResults({ ...got });
+        setSending(st);
+        if (!st.running) {
+          setSummary({ ok: st.ok, ng: st.ng, saved: st.saved, cancelled: st.cancelled });
+          break;
+        }
+      }
       setPicked(new Set());
     } catch (e) { setError(e.message); }
-    setLoading(false);
+    setSending(null); setLoading(false);
   };
+  const cancelSend = () => call("redmine_push_cancel").catch(() => {});
   const notable = (i) => i.sendable || i.changes.length > 0 || i.action === "missing" || i.action === "foreign";
   const rows = plan ? plan.items.filter((i) => !onlyNotable || notable(i) || (results && results[i.key])) : [];
   const flip = (key) => { const n = new Set(picked); if (n.has(key)) n.delete(key); else n.add(key); setPicked(n); };
@@ -216,7 +264,7 @@ function SendView() {
   return html`<div class="rm-pane">
       <div class="rm-toolbar">
         <button class="btn rm-plan" disabled=${loading} onClick=${load}>
-          ${loading ? html`<i class="spinner"></i> ${tr("確認しています…")}` : tr("確認し直す")}</button>
+          ${loading && !sending ? html`<i class="spinner"></i> ${progressText(progress)}` : tr("確認し直す")}</button>
         <span class="hint">${tr("確定した日程だけを送ります。Redmine で変えられた項目は上書きしません。")}</span>
         <span class="grow"></span>
         <label><input type="checkbox" class="rm-only-notable" checked=${onlyNotable} onChange=${(e) => setOnlyNotable(e.target.checked)} />
@@ -228,9 +276,15 @@ function SendView() {
         <div>${tr("Redmine に {n}件を書き込みます。Redmine への書き込みは取り消せません（Undo でも戻りません）。担当者に通知メールが送られることがあります。送信の後、このファイルを保存します。", { n: picked.size })}</div>
         <div class="rm-confirm-buttons"><button class="btn" onClick=${() => setConfirming(false)}>${tr("キャンセル")}</button>
           <button class="btn primary rm-send-ok" onClick=${send}>${tr("送信する")}</button></div></div>`}
+      ${sending && html`<div class="rm-progress" role="status">
+        <i class="spinner"></i>
+        <span>${tr("送信しています… {done} / {total}件（失敗 {ng}件）", { done: sending.done, total: sending.total, ng: sending.ng })}</span>
+        <progress max=${sending.total || 1} value=${sending.done}></progress>
+        <button class="btn small rm-send-cancel" disabled=${sending.cancelled} onClick=${cancelSend}>${tr("中止")}</button>
+        <span class="hint">${tr("送信中もほかの操作はできます。")}</span></div>`}
       ${error && html`<div class="rm-result error"><div><div>${tr("確認できませんでした。")}</div><div class="detail">${error}</div></div></div>`}
       ${summary && html`<div class=${"rm-result " + (summary.ng ? "error" : "ok")}><div>
-        ${tr("送信しました: 成功 {ok}件・失敗 {ng}件。", { ok: summary.ok, ng: summary.ng })}
+        ${summary.cancelled ? tr("中止しました（送り終えた分は Redmine に残ります）。") + " " : ""}${tr("送信しました: 成功 {ok}件・失敗 {ng}件。", { ok: summary.ok, ng: summary.ng })}
         ${summary.saved ? " " + tr("ファイルを保存しました。") : ""}</div></div>`}
       ${plan && html`<div class="rm-summary">
         ${Object.entries(actions).map(([k, label]) => (counts[k] ? html`<span class=${"chip-s act-" + k} key=${k}>${label} ${counts[k]}</span>` : ""))}
@@ -239,7 +293,7 @@ function SendView() {
       </div>`}
       ${plan && html`<div class="table-scroll rm-issues rm-send-table"><table class="grid">
         <thead><tr><th></th><th>${tr("扱い")}</th><th>#</th><th>${tr("題名")}</th><th>${tr("内容")}</th><th>${tr("結果")}</th></tr></thead>
-        <tbody>${rows.map((i) => {
+        <tbody>${rows.slice(0, limit).map((i) => {
           const res = results && results[i.key];
           return html`<tr key=${i.key} class=${"kind-" + i.kind}>
           <td><input type="checkbox" disabled=${!i.sendable || !!res} checked=${picked.has(i.key)} onChange=${() => flip(i.key)} /></td>
@@ -259,7 +313,8 @@ function SendView() {
         </tr>`;
         })}
         ${rows.length === 0 && html`<tr class="empty-row"><td colspan="6">${tr("送るものはありません")}</td></tr>`}
-        </tbody></table></div>`}
+        </tbody></table>
+        <${MoreRows} shown=${Math.min(limit, rows.length)} total=${rows.length} onMore=${() => setLimit(limit + PAGE)} /></div>`}
     </div>`;
 }
 
@@ -336,7 +391,6 @@ export function RedmineDialog({ options, close }) {
         text: tr("Redmine に {n}件を作り、対応づけました。保存すると対応づけが残ります。", { n }), errors: r.errors });
     } catch (e) { setCreateResult({ kind: "error", text: tr("作れませんでした。"), errors: [e.message] }); }
   };
-  const names = (ids, list) => ids.map((id) => (list.find((x) => x.id === id) || {}).name).join(", ");
 
   const saveHint = !tested ? tr("接続先を変えたときは、保存の前に接続テストを行ってください。")
     : !probe.usable ? tr("点検で × の項目を直してから保存してください。") : "";
@@ -352,7 +406,7 @@ export function RedmineDialog({ options, close }) {
         <div class="row"><label for="rm-key">${tr("APIアクセスキー")}</label>
           <input id="rm-key" class="rm-key" type="password" value=${key} autocomplete="off"
             placeholder=${init.has_key ? tr("保存済み（変えるときだけ入力）") : ""} onInput=${(e) => setKey(e.target.value)} /></div>
-        <div class="hint">${tr("APIアクセスキーは、Redmine の「個人設定」の右側にあります。キーはこのファイルには保存せず、このPCのWindowsの資格情報に保存します。")}</div>
+        <div class="hint">${tr("Redmine の「個人設定」で確認できます。このファイルには保存しません。")}</div>
         <div class="rm-test-row">
           <button class="btn rm-test" disabled=${!canTest || (result && result.kind === "busy")} onClick=${test}>${tr("接続テスト")}</button>
           ${result && html`<div class=${"rm-result " + result.kind} role="status">
@@ -367,13 +421,12 @@ export function RedmineDialog({ options, close }) {
           const u = unmapped();
           const n = u.teams.length + u.milestones.length;
           return n > 0 && html`<div class="rm-create-row">
-            <button class="btn rm-create-all" onClick=${() => setCreating(u)}>${tr("対応の無いものを Redmine に作る（{n}件）", { n })}</button>
-            <span class="hint">${tr("プロジェクトの「カテゴリの管理」「バージョンの管理」の権限が要ります。")}</span></div>`;
+            <button class="btn rm-create-all" onClick=${() => setCreating(u)}>${tr("対応の無いものを Redmine に作る")}</button>
+            <span class="hint">${tr("カテゴリ {c}件・バージョン {v}件", { c: u.teams.length, v: u.milestones.length })}</span></div>`;
         })()}
         ${creating && html`<div class="rm-confirm" role="alertdialog">
-          <div>${tr("Redmine に同じ名前で作ります: {items}。バージョンの期日はマイルストーンの締切の前日です。Redmine への書き込みは取り消せません。",
-            { items: [creating.teams.length ? tr("カテゴリ {names}", { names: names(creating.teams, probe.teams) }) : "",
-              creating.milestones.length ? tr("バージョン {names}", { names: names(creating.milestones, probe.milestones) }) : ""].filter(Boolean).join(", ") })}</div>
+          <div>${tr("Redmine にカテゴリ {c}件・バージョン {v}件を同じ名前で作ります。取り消せません。",
+            { c: creating.teams.length, v: creating.milestones.length })}</div>
           <div class="rm-confirm-buttons"><button class="btn" onClick=${() => setCreating(null)}>${tr("キャンセル")}</button>
             <button class="btn primary rm-create-ok" onClick=${create}>${tr("作る")}</button></div></div>`}
         ${createResult && html`<div class=${"rm-result " + createResult.kind}><div><div>${createResult.text}</div>

@@ -196,8 +196,9 @@ class RedmineClient:
         resp = self.request("GET", path, params=params)
         return _json(resp)
 
-    def paged(self, path: str, key: str, params: dict[str, Any] | None = None) -> Iterator[dict[str, Any]]:
-        """limit/offset でページを送りながら1件ずつ返す。"""
+    def paged(self, path: str, key: str, params: dict[str, Any] | None = None,
+              progress=None) -> Iterator[dict[str, Any]]:
+        """limit/offset でページを送りながら1件ずつ返す。progress(読んだ件数, 全件数) をページごとに呼ぶ。"""
         params = dict(params or {})
         offset = 0
         while True:
@@ -207,6 +208,8 @@ class RedmineClient:
             yield from items
             total = data.get("total_count")
             offset += len(items)
+            if progress is not None:
+                progress(offset, total)
             if not items or total is None or offset >= total:
                 break
 
@@ -233,7 +236,7 @@ class RedmineClient:
         return self.get_json(f"/projects/{project_id}/versions.json")["versions"]
 
     def issues(self, project_id: int, *, updated_since: str | None = None, parent_id: int | None = None,
-               include_closed: bool = True) -> list[dict[str, Any]]:
+               include_closed: bool = True, progress=None) -> list[dict[str, Any]]:
         """プロジェクトのチケット。終了したものも含める（完了を取り込むため）。
         updated_since: 'YYYY-MM-DDTHH:MM:SSZ'（この日時以降に更新されたものだけ）。"""
         params: dict[str, Any] = {"project_id": project_id, "status_id": "*" if include_closed else "open",
@@ -242,7 +245,7 @@ class RedmineClient:
             params["updated_on"] = ">=" + updated_since.replace("+00:00", "Z")
         if parent_id is not None:
             params["parent_id"] = parent_id
-        return list(self.paged("/issues.json", "issues", params))
+        return list(self.paged("/issues.json", "issues", params, progress))
 
     def issue(self, issue_id: int, include: str | None = "journals,children") -> dict[str, Any]:
         """チケット1件。journals（ステータスの変更履歴＝実績の開始日の手掛かり）と子チケットを添える。"""
