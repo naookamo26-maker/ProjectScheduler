@@ -1020,3 +1020,44 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .dialog .body .row.top { align-items: flex-start; }
 .dialog .body .row.sub { padding-left: 20px; }
 .dialog .body .hint { color: var(--text-muted); }
+
+/* Redmine 連携のダイアログ（web/js/redmine_dialog.js） */
+.dialog .body.redmine-dialog { flex: 1; min-height: 0; white-space: normal; }
+.redmine-dialog .row input.rm-url, .redmine-dialog .row input.rm-project, .redmine-dialog .row input.rm-key { flex: 1; }
+.redmine-dialog .hint { font-size: 12px; margin: 2px 0 6px; }
+.rm-test-row { display: flex; align-items: flex-start; gap: 12px; margin: 8px 0 4px; }
+.rm-result { display: flex; align-items: flex-start; gap: 8px; padding: 6px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--surface-2); font-size: 13px; }
+.rm-result.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
+.rm-result.error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.rm-result .detail { color: var(--text); margin-top: 2px; }
+.rm-result .spinner { margin-top: 3px; }
+.rm-checks { list-style: none; margin: 6px 0 2px; padding: 0; font-size: 12.5px; }
+.rm-checks li { display: flex; gap: 8px; padding: 2px 0; }
+/* 共通の .warn（赤字・上の余白）を打ち消す。注意は印の色だけで示す */
+.rm-checks li.warn { color: var(--text); margin-top: 0; }
+.rm-checks .mark { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center;
+  justify-content: center; font-weight: 700; font-size: 11px; color: var(--surface); }
+.rm-checks .ok .mark { background: var(--ok); }
+.rm-checks .warn .mark { background: var(--warn); }
+.rm-checks .ng .mark { background: var(--danger); }
+.rm-maps { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.rm-map-title { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 4px; }
+.rm-map table.plain td { padding: 3px 6px; font-size: 12.5px; }
+.rm-map table.plain td:first-child { white-space: nowrap; }
+.rm-map select { width: 100%; }
+.rm-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.chip-s { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; background: var(--surface-2);
+  border: 1px solid var(--border); }
+.chip-s.st-done, .rm-issues td.st-done { color: var(--ok); }
+.chip-s.st-in_progress, .rm-issues td.st-in_progress { color: var(--accent); }
+.chip-s.warn, .rm-issues td.warn, .rm-unmapped { color: var(--warn); }
+.rm-unmapped { margin: 4px 0; padding-left: 18px; font-size: 12.5px; }
+.rm-issues { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.rm-issues table.grid { width: 100%; font-size: 12.5px; }
+.rm-issues td { white-space: nowrap; padding: 3px 6px; }
+.rm-issues td.subject { white-space: normal; min-width: 14em; }
+.rm-issues td.num { color: var(--text-muted); text-align: right; }
+.rm-issues tr.role-job td.subject { font-weight: 600; }
+.rm-issues tr.role-split td.subject { color: var(--text-muted); }
+.dialog .buttons .save-hint { font-size: 12px; align-self: center; }

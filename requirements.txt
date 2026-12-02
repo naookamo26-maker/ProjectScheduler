@@ -4,3 +4,5 @@ numpy>=1.24
 pywebview>=5.0
 # Redmine 連携の通信（redmine_sync/client.py。docs/redmine_integration_design.md §9）
 requests>=2.31
+# Redmine の API キーを OS の資格情報（Windows の資格情報マネージャー）に置く（redmine_sync/secrets.py）
+keyring>=25

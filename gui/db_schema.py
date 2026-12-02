@@ -20,7 +20,7 @@ import re
 
 from i18n import tr
 
-SCHEMA_VERSION = "20"
+SCHEMA_VERSION = "21"
 
 
 class SchemaError(Exception):
@@ -293,6 +293,19 @@ CREATE TABLE task_facts (
     days INTEGER NOT NULL,
     team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
     PRIMARY KEY (job_id, workflow_task_id)
+);
+
+-- Redmine 連携の接続設定（v21。docs/redmine_integration_design.md §9・§10）。1行だけ持つ。
+-- API キーは持たない（利用者ごとに OS の資格情報に置く。redmine_sync/secrets.py）。
+-- mapping_json: Redmine のステータス → 状態、チーム → カテゴリ、マイルストーン → バージョンの対応。
+-- sync_origin_id: ファイルごとの UUID（別名で保存したファイルとの取り違えを防ぐ。§7-5）。
+CREATE TABLE redmine_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    base_url TEXT NOT NULL,
+    project_identifier TEXT NOT NULL,
+    project_id INTEGER,
+    sync_origin_id TEXT NOT NULL,
+    mapping_json TEXT NOT NULL DEFAULT '{}'
 );
 """
 
@@ -813,6 +826,16 @@ def migrate(conn):
             conn.commit()
             conn.execute("PRAGMA foreign_keys = ON")
         version = "20"
+
+    if version == "20":
+        # v21: Redmine 連携の接続設定（空で始まる＝連携していないファイル）
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS redmine_config ("
+            "id INTEGER PRIMARY KEY CHECK (id = 1), base_url TEXT NOT NULL, "
+            "project_identifier TEXT NOT NULL, project_id INTEGER, sync_origin_id TEXT NOT NULL, "
+            "mapping_json TEXT NOT NULL DEFAULT '{}')"
+        )
+        version = "21"
 
     conn.execute(
         "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", (version,)

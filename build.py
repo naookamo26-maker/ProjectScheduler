@@ -40,7 +40,7 @@ WORK = ROOT / "build" / "pyinstaller"
 GUIDE_LANGUAGES = ["ja"]
 
 # 作るものごとに要るパッケージ（import 名 → pip の名前）
-APP_MODULES = {"pandas": "pandas", "numpy": "numpy", "webview": "pywebview", "requests": "requests",
+APP_MODULES = {"pandas": "pandas", "numpy": "numpy", "webview": "pywebview", "requests": "requests", "keyring": "keyring",
                "PyInstaller": "pyinstaller"}
 GUIDE_MODULES = {"markdown": "markdown", "playwright": "playwright", "pypdf": "pypdf"}
 

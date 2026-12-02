@@ -24,9 +24,11 @@ ID方針: 全テーブルは整数の自動採番PKを持ち、GUI上はこのID
 
 import functools
 import heapq
+import json
 import os
 import sqlite3
 import tempfile
+import uuid
 import zlib
 from contextlib import contextmanager
 from datetime import date, timedelta
@@ -1245,6 +1247,38 @@ class ProjectDatabase:
             )
             self._commit()
         return task_id
+
+    # -- Redmine 連携の接続設定（docs/redmine_integration_design.md §9） -------------------------
+
+    def get_redmine_config(self):
+        """接続設定（無ければ None）。mapping は辞書にして返す。"""
+        row = self._conn.execute("SELECT * FROM redmine_config WHERE id = 1").fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        try:
+            result["mapping"] = json.loads(result.pop("mapping_json") or "{}")
+        except ValueError:
+            result["mapping"] = {}
+        return result
+
+    @undoable("Redmine の接続設定を変更")
+    def set_redmine_config(self, base_url, project_identifier, project_id, mapping):
+        """接続設定を保存する。同期元 ID は初めて保存したときに決めて、以後変えない。"""
+        existing = self._conn.execute("SELECT sync_origin_id FROM redmine_config WHERE id = 1").fetchone()
+        origin = existing["sync_origin_id"] if existing else str(uuid.uuid4())
+        self._conn.execute(
+            "INSERT OR REPLACE INTO redmine_config(id, base_url, project_identifier, project_id, "
+            "sync_origin_id, mapping_json) VALUES (1, ?, ?, ?, ?, ?)",
+            (base_url, project_identifier, project_id, origin,
+             json.dumps(mapping or {}, ensure_ascii=False, sort_keys=True)),
+        )
+        self._commit()
+
+    @undoable("Redmine の接続設定を削除")
+    def clear_redmine_config(self):
+        self._conn.execute("DELETE FROM redmine_config")
+        self._commit()
 
     def count_job_local_tasks(self):
         """{job_id: 固有タスクの数}（ジョブ一覧の「タスク」列のため）。"""

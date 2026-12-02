@@ -13,6 +13,7 @@ import { GanttTab } from "./tab_gantt.js";
 import { planLabels, runPlanAction, useCanConfirmSelected } from "./plan_actions.js";
 import { Popover } from "./popover.js";
 import { JobsTab } from "./tab_jobs.js";
+import { showRedmine } from "./redmine_dialog.js";
 import { state, update, useStore } from "./store.js";
 
 // ---- メニュー ---------------------------------------------------------------------------------
@@ -88,6 +89,8 @@ export function MenuBar() {
     "-",
     { label: menuLabel(tr("保存(&S)")), shortcut: "Ctrl+S", run: save, disabled: !isOpen },
     { label: menuLabel(tr("名前を付けて保存(&A)...")), shortcut: "Ctrl+Shift+S", run: saveAs, disabled: !isOpen },
+    "-",
+    { label: menuLabel(tr("Redmine 連携(&R)...")), run: showRedmine, disabled: !isOpen },
     "-",
     { label: menuLabel(tr("終了(&X)")), run: quit },
   ];
