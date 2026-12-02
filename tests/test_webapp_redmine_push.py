@@ -133,7 +133,11 @@ def test_first_send_creates_the_job_and_its_tasks(opened, fake):
     issues = [i for i in plan["items"] if i["kind"] != "version"]
     assert [(i["kind"], i["action"]) for i in issues] == [("job", "create"), ("task", "create"), ("task", "create")]
     assert all(r["ok"] for r in result["results"]) and result["saved"]
-    job, design, impl = (fake.issues[r["issue_id"]] for r in result["results"] if not r["key"].startswith("MS_"))
+    # 同時に送るので、結果の並びは送った順とは限らない。PS キーで引く
+    by_key = {r["key"]: fake.issues[r["issue_id"]] for r in result["results"] if not r["key"].startswith("MS_")}
+    job = next(v for k, v in by_key.items() if ":" not in k)
+    design = next(v for k, v in by_key.items() if k.endswith(f":T_{ids['a']}"))
+    impl = next(v for k, v in by_key.items() if k.endswith(f":T_{ids['b']}"))
     assert design["parent"]["id"] == job["id"] and impl["parent"]["id"] == job["id"]
     assert design["subject"] == "ジョブ1 / 設計" and design["category"]["id"] == 11
     cfs = {cf["id"]: cf["value"] for cf in design["custom_fields"]}
@@ -148,9 +152,9 @@ def test_first_send_creates_the_job_and_its_tasks(opened, fake):
 
 
 def test_changes_in_redmine_are_not_overwritten(opened, fake):
-    api, _ = opened
+    api, ids = opened
     _plan, result = _send_all(api)
-    design_id = [r for r in result["results"] if not r["key"].startswith("MS_")][1]["issue_id"]
+    design_id = next(r["issue_id"] for r in result["results"] if r["key"].endswith(f":T_{ids['a']}"))
     fake.issues[design_id]["due_date"] = "2026-10-20"  # 担当者が期日を延ばした
     plan = ok(run_task(api, "redmine_push_plan"))
     item = next(i for i in plan["items"] if i["issue_id"] == design_id)
@@ -200,7 +204,7 @@ def test_undo_does_not_forget_the_links(opened, fake):
 def test_issues_from_another_file_are_not_touched(opened, fake):
     api, _ = opened
     _plan, result = _send_all(api)
-    job_id = next(r for r in result["results"] if not r["key"].startswith("MS_"))["issue_id"]
+    job_id = next(r for r in result["results"] if not r["key"].startswith("MS_") and ":" not in r["key"])["issue_id"]
     for cf in fake.issues[job_id]["custom_fields"]:
         if cf["id"] == ORIGIN:
             cf["value"] = "another-file"
@@ -237,6 +241,7 @@ def test_the_app_stays_responsive_while_sending_and_sending_can_be_cancelled(ope
     import time
 
     api, _ = opened
+    ok(api.call("set_options", [{"redmine_concurrency": 1}]))  # 1件ずつ（中止の区切りを確かめるため）
     plan = ok(run_task(api, "redmine_push_plan"))
     keys = [i["key"] for i in plan["items"] if i["sendable"]]
     fake.delay = 0.3  # Redmine が遅い
@@ -245,7 +250,7 @@ def test_the_app_stays_responsive_while_sending_and_sending_can_be_cancelled(ope
     ok(api.call("jobs_snapshot"))  # DB の流れは空いている
     assert time.monotonic() - t0 < 0.25
     assert api.call("redmine_push", [keys])["code"] == "busy"  # 送信中は二重に始めない
-    time.sleep(1.0)
+    time.sleep(0.8)
     ok(api.call("redmine_push_cancel"))
     while ok(api.call("redmine_push_status", [0]))["running"]:
         time.sleep(0.05)
@@ -253,3 +258,36 @@ def test_the_app_stays_responsive_while_sending_and_sending_can_be_cancelled(ope
     assert st["cancelled"] and 0 < st["done"] < len(keys)
     links = api._db_thread.submit(lambda: api.session.db.list_redmine_links()).result()
     assert len(links) == st["ok"]
+
+
+
+def test_creating_uses_one_request_per_issue_and_sends_in_parallel(tmp_path, fake):
+    """作るときは1件につき通信1回（作った後に読み直さない）。何件かを同時に送るので、1件ずつより速い。"""
+    import time
+
+    def run(concurrency, sub):
+        d = tmp_path / sub
+        d.mkdir()
+        api, _ = _open(d, fake)
+        try:
+            ok(api.call("set_options", [{"redmine_concurrency": concurrency}]))
+            plan = ok(run_task(api, "redmine_push_plan"))
+            keys = [i["key"] for i in plan["items"] if i["action"] == "create"]
+            before = len(fake.requests)
+            fake.delay = 0.2
+            t0 = time.monotonic()
+            result = ok(push(api, keys))
+            elapsed = time.monotonic() - t0
+            fake.delay = 0
+            assert result["ok"] == len(keys) == 3
+            sent = fake.requests[before:]
+            assert sum(1 for m, _ in sent if m == "POST") == 3
+            assert not any(m == "GET" and path.startswith("/issues/") for m, path in sent)  # 読み直していない
+            return elapsed
+        finally:
+            api.shutdown()
+
+    sequential = run(1, "a")
+    fake.issues.clear()
+    parallel = run(4, "b")
+    assert parallel < sequential - 0.15  # タスク2件を同時に送った分だけ速い

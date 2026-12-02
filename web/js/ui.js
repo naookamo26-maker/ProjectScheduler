@@ -337,6 +337,11 @@ export function OptionsForm({ options, close }) {
           values=${values} set=${set} limits=${limits} />
         <div class="hint">${tr("変更案で動くタスクが全タスクのこの割合を超えたら、状態帯で全面再計画を案内します。")}</div>
       </fieldset>
+      <fieldset class="group"><legend>${tr("Redmine 連携")}</legend>
+        <${NumberRow} label=${tr("Redmine に同時に送る数")} name="redmine_concurrency" unit=${tr(" 件")}
+          values=${values} set=${set} limits=${limits} />
+        <div class="hint">${tr("多いほど速く送れますが、Redmine の負荷が上がります。")}</div>
+      </fieldset>
       <div class="hint">${tr("保存先: {path}", { path: options.path })}</div>
     </div>
     <div class="buttons">

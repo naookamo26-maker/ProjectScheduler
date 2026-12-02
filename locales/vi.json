@@ -879,5 +879,9 @@
  "中止": "Dừng",
  "送信中もほかの操作はできます。": "Có thể thao tác khác trong khi gửi.",
  "中止しました（送り終えた分は Redmine に残ります）。": "Đã dừng (các mục đã gửi vẫn còn trong Redmine).",
- "APIアクセスキーは、Redmine の「個人設定」の右側にあります。このファイルには保存しません。": "Khóa truy cập API nằm ở bên phải trang \"Tài khoản của tôi\" trong Redmine. Khóa không được lưu trong tệp này."
+ "APIアクセスキーは、Redmine の「個人設定」の右側にあります。このファイルには保存しません。": "Khóa truy cập API nằm ở bên phải trang \"Tài khoản của tôi\" trong Redmine. Khóa không được lưu trong tệp này.",
+ " 件": " mục",
+ "Redmine に同時に送る数": "Số yêu cầu gửi đồng thời tới Redmine",
+ "Redmine 連携": "Liên kết Redmine",
+ "多いほど速く送れますが、Redmine の負荷が上がります。": "Càng nhiều càng gửi nhanh, nhưng tải trên Redmine tăng."
 }
