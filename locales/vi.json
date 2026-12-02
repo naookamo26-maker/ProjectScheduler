@@ -865,7 +865,6 @@
  "作る": "Tạo",
  "作れませんでした。": "Không tạo được.",
  "同じ名前で Redmine に作ります": "Tạo trong Redmine với cùng tên",
- "Redmine の「個人設定」で確認できます。このファイルには保存しません。": "Xem trong \"Tài khoản của tôi\" của Redmine. Không lưu trong tệp này.",
  "対応の無いものを Redmine に作る": "Tạo các mục chưa ánh xạ trong Redmine",
  "カテゴリ {c}件・バージョン {v}件": "Danh mục: {c}, phiên bản: {v}",
  "Redmine にカテゴリ {c}件・バージョン {v}件を同じ名前で作ります。取り消せません。": "Sẽ tạo {c} danh mục và {v} phiên bản trong Redmine với cùng tên. Không thể hoàn tác.",
@@ -879,5 +878,6 @@
  "送信しています… {done} / {total}件（失敗 {ng}件）": "Đang gửi… {done} / {total} (thất bại: {ng})",
  "中止": "Dừng",
  "送信中もほかの操作はできます。": "Có thể thao tác khác trong khi gửi.",
- "中止しました（送り終えた分は Redmine に残ります）。": "Đã dừng (các mục đã gửi vẫn còn trong Redmine)."
+ "中止しました（送り終えた分は Redmine に残ります）。": "Đã dừng (các mục đã gửi vẫn còn trong Redmine).",
+ "APIアクセスキーは、Redmine の「個人設定」の右側にあります。このファイルには保存しません。": "Khóa truy cập API nằm ở bên phải trang \"Tài khoản của tôi\" trong Redmine. Khóa không được lưu trong tệp này."
 }

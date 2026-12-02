@@ -406,7 +406,7 @@ export function RedmineDialog({ options, close }) {
         <div class="row"><label for="rm-key">${tr("APIアクセスキー")}</label>
           <input id="rm-key" class="rm-key" type="password" value=${key} autocomplete="off"
             placeholder=${init.has_key ? tr("保存済み（変えるときだけ入力）") : ""} onInput=${(e) => setKey(e.target.value)} /></div>
-        <div class="hint">${tr("Redmine の「個人設定」で確認できます。このファイルには保存しません。")}</div>
+        <div class="hint">${tr("APIアクセスキーは、Redmine の「個人設定」の右側にあります。このファイルには保存しません。")}</div>
         <div class="rm-test-row">
           <button class="btn rm-test" disabled=${!canTest || (result && result.kind === "busy")} onClick=${test}>${tr("接続テスト")}</button>
           ${result && html`<div class=${"rm-result " + result.kind} role="status">

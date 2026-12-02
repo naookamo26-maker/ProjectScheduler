@@ -865,7 +865,6 @@
  "作る": "Create",
  "作れませんでした。": "Could not create.",
  "同じ名前で Redmine に作ります": "Create in Redmine with the same name",
- "Redmine の「個人設定」で確認できます。このファイルには保存しません。": "Found in \"My account\" in Redmine. Not saved in this file.",
  "対応の無いものを Redmine に作る": "Create unmapped items in Redmine",
  "カテゴリ {c}件・バージョン {v}件": "Categories: {c}, versions: {v}",
  "Redmine にカテゴリ {c}件・バージョン {v}件を同じ名前で作ります。取り消せません。": "{c} category(ies) and {v} version(s) will be created in Redmine with the same names. This cannot be undone.",
@@ -879,5 +878,6 @@
  "送信しています… {done} / {total}件（失敗 {ng}件）": "Sending… {done} / {total} (failed: {ng})",
  "中止": "Stop",
  "送信中もほかの操作はできます。": "You can keep working while sending.",
- "中止しました（送り終えた分は Redmine に残ります）。": "Stopped (items already sent remain in Redmine)."
+ "中止しました（送り終えた分は Redmine に残ります）。": "Stopped (items already sent remain in Redmine).",
+ "APIアクセスキーは、Redmine の「個人設定」の右側にあります。このファイルには保存しません。": "The API access key is on the right side of \"My account\" in Redmine. It is not saved in this file."
 }
