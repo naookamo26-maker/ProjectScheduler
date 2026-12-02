@@ -13,6 +13,7 @@ import { GanttTab } from "./tab_gantt.js";
 import { planLabels, runPlanAction, useCanConfirmSelected } from "./plan_actions.js";
 import { Popover } from "./popover.js";
 import { JobsTab } from "./tab_jobs.js";
+import { showRedmine, showRedmineReview } from "./redmine_dialog.js";
 import { state, update, useStore } from "./store.js";
 
 // ---- メニュー ---------------------------------------------------------------------------------
@@ -88,6 +89,10 @@ export function MenuBar() {
     "-",
     { label: menuLabel(tr("保存(&S)")), shortcut: "Ctrl+S", run: save, disabled: !isOpen },
     { label: menuLabel(tr("名前を付けて保存(&A)...")), shortcut: "Ctrl+Shift+S", run: saveAs, disabled: !isOpen },
+    "-",
+    { label: menuLabel(tr("Redmine 接続設定(&R)...")), run: showRedmine, disabled: !isOpen },
+    { label: menuLabel(tr("Redmine のチケットを確認(&K)...")), run: () => showRedmineReview("issues"), disabled: !isOpen },
+    { label: menuLabel(tr("Redmine へ送信(&U)...")), run: () => showRedmineReview("send"), disabled: !isOpen },
     "-",
     { label: menuLabel(tr("終了(&X)")), run: quit },
   ];
@@ -233,7 +238,7 @@ export function DialogHost() {
   const choose = (value) => dialog.resolve(value === "__input__" ? (inputRef.current ? inputRef.current.value : "") : value);
   const Component = dialog.component;
   return html`<div class="backdrop" role="presentation">
-    <div class=${"dialog" + (dialog.wide ? " wide" : "")} role="dialog" aria-modal="true" aria-label=${dialog.title}>
+    <div class=${"dialog" + (dialog.wide ? " wide" : "") + (dialog.full ? " full" : "")} role="dialog" aria-modal="true" aria-label=${dialog.title}>
       <h2>${dialog.title}</h2>
       ${Component
         ? html`<${Component} options=${dialog.options} close=${dialog.resolve} />`
@@ -331,6 +336,11 @@ export function OptionsForm({ options, close }) {
         <${NumberRow} label=${tr("全面再計画を案内する影響範囲")} name="full_replan_threshold_percent" unit="%"
           values=${values} set=${set} limits=${limits} />
         <div class="hint">${tr("変更案で動くタスクが全タスクのこの割合を超えたら、状態帯で全面再計画を案内します。")}</div>
+      </fieldset>
+      <fieldset class="group"><legend>${tr("Redmine 連携")}</legend>
+        <${NumberRow} label=${tr("Redmine に同時に送る数")} name="redmine_concurrency" unit=${tr(" 件")}
+          values=${values} set=${set} limits=${limits} />
+        <div class="hint">${tr("多いほど速く送れますが、Redmine の負荷が上がります。")}</div>
       </fieldset>
       <div class="hint">${tr("保存先: {path}", { path: options.path })}</div>
     </div>

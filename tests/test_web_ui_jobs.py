@@ -420,3 +420,45 @@ def test_the_active_toggle_does_not_flicker_and_keeps_its_color_with_focus(page,
     click_and_check(page, sel, False)
     assert on_db(app, lambda d: d.list_all_job_task_overrides())[0]["is_active"] == 0
     click_and_check(page, sel, True)
+
+
+# -- ジョブ固有のタスク ------------------------------------------------------------------------
+
+
+def test_a_job_specific_task_is_added_edited_undone_and_deleted(app, page, ids):
+    select(page, ids["j1"])
+    page.click(".add-local-task")
+    page.wait_for_selector(".dialog h2:has-text('固有タスクを追加')")
+    page.fill(".dialog .lt-name", "追加修正")
+    page.select_option(".dialog .lt-team", str(ids["t2"]))
+    page.fill(".dialog .lt-days", "4")
+    page.locator(".dialog .lt-preds .pick", has_text="実装").locator("input").check()
+    page.locator(".dialog .lt-succs .pick", has_text="検証").locator("input").check()
+    page.click(".dialog .btn.primary")
+    page.wait_for_selector("table.tasks .local-badge")
+    # 依存の順（実装の後・検証の前）に並び、固有の印が付く
+    assert page.locator("table.tasks tbody tr td.t-name").all_inner_texts() == ["設計", "実装", "追加修正固有", "検証"]
+    # 同じワークフローの他のジョブには無い
+    select(page, ids["j2"])
+    # 切り替えた直後はジョブ1の表が残っているので、読み直して置き換わるのを待つ
+    page.wait_for_function("document.querySelectorAll('table.tasks tbody tr').length === 3")
+    assert page.locator("table.tasks .local-badge").count() == 0
+
+    # 編集（名前を変える）
+    select(page, ids["j1"])
+    task_row(page, "追加修正").locator(".local-edit").click()
+    page.wait_for_selector(".dialog h2:has-text('固有タスクを編集')")
+    assert page.input_value(".dialog .lt-days") == "4"
+    page.fill(".dialog .lt-name", "追加修正2")
+    page.click(".dialog .btn.primary")
+    page.wait_for_selector("table.tasks td.t-name:has-text('追加修正2')")
+    undo(page)
+    page.wait_for_selector("table.tasks td.t-name:has-text('追加修正固有')")
+
+    # 削除
+    task_row(page, "追加修正").locator(".local-delete").click()
+    page.wait_for_selector(".dialog h2:has-text('削除の確認')")
+    page.click(".dialog .btn.primary")
+    page.wait_for_function("document.querySelectorAll('table.tasks .local-badge').length === 0")
+    deps = on_db(app, lambda db: db.list_task_dependencies(ids["wa"]))
+    assert {(d["predecessor_task_id"], d["successor_task_id"]) for d in deps} >= {(ids["a2"], ids["a3"])}

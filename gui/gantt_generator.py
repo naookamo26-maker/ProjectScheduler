@@ -139,11 +139,13 @@ def build_frames(db):
     task_str = {}
     wf_rows = []
     for w in workflows:
-        deps = db.list_task_dependencies(w["id"])
+        # ジョブ固有のタスク（Owner_Job_ID）とそれが絡む依存も含める。どのジョブに
+        # 効くかはスケジューラが Owner_Job_ID で決める
+        deps = db.list_task_dependencies(w["id"], include_job_tasks=True)
         deps_by_succ = {}
         for d in deps:
             deps_by_succ.setdefault(d["successor_task_id"], []).append(d)
-        tasks = db.list_workflow_tasks(w["id"])
+        tasks = db.list_workflow_tasks(w["id"], include_job_tasks=True)
         for t in tasks:
             task_str[t["id"]] = _fmt("T", t["id"])
         for t in tasks:
@@ -163,6 +165,7 @@ def build_frames(db):
                 "Default_Days": t["default_days"],
                 "Internal_Depends": internal_depends,
                 "Team_ID": team_str[t["team_id"]],
+                "Owner_Job_ID": _fmt("JOB", t["owner_job_id"]) if t["owner_job_id"] is not None else None,
             })
     df_wf = pd.DataFrame(wf_rows)
 

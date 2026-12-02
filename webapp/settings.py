@@ -121,6 +121,9 @@ OPTIONS = {
     "gantt_bar_day_count": _Option("gantt/bar_day_count", "work", str, choices=BAR_DAY_COUNTS),
     "full_replan_threshold_percent": _Option(
         "plan/full_replan_threshold_percent", 20, int, minimum=1, maximum=100),
+    # Redmine へ同時に送る数（REST API にはまとめて作る口が無いので、何件かを同時に送って縮める。
+    # 多いほど速いが Redmine の負荷が上がる）
+    "redmine_concurrency": _Option("redmine/concurrency", 4, int, minimum=1, maximum=8),
 }
 
 

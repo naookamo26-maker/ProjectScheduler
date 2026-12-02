@@ -118,7 +118,11 @@ def build_payload(db, df, display, worker_state=None):
     deps_by_workflow = {}
     for job_id, workflow_id in job_workflows.items():
         if workflow_id not in deps_by_workflow:
-            deps_by_workflow[workflow_id] = [d for d in db.list_task_dependencies(workflow_id) if d["lag_days"] >= 0]
+            # ジョブ固有のタスクが絡む依存も含める（他のジョブの固有タスクは task_pos に無いので、
+            # 下で自然に除かれる）
+            deps_by_workflow[workflow_id] = [
+                d for d in db.list_task_dependencies(workflow_id, include_job_tasks=True) if d["lag_days"] >= 0
+            ]
         job_key = format_entity_id("JOB", job_id)
         for d in deps_by_workflow[workflow_id]:
             a = task_pos.get((job_key, format_entity_id("T", d["predecessor_task_id"])))

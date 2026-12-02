@@ -39,14 +39,26 @@ def _task_inputs(db):
         "SELECT j.id AS job_id, j.workflow_id, wt.id AS workflow_task_id, wt.default_days, "
         "wt.team_id AS default_team_id, o.is_active, o.override_days, o.team_id AS override_team_id, "
         "o.start_pin_date, j.priority "
-        "FROM jobs j JOIN workflow_tasks wt ON wt.workflow_id = j.workflow_id "
+        "FROM jobs j JOIN workflow_tasks wt ON wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id) "
         "LEFT JOIN job_task_overrides o ON o.job_id = j.id AND o.workflow_task_id = wt.id"
     ).fetchall()
+    # ワークフロー内の依存。両端が共有のタスクなら全ジョブに効く "wf"、ジョブ固有の
+    # タスク（workflow_tasks.owner_job_id）が絡むなら、そのジョブだけに効く "local"。
+    # 分けないと、あるジョブに固有タスクを足しただけで、同じワークフローの他の
+    # ジョブまで「変更あり」になる。
     preds = defaultdict(list)
+    local_preds = defaultdict(list)
+    owner = _task_owners(conn)
     for d in conn.execute(
         "SELECT predecessor_task_id, successor_task_id, dep_type, lag_days FROM task_dependencies"
     ).fetchall():
-        preds[d["successor_task_id"]].append(("wf", d["predecessor_task_id"], d["dep_type"], d["lag_days"]))
+        job = owner.get(d["predecessor_task_id"]) or owner.get(d["successor_task_id"])
+        if job is None:
+            preds[d["successor_task_id"]].append(("wf", d["predecessor_task_id"], d["dep_type"], d["lag_days"]))
+        else:
+            local_preds[(job, d["successor_task_id"])].append(
+                ("local", d["predecessor_task_id"], d["dep_type"], d["lag_days"])
+            )
     ext = defaultdict(list)
     for e in conn.execute(
         "SELECT job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id "
@@ -67,9 +79,19 @@ def _task_inputs(db):
             "active": is_active,
             "pin": r["start_pin_date"],
             "priority": r["priority"],
-            "preds": sorted(preds.get(r["workflow_task_id"], [])) + sorted(ext.get(key, [])),
+            "preds": (sorted(preds.get(r["workflow_task_id"], [])) + sorted(local_preds.get(key, []))
+                      + sorted(ext.get(key, []))),
         }
     return inputs, active
+
+
+def _task_owners(conn):
+    """{workflow_task_id: 所有ジョブの id}（ジョブ固有のタスクだけ）。"""
+    return {
+        r[0]: r[1] for r in conn.execute(
+            "SELECT id, owner_job_id FROM workflow_tasks WHERE owner_job_id IS NOT NULL"
+        ).fetchall()
+    }
 
 
 def task_signatures(db):
@@ -217,12 +239,18 @@ def successor_map(db):
         "SELECT workflow_id, predecessor_task_id, successor_task_id FROM task_dependencies"
     ).fetchall():
         wf_succ[d["predecessor_task_id"]].append(d["successor_task_id"])
-    for j in conn.execute(
-        "SELECT j.id AS job_id, wt.id AS task_id FROM jobs j "
-        "JOIN workflow_tasks wt ON wt.workflow_id = j.workflow_id"
-    ).fetchall():
-        for s in wf_succ.get(j["task_id"], ()):
-            succ[(j["job_id"], j["task_id"])].append((j["job_id"], s))
+    job_tasks = [
+        (r["job_id"], r["task_id"]) for r in conn.execute(
+            "SELECT j.id AS job_id, wt.id AS task_id FROM jobs j "
+            "JOIN workflow_tasks wt ON wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id)"
+        ).fetchall()
+    ]
+    present = set(job_tasks)
+    for job_id, task_id in job_tasks:
+        for s in wf_succ.get(task_id, ()):
+            # 他のジョブの固有タスクは、このジョブには無い
+            if (job_id, s) in present:
+                succ[(job_id, task_id)].append((job_id, s))
     for e in conn.execute(
         "SELECT job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id "
         "FROM job_external_dependencies WHERE is_active = 1"

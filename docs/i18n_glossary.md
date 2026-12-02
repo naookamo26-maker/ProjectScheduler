@@ -68,6 +68,8 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | 付け替え（依存の線の先を別のタスクへ移す） | reconnect | nối lại | 重新连接 |
 | ラグ | lag | độ trễ | 滞后 |
 | 表示の密度: 標準 / コンパクト / 俯瞰（ガントの行の詰め方） | display density: Standard / Compact / Overview | mật độ hiển thị: Tiêu chuẩn / Thu gọn / Toàn cảnh | 显示密度：标准 / 紧凑 / 概览 |
+| 固有タスク（そのジョブだけが持つタスク。ワークフローの他のジョブには無い） | job-specific task | tác vụ riêng của hạng mục | 作业专属任务 |
+| 固有（固有タスクの印） | Job-only | Riêng | 专属 |
 | タスク対応（依存先ジョブの先行→本ジョブの後続） | task mapping | ánh xạ tác vụ | 任务对应 |
 | 変動点（同時ライン数の変更点） | change point | điểm thay đổi | 变更点 |
 | 優先度 | priority | độ ưu tiên | 优先级 |
@@ -106,3 +108,24 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | 保存 / 保存しない | Save / Don't save | Lưu / Không lưu | 保存 / 不保存 |
 | 表示テーマ（システムに合わせる / ライト / ダーク） | Theme (Follow system / Light / Dark) | Giao diện (Theo hệ thống / Sáng / Tối) | 主题（跟随系统 / 浅色 / 深色） |
 | Web 版 | web version | phiên bản web | Web 版 |
+
+## Redmine 連携
+
+Redmine の画面で使われている言葉に合わせる（英語は Redmine の英語版、ベトナム語・中国語は Redmine の各言語版の言い方）。
+
+| 日本語 | English | Tiếng Việt | 简体中文 |
+|---|---|---|---|
+| Redmine 連携 | Redmine integration | Liên kết Redmine | Redmine 集成 |
+| チケット | issue | vấn đề | 问题 |
+| カテゴリ（チケットのカテゴリ） | category | danh mục | 类别 |
+| バージョン（Redmine のバージョン） | version | phiên bản | 版本 |
+| ステータス（Redmine のチケットのステータス） | status | trạng thái | 状态 |
+| カスタムフィールド | custom field | trường tùy chỉnh | 自定义属性 |
+| APIアクセスキー | API access key | Khóa truy cập API | API 访问键 |
+| プロジェクトの識別子 | project identifier | định danh dự án | 项目标识 |
+| 接続テスト | Test connection | Kiểm tra kết nối | 测试连接 |
+| 対応づけ（アプリの項目と Redmine の項目の対応） | mapping | ánh xạ | 映射 |
+| 分割（タスクのチケットの下に担当者が作るチケット） | split | phần chia | 拆分 |
+| 担当者 | assignee | người được giao | 指派给 |
+| 題名（チケットの題名） | subject | chủ đề | 主题 |
+| 期日 | due date | ngày hết hạn | 计划完成日期 |

@@ -16,9 +16,11 @@ CRUD本体（gui/db.py）から分離しているのは、この2つが「増え
 4. `docs/db_design.md` のテーブル一覧を追随させる。
 """
 
+import re
+
 from i18n import tr
 
-SCHEMA_VERSION = "19"
+SCHEMA_VERSION = "23"
 
 
 class SchemaError(Exception):
@@ -160,14 +162,23 @@ CREATE TABLE workflows (
     sort_order INTEGER NOT NULL DEFAULT 0
 );
 
+-- owner_job_id: NULL＝ワークフローの全ジョブが展開する共有のタスク（従来どおり）。
+-- 値があれば、そのジョブだけが展開する「ジョブ固有のタスク」（v20。
+-- docs/redmine_integration_design.md §13）。確定・変更案・実績・上書きは
+-- (job_id, workflow_task_id) をキーにしているので、固有タスクにもそのまま効く。
+-- 名前は、共有タスク同士はワークフローの中で、固有タスク同士はジョブの中で一意。
 CREATE TABLE workflow_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     workflow_id INTEGER NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE RESTRICT,
     default_days INTEGER NOT NULL CHECK (default_days >= 1),
-    UNIQUE(workflow_id, name)
+    owner_job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE
 );
+CREATE UNIQUE INDEX ux_workflow_tasks_shared ON workflow_tasks(workflow_id, name)
+    WHERE owner_job_id IS NULL;
+CREATE UNIQUE INDEX ux_workflow_tasks_job ON workflow_tasks(owner_job_id, name)
+    WHERE owner_job_id IS NOT NULL;
 
 CREATE TABLE task_dependencies (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -282,6 +293,46 @@ CREATE TABLE task_facts (
     days INTEGER NOT NULL,
     team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL,
     PRIMARY KEY (job_id, workflow_task_id)
+);
+
+-- Redmine 連携の接続設定（v21。docs/redmine_integration_design.md §9・§10）。1行だけ持つ。
+-- API キーは持たない（利用者ごとに OS の資格情報に置く。redmine_sync/secrets.py）。
+-- mapping_json: Redmine のステータス → 状態、チーム → カテゴリ、マイルストーン → バージョンの対応。
+-- sync_origin_id: ファイルごとの UUID（別名で保存したファイルとの取り違えを防ぐ。§7-5）。
+CREATE TABLE redmine_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    base_url TEXT NOT NULL,
+    project_identifier TEXT NOT NULL,
+    project_id INTEGER,
+    sync_origin_id TEXT NOT NULL,
+    mapping_json TEXT NOT NULL DEFAULT '{}'
+);
+
+-- Redmine のチケットとの結び付き（v22。§7・§10）と、項目ごとの同期の基準値（§5-1 の B）。
+-- どちらも Undo・「変更を破棄」の対象外（ProjectDatabase._UNDO_EXCLUDED_TABLES。送信は Redmine への
+-- 書き込みで取り消せないので、基準値まで戻すと次の同期で「Redmine で変わった」と誤って判定する。§5-3）。
+-- そのため外部キーを持たない（Undo でジョブが消えても行は残り、やり直しで同じ id が戻れば結び付き直る）。
+-- local_kind: 'job'（workflow_task_id は NULL）| 'task' | 'version'（v23。マイルストーン ↔ Redmine のバージョン。
+--   milestone_id に持ち、issue_id にバージョンの id を入れる）。role: 'primary'（アプリが作った）| 'split'（分割）。
+-- status: 'active' | 'missing'（Redmine で見つからない）| 'detached'（アプリ側が消えた）。
+CREATE TABLE redmine_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER,
+    workflow_task_id INTEGER,
+    milestone_id INTEGER,
+    local_kind TEXT NOT NULL,
+    issue_id INTEGER NOT NULL,
+    role TEXT NOT NULL DEFAULT 'primary',
+    status TEXT NOT NULL DEFAULT 'active',
+    remote_updated_on TEXT,
+    UNIQUE(local_kind, issue_id)
+);
+CREATE TABLE redmine_sync_base (
+    link_id INTEGER NOT NULL,
+    field TEXT NOT NULL,
+    value TEXT,
+    synced_at TEXT NOT NULL,
+    PRIMARY KEY (link_id, field)
 );
 """
 
@@ -748,6 +799,111 @@ def migrate(conn):
                 if confirmed is None or confirmed[0] is None:
                     conn.execute("DELETE FROM confirmed_schedule")
         version = "19"
+
+    if version == "19":
+        # v20: ジョブ固有のタスク（workflow_tasks.owner_job_id）。UNIQUE(workflow_id, name)
+        # を、共有タスク同士・同じジョブの固有タスク同士の2つの部分一意インデックスに
+        # 分けるため、テーブルを作り直す（SQLite は ALTER TABLE で制約を変えられない）。
+        # 既存のタスクはすべて共有（owner_job_id = NULL）。id はそのまま移すので、
+        # 参照しているテーブル（確定・上書き・依存等）はそのまま正しい。
+        # 外部キーを切ってから DROP する（切らないと ON DELETE CASCADE で参照元が消える）。
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(workflow_tasks)").fetchall()]
+        if cols and "owner_job_id" not in cols:
+            # 元の定義（DDL）から UNIQUE(workflow_id, name) だけを取り除いて作り直す
+            # （列・他の制約はそのまま。古いファイルでは列の並びや空白が今と違いうるため、
+            # 定義を決め打ちせず元の DDL を使う）。
+            ddl = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workflow_tasks'"
+            ).fetchone()[0]
+            body = re.sub(r",\s*UNIQUE\s*\(\s*workflow_id\s*,\s*name\s*\)", "", ddl, flags=re.I)
+            body = body[:body.rindex(")")].rstrip() + (
+                ",\n    owner_job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE\n)"
+            )
+            body = re.sub(r"^CREATE TABLE\s+\"?workflow_tasks\"?", "CREATE TABLE workflow_tasks_new", body, flags=re.I)
+            column_list = ", ".join(cols)
+            conn.commit()
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute(body)
+            conn.execute(
+                f"INSERT INTO workflow_tasks_new({column_list}) SELECT {column_list} FROM workflow_tasks"
+            )
+            # 採番（sqlite_sequence）を引き継ぐ。作り直すと「今ある最大の id」から
+            # 振り直しになり、削除したタスクの id が再利用される（変更案の破棄用
+            # スナップショット draft_base が持つ id と衝突しうる）。
+            seq = conn.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'workflow_tasks'"
+            ).fetchone()
+            conn.execute("DROP TABLE workflow_tasks")
+            conn.execute("ALTER TABLE workflow_tasks_new RENAME TO workflow_tasks")
+            if seq is not None:
+                conn.execute(
+                    "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'workflow_tasks'",
+                    (seq[0],),
+                )
+            if "workflow_id" in cols and "name" in cols:
+                conn.execute(
+                    "CREATE UNIQUE INDEX ux_workflow_tasks_shared ON workflow_tasks(workflow_id, name) "
+                    "WHERE owner_job_id IS NULL"
+                )
+            if "name" in cols:
+                conn.execute(
+                    "CREATE UNIQUE INDEX ux_workflow_tasks_job ON workflow_tasks(owner_job_id, name) "
+                    "WHERE owner_job_id IS NOT NULL"
+                )
+            conn.commit()
+            conn.execute("PRAGMA foreign_keys = ON")
+        version = "20"
+
+    if version == "20":
+        # v21: Redmine 連携の接続設定（空で始まる＝連携していないファイル）
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS redmine_config ("
+            "id INTEGER PRIMARY KEY CHECK (id = 1), base_url TEXT NOT NULL, "
+            "project_identifier TEXT NOT NULL, project_id INTEGER, sync_origin_id TEXT NOT NULL, "
+            "mapping_json TEXT NOT NULL DEFAULT '{}')"
+        )
+        version = "21"
+
+    if version == "21":
+        # v22: Redmine のチケットとの結び付きと同期の基準値（空で始まる）
+        conn.execute("""CREATE TABLE IF NOT EXISTS redmine_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER,
+    workflow_task_id INTEGER,
+    local_kind TEXT NOT NULL CHECK (local_kind IN ('job', 'task')),
+    issue_id INTEGER NOT NULL UNIQUE,
+    role TEXT NOT NULL DEFAULT 'primary',
+    status TEXT NOT NULL DEFAULT 'active',
+    remote_updated_on TEXT
+)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS redmine_sync_base (
+    link_id INTEGER NOT NULL,
+    field TEXT NOT NULL,
+    value TEXT,
+    synced_at TEXT NOT NULL,
+    PRIMARY KEY (link_id, field)
+)""")
+        version = "22"
+
+    if version == "22":
+        # v23: 結び付きにバージョン（マイルストーン ↔ Redmine のバージョン）を足す。種類の CHECK を外し、
+        # milestone_id を足し、一意を (種類, 番号) にする（チケットとバージョンは番号が重なりうる）
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(redmine_links)").fetchall()]
+        if cols and "milestone_id" not in cols:
+            conn.execute(
+                "CREATE TABLE redmine_links_new (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER, "
+                "workflow_task_id INTEGER, milestone_id INTEGER, local_kind TEXT NOT NULL, "
+                "issue_id INTEGER NOT NULL, role TEXT NOT NULL DEFAULT 'primary', "
+                "status TEXT NOT NULL DEFAULT 'active', remote_updated_on TEXT, UNIQUE(local_kind, issue_id))"
+            )
+            conn.execute(
+                "INSERT INTO redmine_links_new(id, job_id, workflow_task_id, local_kind, issue_id, role, status, "
+                "remote_updated_on) SELECT id, job_id, workflow_task_id, local_kind, issue_id, role, status, "
+                "remote_updated_on FROM redmine_links"
+            )
+            conn.execute("DROP TABLE redmine_links")
+            conn.execute("ALTER TABLE redmine_links_new RENAME TO redmine_links")
+        version = "23"
 
     conn.execute(
         "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", (version,)
