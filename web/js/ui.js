@@ -91,7 +91,8 @@ export function MenuBar() {
     { label: menuLabel(tr("名前を付けて保存(&A)...")), shortcut: "Ctrl+Shift+S", run: saveAs, disabled: !isOpen },
     "-",
     { label: menuLabel(tr("Redmine 接続設定(&R)...")), run: showRedmine, disabled: !isOpen },
-    { label: menuLabel(tr("Redmine のチケットを確認(&K)...")), run: showRedmineReview, disabled: !isOpen },
+    { label: menuLabel(tr("Redmine のチケットを確認(&K)...")), run: () => showRedmineReview("issues"), disabled: !isOpen },
+    { label: menuLabel(tr("Redmine へ送信(&U)...")), run: () => showRedmineReview("send"), disabled: !isOpen },
     "-",
     { label: menuLabel(tr("終了(&X)")), run: quit },
   ];

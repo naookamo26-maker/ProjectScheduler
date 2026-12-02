@@ -15,6 +15,9 @@ from redmine_sync.client import RedmineClient, normalize_url, same_server
 from redmine_sync.errors import ErrorCode, RedmineError
 from redmine_sync.probe import (
     DONE,
+    FIELD_PLAN_DAYS,
+    FIELD_PS_KEY,
+    FIELD_SYNC_ORIGIN,
     IN_PROGRESS,
     NOT_STARTED,
     default_mapping,
@@ -22,6 +25,8 @@ from redmine_sync.probe import (
     probe,
     project_from_url,
 )
+from redmine_sync import push as push_plan
+from redmine_sync.dates import end_to_due
 from redmine_sync.secrets import SecretStoreError, get_api_key, set_api_key
 from webapp.api import handler
 from webapp.session import ApiError
@@ -133,8 +138,10 @@ def redmine_test(api, url, api_key, project_identifier):
         raise _redmine_error(e) from e
     teams, milestones = _teams_and_milestones(db)
     config = db.get_redmine_config()
-    mapping = default_mapping(result.statuses, result.categories, result.versions, teams, milestones,
-                              (config or {}).get("mapping") if config and config["base_url"] == result.url else None)
+    current = (config or {}).get("mapping") if config and config["base_url"] == result.url else None
+    mapping = default_mapping(result.statuses, result.categories, result.versions, teams, milestones, current)
+    # 連携に使うカスタムフィールドの id（定義は管理者しか読めないので、管理者が接続テストしたときに覚える）
+    mapping["custom_fields"] = result.custom_fields or dict((current or {}).get("custom_fields") or {})
     return {
         "url": result.url, "project_identifier": project_identifier, "user": result.user,
         "project": result.project, "usable": result.usable,
@@ -264,3 +271,240 @@ def redmine_preview(api):
                      "versions": sorted(unmapped_versions)},
         "issues": rows,
     }
+
+
+# -- 送信（段階3。docs/redmine_integration_design.md §4・§5-4・§7） -----------------------------------
+#
+# 「送信の確認」: redmine_push_plan で、確定した日程と Redmine のチケット・基準値を比べて計画を作り、
+# 画面に見せる。利用者が選んだものを redmine_push で送る。計画はセッションに覚えておき、送るときは
+# その計画のとおりに送る（送る直前に、チケットが計画の後で更新されていないかを読み直して確かめる）。
+
+_PLAN_ATTR = "_redmine_push_plan"
+
+
+def _ps_key(job, task_id=None):
+    """PS キー（チケットのカスタムフィールド「PSキー」に書く、アプリ側の識別子）。"""
+    key = job["stable_key"] or f"JOB_{job['id']:03d}"
+    return key if task_id is None else f"{key}:T_{task_id}"
+
+
+def _app_items(db, mapping):
+    """送るもの（確定したタスクと、それを持つジョブ）。ジョブを先、そのタスクを後に並べる。"""
+    teams_map = mapping.get("teams") or {}
+    ms_map = mapping.get("milestones") or {}
+    jobs = {j["id"]: j for j in db.list_jobs()}
+    rows_by_job = {}
+    for r in db.list_confirmed_schedule():
+        if r["job_id"] in jobs:
+            rows_by_job.setdefault(r["job_id"], []).append(r)
+    items = []
+    for job_id in sorted(rows_by_job):
+        job = jobs[job_id]
+        tasks = {t["workflow_task_id"]: t for t in db.list_job_tasks_with_overrides(job_id)}
+        rows = [r for r in rows_by_job[job_id]
+                if r["workflow_task_id"] in tasks and tasks[r["workflow_task_id"]]["is_active"] in (None, 1, True)]
+        if not rows:
+            continue
+        order = {tid: i for i, tid in enumerate(tasks)}
+        rows.sort(key=lambda r: order.get(r["workflow_task_id"], 0))
+        job_key = _ps_key(job)
+        items.append({"kind": "job", "job_id": job_id, "task_id": None, "ps_key": job_key, "values": {
+            "subject": job["name"], "start_date": min(r["start_date"] for r in rows),
+            "due_date": end_to_due(max(r["end_date"] for r in rows)),
+            "fixed_version_id": ms_map.get(str(job["default_milestone_id"])),
+        }})
+        for r in rows:
+            t = tasks[r["workflow_task_id"]]
+            ms = db.effective_milestone(job_id, r["workflow_task_id"])
+            items.append({"kind": "task", "job_id": job_id, "task_id": r["workflow_task_id"],
+                          "ps_key": _ps_key(job, r["workflow_task_id"]), "parent_key": job_key, "values": {
+                              "subject": f"{job['name']} / {t['task_name']}", "start_date": r["start_date"],
+                              "due_date": end_to_due(r["end_date"]),
+                              "category_id": teams_map.get(str(r["team_id"])),
+                              "fixed_version_id": ms_map.get(str(ms["milestone_id"])) if ms else None,
+                              "plan_days": r["days"],
+                          }})
+    return items
+
+
+def _links_by_ps_key(db, items):
+    """今の結び付きを、送るもの（PS キー）に対応づける。"""
+    key_of = {(i["kind"], i["job_id"], i["task_id"]): i["ps_key"] for i in items}
+    result = {}
+    for link in db.list_redmine_links():
+        if link["status"] != "active" or link["role"] != "primary":
+            continue
+        key = key_of.get((link["local_kind"], link["job_id"], link["workflow_task_id"]))
+        if key is not None:
+            result[key] = {"link_id": link["id"], "issue_id": link["issue_id"]}
+    return result
+
+
+def _push_context(api):
+    db = _db(api)
+    config = db.get_redmine_config()
+    if config is None:
+        raise ApiError(tr("先に接続設定を保存してください。"), code="not_configured")
+    if not db.has_confirmation():
+        raise ApiError(tr("計画を確定してから送信してください（Redmine には確定した日程だけを送ります）。"),
+                       code="not_confirmed")
+    fields = (config.get("mapping") or {}).get("custom_fields") or {}
+    missing = [n for n in (FIELD_PLAN_DAYS, FIELD_PS_KEY, FIELD_SYNC_ORIGIN) if n not in fields]
+    if missing:
+        raise ApiError(tr("連携に使うカスタムフィールドがありません: {names}。Redmine の管理者が作り、管理者のAPIアクセスキーで接続テストをしてから保存し直してください。",
+                          names=", ".join(missing)), code="custom_fields")
+    key = _stored_key(config["base_url"])
+    if not key:
+        raise ApiError(tr("APIアクセスキーを入力してください。"), code="key_required")
+    return db, config, fields, key
+
+
+def _item_json(item, names):
+    return {
+        "key": item.key, "kind": item.kind, "action": item.action, "issue_id": item.issue_id,
+        "subject": item.subject, "job": names.get(item.job_id), "sendable": item.sendable,
+        "push": item.push_fields,
+        "changes": [{"field": c.field, "action": c.action.value, "app": c.app, "redmine": c.redmine}
+                    for c in item.changes if c.action.value in ("push", "propose", "ask")],
+    }
+
+
+@handler("redmine_push_plan")
+def redmine_push_plan(api):
+    """送信の計画（Redmine へは書き込まない）。"""
+    db, config, fields, key = _push_context(api)
+    items = _app_items(db, config.get("mapping") or {})
+    client = RedmineClient(config["base_url"], key)
+    try:
+        project = client.project(config["project_id"] or config["project_identifier"])
+        project_id = project["id"]
+        issues = {i["id"]: i for i in client.issues(project_id)}
+        versions = client.versions(project_id)
+    except RedmineError as e:
+        raise _redmine_error(e) from e
+    finally:
+        client.close()
+    plan = push_plan.plan(
+        items, _links_by_ps_key(db, items), issues, db.redmine_sync_base(),
+        plan_days_field=fields[FIELD_PLAN_DAYS], ps_key_field=fields[FIELD_PS_KEY],
+        origin_field=fields[FIELD_SYNC_ORIGIN], origin=config["sync_origin_id"])
+    setattr(api.session, _PLAN_ATTR, {"plan": plan, "project_id": project_id, "db": id(db)})
+    names = {j["id"]: j["name"] for j in db.list_jobs()}
+    counts = {}
+    for item in plan:
+        counts[item.action] = counts.get(item.action, 0) + 1
+    return {
+        "base_url": config["base_url"], "counts": counts,
+        "remote_changed": sum(1 for i in plan if i.remote_changed),
+        "conflicts": sum(1 for i in plan if i.conflicts),
+        "items": [_item_json(i, names) for i in plan],
+        # カテゴリ・バージョンは id で比べるので、画面で名前を見せるための表
+        "names": {"category_id": {str(c["id"]): c["name"] for c in project.get("issue_categories", [])},
+                  "fixed_version_id": {str(v["id"]): v["name"] for v in versions}},
+    }
+
+
+def _to_redmine(fields, cf_ids, *, project_id=None, parent_id=None, ps_key=None, origin=None):
+    """送る項目を Redmine の issue の形にする（計画日数・PS キー・同期元 ID はカスタムフィールド。
+    値の無い項目は空文字で送る＝Redmine で空にする）。"""
+    data = {}
+    custom = []
+    for f, v in fields.items():
+        if f == "plan_days":
+            custom.append({"id": cf_ids[FIELD_PLAN_DAYS], "value": "" if v is None else str(v)})
+        else:
+            data[f] = "" if v is None else v
+    if ps_key is not None:
+        custom.append({"id": cf_ids[FIELD_PS_KEY], "value": ps_key})
+    if origin is not None:
+        custom.append({"id": cf_ids[FIELD_SYNC_ORIGIN], "value": origin})
+    if custom:
+        data["custom_fields"] = custom
+    if project_id is not None:
+        data["project_id"] = project_id
+    if parent_id is not None:
+        data["parent_issue_id"] = parent_id
+    return data
+
+
+@handler("redmine_push")
+def redmine_push(api, keys):
+    """選んだもの（PS キーの一覧）を、直前の計画のとおりに送る。送った後はファイルを保存する
+    （結び付きを失わないため）。Undo では取り消せない（Redmine への書き込みのため）。
+
+    Returns: {"results": [{"key", "ok", "issue_id", "error"}], "saved": bool}"""
+    db, config, fields, key = _push_context(api)
+    stored = getattr(api.session, _PLAN_ATTR, None)
+    if stored is None or stored["db"] != id(db):
+        raise ApiError(tr("先に送信の内容を確認してください。"), code="no_plan")
+    setattr(api.session, _PLAN_ATTR, None)  # 同じ計画で二度送らない
+    plan, project_id = stored["plan"], stored["project_id"]
+    wanted = set(keys)
+    origin = config["sync_origin_id"]
+    issue_of = {k: v["issue_id"] for k, v in _links_by_ps_key(db, _app_items(db, config.get("mapping") or {})).items()}
+    results = []
+    client = RedmineClient(config["base_url"], key)
+    now = _now()
+    try:
+        for item in plan:
+            if item.key not in wanted or not item.sendable:
+                continue
+            try:
+                issue_id = _send_one(client, db, item, fields, project_id, origin, issue_of, now)
+                issue_of[item.key] = issue_id
+                results.append({"key": item.key, "ok": True, "issue_id": issue_id, "error": None})
+            except _Skip as e:
+                results.append({"key": item.key, "ok": False, "issue_id": item.issue_id, "error": str(e)})
+            except RedmineError as e:
+                results.append({"key": item.key, "ok": False, "issue_id": item.issue_id,
+                                "error": str(_redmine_error(e)) + (f" ({e.detail})" if e.detail else "")})
+                if e.code in (ErrorCode.UNAUTHORIZED, ErrorCode.CONNECTION_FAILED, ErrorCode.TIMEOUT,
+                              ErrorCode.SSL_ERROR, ErrorCode.PROXY_ERROR):
+                    break  # 続けても同じように失敗する
+    finally:
+        client.close()
+    saved = False
+    if any(r["ok"] for r in results):
+        saved = bool(api.session.save().get("saved"))
+    return {"results": results, "saved": saved, "state": api.app_state()}
+
+
+class _Skip(Exception):
+    """送らずに飛ばした理由（画面に出す）。"""
+
+
+def _now():
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _send_one(client, db, item, fields, project_id, origin, issue_of, now):
+    plan_days = fields[FIELD_PLAN_DAYS]
+    if item.action == push_plan.CREATE:
+        parent_id = None
+        if item.kind == "task":
+            parent_id = issue_of.get(item.parent_key)
+            if parent_id is None:
+                raise _Skip(tr("親（ジョブ）のチケットがありません。ジョブも選んで送ってください。"))
+        created = client.create_issue(_to_redmine(item.push_fields, fields, project_id=project_id,
+                                                  parent_id=parent_id, ps_key=item.ps_key, origin=origin))
+        issue = client.issue(created["id"], include=None)
+    else:
+        # 送る直前に読み直し、計画の後で Redmine で更新されていたら送らない（REST API には楽観的ロックが無い）
+        current = client.issue(item.issue_id, include=None)
+        if current.get("updated_on") != item.remote_updated_on:
+            raise _Skip(tr("確認した後に Redmine で更新されました。もう一度確認してから送ってください。"))
+        if push_plan.custom_value(current, fields[FIELD_SYNC_ORIGIN]) not in (None, "", origin):
+            raise _Skip(tr("別のファイルから作られたチケットなので送りません。"))
+        data = item.push_fields
+        # 結び付け直すチケットに同期元 ID が無ければ、このファイルのものとして書く
+        needs_origin = (item.action == push_plan.RELINK
+                        and not push_plan.custom_value(current, fields[FIELD_SYNC_ORIGIN]))
+        if data or needs_origin:
+            client.update_issue(item.issue_id, _to_redmine(data, fields, origin=origin if needs_origin else None))
+        issue = client.issue(item.issue_id, include=None)
+    db.record_redmine_link(
+        item.kind, item.job_id, item.task_id, issue["id"], issue.get("updated_on"),
+        push_plan.base_after_push(item, issue, plan_days), now)
+    return issue["id"]

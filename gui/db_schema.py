@@ -20,7 +20,7 @@ import re
 
 from i18n import tr
 
-SCHEMA_VERSION = "21"
+SCHEMA_VERSION = "22"
 
 
 class SchemaError(Exception):
@@ -306,6 +306,30 @@ CREATE TABLE redmine_config (
     project_id INTEGER,
     sync_origin_id TEXT NOT NULL,
     mapping_json TEXT NOT NULL DEFAULT '{}'
+);
+
+-- Redmine のチケットとの結び付き（v22。§7・§10）と、項目ごとの同期の基準値（§5-1 の B）。
+-- どちらも Undo・「変更を破棄」の対象外（ProjectDatabase._UNDO_EXCLUDED_TABLES。送信は Redmine への
+-- 書き込みで取り消せないので、基準値まで戻すと次の同期で「Redmine で変わった」と誤って判定する。§5-3）。
+-- そのため外部キーを持たない（Undo でジョブが消えても行は残り、やり直しで同じ id が戻れば結び付き直る）。
+-- local_kind='job' なら workflow_task_id は NULL。role: 'primary'（アプリが作った）| 'split'（分割）。
+-- status: 'active' | 'missing'（Redmine で見つからない）| 'detached'（アプリ側が消えた）。
+CREATE TABLE redmine_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER,
+    workflow_task_id INTEGER,
+    local_kind TEXT NOT NULL CHECK (local_kind IN ('job', 'task')),
+    issue_id INTEGER NOT NULL UNIQUE,
+    role TEXT NOT NULL DEFAULT 'primary',
+    status TEXT NOT NULL DEFAULT 'active',
+    remote_updated_on TEXT
+);
+CREATE TABLE redmine_sync_base (
+    link_id INTEGER NOT NULL,
+    field TEXT NOT NULL,
+    value TEXT,
+    synced_at TEXT NOT NULL,
+    PRIMARY KEY (link_id, field)
 );
 """
 
@@ -836,6 +860,27 @@ def migrate(conn):
             "mapping_json TEXT NOT NULL DEFAULT '{}')"
         )
         version = "21"
+
+    if version == "21":
+        # v22: Redmine のチケットとの結び付きと同期の基準値（空で始まる）
+        conn.execute("""CREATE TABLE IF NOT EXISTS redmine_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER,
+    workflow_task_id INTEGER,
+    local_kind TEXT NOT NULL CHECK (local_kind IN ('job', 'task')),
+    issue_id INTEGER NOT NULL UNIQUE,
+    role TEXT NOT NULL DEFAULT 'primary',
+    status TEXT NOT NULL DEFAULT 'active',
+    remote_updated_on TEXT
+)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS redmine_sync_base (
+    link_id INTEGER NOT NULL,
+    field TEXT NOT NULL,
+    value TEXT,
+    synced_at TEXT NOT NULL,
+    PRIMARY KEY (link_id, field)
+)""")
+        version = "22"
 
     conn.execute(
         "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", (version,)

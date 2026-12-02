@@ -341,12 +341,47 @@ class ProjectDatabase:
         """メモリ上のDB全体をバイト列として取り出す（Undo用スナップショット）。"""
         return self._conn.serialize()
 
+    # Undo・「変更を破棄」で戻さない表（Redmine との結び付きと同期の基準値。gui/db_schema.py の
+    # redmine_links の注記、docs/redmine_integration_design.md §5-3）。DB を丸ごと置き換えるときに、
+    # 今の内容を取っておいて入れ直す
+    _UNDO_EXCLUDED_TABLES = ("redmine_links", "redmine_sync_base")
+    # 「変更を破棄」では、計画の入力でない Redmine の接続設定も今のまま残す（確定した後に接続設定を
+    # 保存したとき、破棄で設定まで消えないように。Undo では従来どおり戻る）
+    _DISCARD_EXCLUDED_TABLES = _UNDO_EXCLUDED_TABLES + ("redmine_config",)
+
+    def _capture_undo_excluded(self, tables=None):
+        data = {}
+        for table in tables or self._UNDO_EXCLUDED_TABLES:
+            exists = self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+            ).fetchone()
+            if exists:
+                data[table] = [dict(r) for r in self._conn.execute(f"SELECT * FROM {table}").fetchall()]
+        return data
+
+    def _restore_undo_excluded(self, data):
+        """取っておいた内容を入れ直す。中身が同じなら何もしない（書き込むと、中身が同じでも DB の
+        バイト列が変わり、「差し引きゼロの変更は Undo に積まない」判定が崩れるため）。"""
+        if data == self._capture_undo_excluded(tuple(data)):
+            return
+        for table, rows in data.items():
+            self._conn.execute(f"DELETE FROM {table}")
+            for row in rows:
+                cols = list(row)
+                self._conn.execute(
+                    f"INSERT INTO {table}({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+                    [row[c] for c in cols],
+                )
+        self._conn.commit()
+
     def restore_state(self, blob):
         """serialize_state() が返したバイト列で、メモリ上のDB内容を丸ごと置き換える
         （Undo/Redoの実行時にのみ呼ぶ）。通常の変更系メソッドと同様、未保存フラグを
-        立て、変更通知フックを呼ぶ。"""
+        立て、変更通知フックを呼ぶ。Redmine との結び付き・同期の基準値は今のまま残す。"""
+        kept = self._capture_undo_excluded()
         self._conn.deserialize(blob)
         self._conn.execute("PRAGMA foreign_keys = ON")
+        self._restore_undo_excluded(kept)
         self._dirty = True
         self._revision += 1
         self._notify_change()
@@ -1280,6 +1315,52 @@ class ProjectDatabase:
         self._conn.execute("DELETE FROM redmine_config")
         self._commit()
 
+    # -- Redmine との結び付きと同期の基準値（Undo の対象外。§5-3） ------------------------------
+
+    def _commit_outside_undo(self):
+        """Undo に記録しない書き込みの確定（Redmine との結び付き・基準値だけに使う）。
+        ファイルには保存するものなので、未保存の印は付ける。"""
+        self._conn.commit()
+        self._dirty = True
+        self._notify_change()
+
+    def list_redmine_links(self):
+        return [dict(r) for r in self._conn.execute("SELECT * FROM redmine_links ORDER BY id").fetchall()]
+
+    def redmine_sync_base(self):
+        """{link_id: {field: value}}"""
+        result = {}
+        for r in self._conn.execute("SELECT link_id, field, value FROM redmine_sync_base").fetchall():
+            result.setdefault(r["link_id"], {})[r["field"]] = r["value"]
+        return result
+
+    def record_redmine_link(self, local_kind, job_id, workflow_task_id, issue_id, remote_updated_on,
+                            base_values, synced_at, role="primary"):
+        """チケットとの結び付きを記録し（無ければ作る）、項目の基準値を置き換える。
+        Redmine へ送った・Redmine から読んで一致を確かめた直後に呼ぶ。戻り値は結び付きの id。"""
+        row = self._conn.execute("SELECT id FROM redmine_links WHERE issue_id = ?", (issue_id,)).fetchone()
+        if row is None:
+            cur = self._conn.execute(
+                "INSERT INTO redmine_links(job_id, workflow_task_id, local_kind, issue_id, role, status, "
+                "remote_updated_on) VALUES (?, ?, ?, ?, ?, 'active', ?)",
+                (job_id, workflow_task_id, local_kind, issue_id, role, remote_updated_on),
+            )
+            link_id = cur.lastrowid
+        else:
+            link_id = row["id"]
+            self._conn.execute(
+                "UPDATE redmine_links SET job_id = ?, workflow_task_id = ?, local_kind = ?, role = ?, "
+                "status = 'active', remote_updated_on = ? WHERE id = ?",
+                (job_id, workflow_task_id, local_kind, role, remote_updated_on, link_id),
+            )
+        for field, value in base_values.items():
+            self._conn.execute(
+                "INSERT OR REPLACE INTO redmine_sync_base(link_id, field, value, synced_at) VALUES (?, ?, ?, ?)",
+                (link_id, field, None if value is None else str(value), synced_at),
+            )
+        self._commit_outside_undo()
+        return link_id
+
     def count_job_local_tasks(self):
         """{job_id: 固有タスクの数}（ジョブ一覧の「タスク」列のため）。"""
         return {
@@ -2145,11 +2226,13 @@ class ProjectDatabase:
             raise ProjectDatabaseError(tr("破棄して戻す先（最後に確定した時点の状態）がありません"))
         snapshot = row["snapshot"]
         kept = None if restore_statuses else self._statuses_and_facts(self._conn)
+        kept_links = self._capture_undo_excluded(self._DISCARD_EXCLUDED_TABLES)
         before = self._conn.serialize()
         self._conn.deserialize(zlib.decompress(snapshot))
         self._conn.execute("PRAGMA foreign_keys = ON")
         try:
             _upgrade_snapshot_schema(self._conn)
+            self._restore_undo_excluded(kept_links)
             self._restore_kept_changes_after_discard(snapshot)
             if kept is not None:
                 self._reapply_statuses_and_facts(*kept)

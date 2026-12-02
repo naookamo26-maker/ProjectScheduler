@@ -1030,6 +1030,20 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .rm-toolbar .hint { font-size: 12px; color: var(--text-muted); }
 .rm-toolbar .rm-search { width: 14em; }
 .redmine-review .rm-issues { flex: 1; min-height: 0; max-height: none; }
+.redmine-review .rm-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.rm-views { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
+.rm-view { border: 0; background: transparent; color: var(--text-muted); padding: 6px 12px; cursor: pointer;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; font: inherit; }
+.rm-view.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+.rm-confirm { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius-sm);
+  border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); font-size: 13px; }
+.rm-confirm-buttons { display: flex; gap: 8px; flex: none; margin-left: auto; }
+.rm-send-table td.changes { white-space: normal; min-width: 22em; }
+.rm-send-table tr.kind-job td.subject { font-weight: 600; }
+.rm-send-table td.act-create, .chip-s.act-create, .rm-send-table td.act-update, .chip-s.act-update { color: var(--accent); }
+.rm-send-table td.act-missing, .rm-send-table td.act-foreign, .chg-ask, .chg-propose { color: var(--warn); }
+.rm-send-table td.res-ok { color: var(--ok); }
+.rm-send-table td.res-ng { color: var(--danger); white-space: normal; }
 .redmine-review .hint { font-size: 12px; margin: 2px 0; color: var(--text-muted); }
 .dialog .body.redmine-dialog { flex: 1; min-height: 0; white-space: normal; }
 /* 接続設定は中身の高さに合わせる（.wide の高さの固定を外す） */
@@ -1063,6 +1077,7 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .chip-s.st-done, .rm-issues td.st-done { color: var(--ok); }
 .chip-s.st-in_progress, .rm-issues td.st-in_progress { color: var(--accent); }
 .chip-s.warn, .rm-issues td.warn, .rm-unmapped { color: var(--warn); }
+.chip-s.warn { margin-top: 0; }  /* 共通の .warn の余白を打ち消す */
 .rm-unmapped { margin: 4px 0; padding-left: 18px; font-size: 12.5px; }
 .rm-issues { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .rm-issues table.grid { width: 100%; font-size: 12.5px; }

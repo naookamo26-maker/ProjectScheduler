@@ -88,8 +88,8 @@ function matches(i, filter) {
   return !q || i.subject.toLowerCase().includes(q) || String(i.id) === q.replace(/^#/, "");
 }
 
-// 窓いっぱいの、チケットの確認の画面
-function RedmineReview({ close }) {
+// チケットの一覧（読み取りだけ）
+function IssuesView() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -106,7 +106,7 @@ function RedmineReview({ close }) {
   const rows = data ? data.issues.filter((i) => matches(i, filter)) : [];
   const c = data && data.counts;
   const u = data && data.unmapped;
-  return html`<div class="body redmine-review">
+  return html`<div class="rm-pane">
       <div class="rm-toolbar">
         <button class="btn rm-reload" disabled=${loading} onClick=${load}>
           ${loading ? html`<i class="spinner"></i> ${tr("取得しています…")}` : tr("取得し直す")}</button>
@@ -155,8 +155,122 @@ function RedmineReview({ close }) {
         </tr>`)}
         ${rows.length === 0 && html`<tr class="empty-row"><td colspan="10">${tr("条件に合うチケットはありません")}</td></tr>`}
         </tbody></table></div>`}
+    </div>`;
+}
+
+function FIELD_LABELS() {
+  return { subject: tr("題名"), start_date: tr("開始日"), due_date: tr("期日"), category_id: tr("カテゴリ"),
+    fixed_version_id: tr("バージョン"), plan_days: tr("計画日数") };
+}
+function ACTION_LABELS() {
+  return { create: tr("作成"), update: tr("更新"), relink: tr("結び付け直し"), unchanged: tr("変更なし"),
+    missing: tr("見つからない"), foreign: tr("別のファイルのチケット") };
+}
+
+// 送信の確認（段階3）。確定した日程と Redmine のチケットを比べ、選んだものを送る
+function SendView() {
+  const [plan, setPlan] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [picked, setPicked] = useState(new Set());
+  const [onlyNotable, setOnlyNotable] = useState(true);
+  const [confirming, setConfirming] = useState(false);
+  const [results, setResults] = useState(null);   // {key: {ok, error, issue_id}}
+  const [summary, setSummary] = useState(null);
+  const labels = FIELD_LABELS();
+  const actions = ACTION_LABELS();
+  const load = async () => {
+    setLoading(true); setError(null); setResults(null); setSummary(null); setConfirming(false);
+    try {
+      const p = await call("redmine_push_plan");
+      setPlan(p);
+      setPicked(new Set(p.items.filter((i) => i.sendable).map((i) => i.key)));
+    } catch (e) { setPlan(null); setError(e.message); }
+    setLoading(false);
+  };
+  useEffect(() => { load(); }, []);
+  const show = (field, v) => {
+    if (v == null || v === "") return "—";
+    const names = plan.names[field];
+    return names ? (names[String(v)] || `#${v}`) : String(v);
+  };
+  const send = async () => {
+    setConfirming(false); setLoading(true);
+    try {
+      const r = await call("redmine_push", [[...picked]]);
+      setResults(Object.fromEntries(r.results.map((x) => [x.key, x])));
+      const ok = r.results.filter((x) => x.ok).length;
+      setSummary({ ok, ng: r.results.length - ok, saved: r.saved });
+      setPicked(new Set());
+    } catch (e) { setError(e.message); }
+    setLoading(false);
+  };
+  const notable = (i) => i.sendable || i.changes.length > 0 || i.action === "missing" || i.action === "foreign";
+  const rows = plan ? plan.items.filter((i) => !onlyNotable || notable(i) || (results && results[i.key])) : [];
+  const flip = (key) => { const n = new Set(picked); if (n.has(key)) n.delete(key); else n.add(key); setPicked(n); };
+  const counts = plan ? plan.counts : {};
+  return html`<div class="rm-pane">
+      <div class="rm-toolbar">
+        <button class="btn rm-plan" disabled=${loading} onClick=${load}>
+          ${loading ? html`<i class="spinner"></i> ${tr("確認しています…")}` : tr("確認し直す")}</button>
+        <span class="hint">${tr("確定した日程だけを送ります。Redmine で変えられた項目は上書きしません。")}</span>
+        <span class="grow"></span>
+        <label><input type="checkbox" class="rm-only-notable" checked=${onlyNotable} onChange=${(e) => setOnlyNotable(e.target.checked)} />
+          ${tr("送るもの・注意のあるものだけ表示")}</label>
+        <button class="btn primary rm-send" disabled=${loading || picked.size === 0} onClick=${() => setConfirming(true)}>
+          ${tr("選んだ {n}件を送信", { n: picked.size })}</button>
+      </div>
+      ${confirming && html`<div class="rm-confirm" role="alertdialog">
+        <div>${tr("Redmine に {n}件を書き込みます。Redmine への書き込みは取り消せません（Undo でも戻りません）。担当者に通知メールが送られることがあります。送信の後、このファイルを保存します。", { n: picked.size })}</div>
+        <div class="rm-confirm-buttons"><button class="btn" onClick=${() => setConfirming(false)}>${tr("キャンセル")}</button>
+          <button class="btn primary rm-send-ok" onClick=${send}>${tr("送信する")}</button></div></div>`}
+      ${error && html`<div class="rm-result error"><div><div>${tr("確認できませんでした。")}</div><div class="detail">${error}</div></div></div>`}
+      ${summary && html`<div class=${"rm-result " + (summary.ng ? "error" : "ok")}><div>
+        ${tr("送信しました: 成功 {ok}件・失敗 {ng}件。", { ok: summary.ok, ng: summary.ng })}
+        ${summary.saved ? " " + tr("ファイルを保存しました。") : ""}</div></div>`}
+      ${plan && html`<div class="rm-summary">
+        ${Object.entries(actions).map(([k, label]) => (counts[k] ? html`<span class=${"chip-s act-" + k} key=${k}>${label} ${counts[k]}</span>` : ""))}
+        ${plan.remote_changed > 0 && html`<span class="chip-s warn">${tr("Redmine で変更あり {n}", { n: plan.remote_changed })}</span>`}
+        ${plan.conflicts > 0 && html`<span class="chip-s warn">${tr("衝突 {n}", { n: plan.conflicts })}</span>`}
+      </div>`}
+      ${plan && html`<div class="table-scroll rm-issues rm-send-table"><table class="grid">
+        <thead><tr><th></th><th>${tr("扱い")}</th><th>#</th><th>${tr("題名")}</th><th>${tr("内容")}</th><th>${tr("結果")}</th></tr></thead>
+        <tbody>${rows.map((i) => {
+          const res = results && results[i.key];
+          return html`<tr key=${i.key} class=${"kind-" + i.kind}>
+          <td><input type="checkbox" disabled=${!i.sendable || !!res} checked=${picked.has(i.key)} onChange=${() => flip(i.key)} /></td>
+          <td class=${"act act-" + i.action}>${actions[i.action]}</td>
+          <td class="num">${(res && res.issue_id) || i.issue_id || "—"}</td>
+          <td class="subject" style=${{ paddingLeft: i.kind === "task" ? "22px" : "6px" }}>${i.subject}</td>
+          <td class="changes">${i.action === "create" ? tr("新しく作ります")
+            : html`${i.changes.map((c) => html`<div key=${c.field} class=${"chg-" + c.action}>
+                ${c.action === "push" ? tr("{field}: {old} → {new}", { field: labels[c.field], old: show(c.field, c.redmine), new: show(c.field, c.app) })
+                  : c.action === "propose" ? tr("{field}: Redmine で変更あり（{remote}。アプリは {app}）。送りません", { field: labels[c.field], remote: show(c.field, c.redmine), app: show(c.field, c.app) })
+                  : tr("{field}: 両方で変更（Redmine {remote}・アプリ {app}）。送りません", { field: labels[c.field], remote: show(c.field, c.redmine), app: show(c.field, c.app) })}</div>`)}
+              ${i.action === "relink" ? html`<div>${tr("同じ PSキーのチケットに結び付け直します")}</div>` : ""}
+              ${i.action === "missing" ? html`<div class="chg-ask">${tr("結び付いたチケットが Redmine で見つかりません")}</div>` : ""}
+              ${i.action === "foreign" ? html`<div class="chg-ask">${tr("別のファイルから作られたチケットなので送りません")}</div>` : ""}`}</td>
+          <td class=${res ? (res.ok ? "res-ok" : "res-ng") : ""}>${res ? (res.ok ? tr("送信済み") : res.error) : ""}</td>
+        </tr>`;
+        })}
+        ${rows.length === 0 && html`<tr class="empty-row"><td colspan="6">${tr("送るものはありません")}</td></tr>`}
+        </tbody></table></div>`}
+    </div>`;
+}
+
+// 窓いっぱいの、Redmine のチケットの確認の画面（一覧と送信を切り替える）
+function RedmineReview({ options, close }) {
+  const [view, setView] = useState(options.view || "issues");
+  return html`<div class="body redmine-review">
+      <div class="rm-views" role="tablist">
+        <button role="tab" class=${"rm-view" + (view === "issues" ? " active" : "")} aria-selected=${view === "issues"}
+          onClick=${() => setView("issues")}>${tr("チケットの一覧")}</button>
+        <button role="tab" class=${"rm-view rm-view-send" + (view === "send" ? " active" : "")} aria-selected=${view === "send"}
+          onClick=${() => setView("send")}>${tr("送信の確認")}</button>
+      </div>
+      ${view === "issues" ? html`<${IssuesView} />` : html`<${SendView} />`}
     </div>
-    <div class="buttons"><button class="btn primary" onClick=${() => close(null)}>${tr("閉じる")}</button></div>`;
+    <div class="buttons"><button class="btn rm-close" onClick=${() => close(null)}>${tr("閉じる")}</button></div>`;
 }
 
 export function RedmineDialog({ options, close }) {
@@ -241,6 +355,6 @@ export async function showRedmine() {
   if (choice === "review") await showRedmineReview();
 }
 
-export async function showRedmineReview() {
-  await showDialog({ title: tr("Redmine のチケットの確認"), component: RedmineReview, options: {}, full: true });
+export async function showRedmineReview(view = "issues") {
+  await showDialog({ title: tr("Redmine のチケットの確認"), component: RedmineReview, options: { view }, full: true });
 }

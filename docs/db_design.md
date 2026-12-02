@@ -37,6 +37,7 @@ PySide6（Qt）に一切依存しないため、GUIを起動せずに単体で�
 | `job_external_dependencies` | ジョブをまたぐタスク依存（External_Dependencies相当）。`source_link_id`で`job_dependency_links`からの自動生成分か手動追加分かを区別する。`is_active`で（自動生成分も含め）削除せず一時的に無効化できる |
 | `confirmed_schedule` | 合意した日程（v17、`docs/roadmap.md` §8-2）。確定したときの計算結果をタスクごとに持つ（開始・終了（exclusive）・日数・チーム・確定時の入力の指紋）。確定していないファイルでは空（v18 までは進行中・完了のタスクの実績もここに書いていた。v19 で `task_facts` へ移した） |
 | `redmine_config` | Redmine 連携の接続設定（v21、`docs/redmine_integration_design.md` §9）。1行だけ。URL・プロジェクトの識別子と id・同期元 ID（ファイルごとの UUID。初めて保存したときに決めて変えない）・対応づけ（`mapping_json`: Redmine のステータス → 状態、チーム → カテゴリ、マイルストーン → バージョン）。編集は Undo で戻せる。**API キーは持たない**（利用者ごとに OS の資格情報へ keyring で置く。`redmine_sync/secrets.py`） |
+| `redmine_links` / `redmine_sync_base` | Redmine のチケットとの結び付き（ジョブ・タスク ↔ チケット番号。1:N 可）と、項目ごとの同期の基準値（v22、`docs/redmine_integration_design.md` §5・§7・§10）。**Undo・「変更を破棄」の対象外**（`ProjectDatabase._UNDO_EXCLUDED_TABLES`。DB を丸ごと戻すときに今の内容を入れ直す）。送信は取り消せないので、基準値まで戻すと次の同期で誤って「Redmine で変わった」と判定するため。外部キーは持たない（Undo でジョブが消えても行は残り、やり直しで同じ id が戻れば結び付き直る）。「変更を破棄」では `redmine_config` も今のまま残す |
 | `task_facts` | 実績（v19）。進行中・完了にしたタスクの実際の日程（開始・終了（exclusive）・日数・チーム）。状態を進行中・完了にしたときに、そのときの日程を記録し、未着手に戻すと消す。確定とは別に持つので、確定していない計画・確定後に足したタスクでも記録でき、「変更を破棄」で計画だけを戻せる。進行中のタスクは開始日だけを使い（終了は今の日数から計算）、完了のタスクは開始日〜終了日をそのまま使う（休業日でも動かさない）。詳細は `docs/architecture.md`「計画の確定と変更案」 |
 | `draft_base` | 変更案に入った時点のDB全体（zlib圧縮）。変更案の破棄に使う（v17、§8-8）。1行だけ |
 | `draft_moves` | 変更案の中でガントからドラッグした開始日（v17、§8-8）。確定したら確定行へ書き込んで消す |

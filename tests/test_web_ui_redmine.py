@@ -89,7 +89,7 @@ def test_connect_map_save_and_preview(app, page, fake, opened):
     assert page.locator(".rm-issues tbody tr").count() == 2
     page.fill(".rm-search", "実装")
     assert page.locator(".rm-issues tbody tr").count() == 1
-    page.click(".dialog .buttons .btn.primary")
+    page.click(".dialog .buttons .rm-close")
     page.wait_for_selector(".dialog", state="detached")
 
     # ファイルメニューから直接開ける
@@ -113,3 +113,41 @@ def test_review_without_settings_explains_what_to_do(page, opened):
     menu(page, "ファイル", "Redmine のチケットを確認")
     page.wait_for_selector(".redmine-review .rm-result.error")
     assert "先に接続設定を保存してください" in page.inner_text(".redmine-review .rm-result")
+
+
+def test_send_creates_issues_after_confirmation(app, page, fake, opened):
+    """確定した計画を送る: 送信の確認で作成の一覧を見て、確認の帯で「送信する」を押すと作られる。"""
+    import contextlib
+    import io
+    from unittest.mock import patch
+
+    from gui.gantt_generator import build_frames, compute_schedule_from_frames
+    from gui.plan_actions import confirm_all
+
+    fake.custom_fields = [{"id": 101, "name": "計画日数"}, {"id": 102, "name": "PSキー"}, {"id": 103, "name": "同期元ID"}]
+
+    def prepare(db):
+        team = db.list_teams()[0]["id"]
+        wf = db.add_workflow("WF")
+        a = db.add_workflow_task(wf, "設計", team, 3)
+        db.add_job("ジョブX", wf, db.list_milestones()[0]["id"], 1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            df = compute_schedule_from_frames(build_frames(db), verbose=False, distribution_ratio=0.7)
+        with patch("gui.plan_actions._now", return_value="2026-10-01T09:00:00"):
+            confirm_all(db, df)
+        return a
+    on_db(app, prepare)
+    r = app.api.call("redmine_test", [fake.base_url, API_KEY, "p1"])["result"]
+    app.api.call("redmine_save", [r["url"], API_KEY, "p1", r["project"]["id"], r["mapping"]])
+    before = len(fake.issues)
+
+    menu(page, "ファイル", "Redmine へ送信")
+    page.wait_for_selector(".rm-send-table tbody tr")
+    assert page.locator(".rm-send-table td.act-create").count() == 2  # ジョブとタスク
+    page.click(".rm-send")
+    page.wait_for_selector(".rm-confirm")
+    assert len(fake.issues) == before  # 確認の帯で押すまでは送らない
+    page.click(".rm-send-ok")
+    page.wait_for_selector(".rm-result.ok:has-text('成功 2件')")
+    assert len(fake.issues) == before + 2
+    assert page.locator(".rm-send-table td.res-ok").count() == 2
