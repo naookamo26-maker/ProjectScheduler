@@ -488,7 +488,7 @@
  "所要日数は 1〜9999 の整数で入力してください。": "Nhập thời lượng là số nguyên từ 1 đến 9999.",
  "手動": "Thủ công",
  "押し出された件数": "Số bị đẩy lùi",
- "押すとそのチームを強調": "Nhấn để làm nổi bật nhóm đó",
+ "乗せると強調・押すと固定": "Di chuột để làm nổi bật · Nhấp để cố định",
  "担当チーム": "Nhóm phụ trách",
  "指定なし": "Không chỉ định",
  "新しいジョブ": "Hạng mục mới",
@@ -694,5 +694,6 @@
  "俯瞰": "Toàn cảnh",
  "表示の密度（俯瞰: 1ジョブ1行で全ジョブを縦に収める）": "Mật độ hiển thị (Toàn cảnh: mỗi hạng mục một dòng, hiển thị vừa tất cả theo chiều dọc)",
  "ダブルクリックで、このジョブを標準の表示で開く": "Nhấp đúp để mở hạng mục này ở chế độ xem tiêu chuẩn",
- "密度": "Mật độ"
+ "密度": "Mật độ",
+ "依存でつながるジョブ: {n}件": "Hạng mục liên kết qua phụ thuộc: {n}"
 }

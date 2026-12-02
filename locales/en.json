@@ -488,7 +488,7 @@
  "所要日数は 1〜9999 の整数で入力してください。": "Enter the duration as an integer from 1 to 9999.",
  "手動": "Manual",
  "押し出された件数": "Pushed out",
- "押すとそのチームを強調": "Click to highlight that team",
+ "乗せると強調・押すと固定": "Hover to highlight · Click to pin",
  "担当チーム": "Team",
  "指定なし": "Not specified",
  "新しいジョブ": "New job",
@@ -694,5 +694,6 @@
  "俯瞰": "Overview",
  "表示の密度（俯瞰: 1ジョブ1行で全ジョブを縦に収める）": "Display density (Overview: one row per job, all jobs fit vertically)",
  "ダブルクリックで、このジョブを標準の表示で開く": "Double-click to open this job in the standard view",
- "密度": "Density"
+ "密度": "Density",
+ "依存でつながるジョブ: {n}件": "Jobs linked by dependencies: {n}"
 }

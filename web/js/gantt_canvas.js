@@ -52,6 +52,7 @@ export function createGantt(host, {
     d0: 0, d1: 0, ppd: 3, rows: [], rowTop: new Float64Array(1), jobRow: null, contentH: 0,
     selection: new Set(), primary: -1, hover: -1, arrows: "selected", focusTeams: new Set(), pan: null,
     drag: null, band: null, highlight: new Set(), modDown: false, density: "normal",
+    hoverJob: -1, previewTeam: -1, // 俯瞰でマウスが乗っているジョブ・右の欄でマウスが乗っているチーム（その間だけ強調する）
     label: { name: true, days: true, slack: false, period: false, team: false, milestone: false, dayCount: "work" },
   };
   let raf = 0;
@@ -68,7 +69,7 @@ export function createGantt(host, {
       ms: v("--g-milestone"), today: v("--g-today"), barText: v("--g-bar-text"), arrow: v("--g-arrow"),
       rowSel: v("--g-row-sel"), holiday: v("--g-holiday"), msSoft: v("--g-milestone-soft"), todayText: v("--g-today-text"),
       headText: v("--g-head-text"), done: v("--g-done"), rail: v("--g-rail"), badge: v("--g-badge"), badgeInk: v("--g-badge-ink"),
-      warn: v("--g-warn"), sum: v("--g-sum"), sumDone: v("--g-sum-done"),
+      warn: v("--g-warn"), sumTrack: v("--g-sum-track"), sumLate: v("--g-sum-late"),
     };
     toneCache.clear();
   }
@@ -260,6 +261,7 @@ export function createGantt(host, {
       const h = view.rowTop[r + 1] - view.rowTop[r];
       if (selJobs.has(view.rows[r])) { ctx.fillStyle = C.rowSel; ctx.fillRect(NAME_W, yTop(r), W, h); }
       else if (r % 2) { ctx.fillStyle = C.rowAlt; ctx.fillRect(NAME_W, yTop(r), W, h); }
+      if (overview() && view.hoverJob >= 0) rowHoverBand(view.rows[r], NAME_W, yTop(r), W, h);
     }
     ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath(); // 行の区切り線
     for (let r = r0; r < r1; r++) { const y = Math.round(yTop(r + 1)) - 0.5; ctx.moveTo(NAME_W, y); ctx.lineTo(W, y); }
@@ -301,20 +303,26 @@ export function createGantt(host, {
 
 
     // バー
-    const focus = view.focusTeams.size > 0;
+    const teams0 = focusTeams(); const focus = teams0.size > 0;
+    const rel = overview() ? hoverRelation() : null;
     ctx.font = `11.5px ${FONT}`; ctx.textBaseline = "middle";
     const names = G.data.names; const nameCol = G.data.tasks.n;
     for (let r = r0; r < r1; r++) {
       const j = view.rows[r]; const base = yTop(r) + PAD + (LANE - BAR) / 2;
+      if (overview()) drawSummaryTrack(j, base, X, rel);
       for (const i of G.byJob[j]) {
         if (!G.vis[i]) continue;
         const x1 = X(G.S[i]); const x2 = X(G.E[i]);
         if (x2 < NAME_W || x1 > W) continue;
         const y = base + laneOf(i) * LANE; const w = Math.max(2, x2 - x1 - 1);
-        if (overview()) { drawSummarySpan(i, x1, y, w, X); continue; }
         // 情報ごとに置き場所を決めている: 塗り = チーム（完了は灰色寄り）、右端の丸 = 状態、左端の丸 = 開始の制約、
         // はみ出した部分の赤い枠 = 締切超過、下のレール = 確定との差、外側の輪 = 選択・直前の編集で動いた
-        ctx.globalAlpha = (focus && !view.focusTeams.has(G.T[i])) ? 0.15 : 1;
+        ctx.globalAlpha = (focus && !teams0.has(G.T[i])) ? 0.15 : 1;
+        if (overview()) {
+          if (rel && !rel.jobs.has(j)) ctx.globalAlpha *= 0.3; // ホバー中のジョブ・依存でつながるジョブ以外は薄く
+          drawSummarySpan(i, x1, y, w, X, rel && rel.tasks.has(i));
+          continue;
+        }
         const tone = barTone(teams[G.T[i]].color, G.ST[i] === 2);
         const radius = Math.min(RADIUS, w / 2);
         ctx.fillStyle = tone.fill; ctx.beginPath(); ctx.roundRect(x1, y, w, BAR, radius); ctx.fill();
@@ -382,15 +390,66 @@ export function createGantt(host, {
     ctx.beginPath(); ctx.moveTo(0, HEAD_H - 0.5); ctx.lineTo(W, HEAD_H - 0.5); ctx.moveTo(NAME_W - 0.5, 0); ctx.lineTo(NAME_W - 0.5, H); ctx.stroke();
   }
 
-  // 俯瞰: タスクの期間を、ジョブの1行に重ねて塗る（重なりは同じ色なので、ジョブの期間の1本のバーに見える。
-  // タスクの無い間は切れ目になる）。色は状態: 予定どおり＝アクセントの淡い色、完了＝灰色、締切を過ぎる部分＝赤
-  function drawSummarySpan(i, x1, y, w, X) {
-    ctx.fillStyle = G.ST[i] === 2 ? C.sumDone : C.sum;
-    ctx.fillRect(x1, y, w + 1, BAR);
-    if (G.O[i] > 0) {
-      const xd = Math.max(x1, X(G.E[i] - G.O[i]));
-      ctx.fillStyle = C.danger; ctx.fillRect(xd, y, x1 + w + 1 - xd, BAR);
+  // 俯瞰: ジョブの期間（表示中の最初のタスクの開始〜最後のタスクの終了）を1本の丸いバーの土台にし、
+  // その中央に、タスクごとにチームの色の帯を描く（完了は灰色に寄せる。タスクの無い間は土台だけ）。
+  // 締切を過ぎる部分は、土台を淡い赤・帯を赤に。行が低すぎるときは土台を省き、帯を行の高さいっぱいに描く。
+  const trackRadius = () => Math.min(BAR / 2, 5);
+  function drawSummaryTrack(j, y, X, rel) {
+    if (BAR < 6) return;
+    const x1 = X(G.jobStart[j]); const x2 = X(G.jobEnd[j]);
+    if (x2 < NAME_W || x1 > cw) return;
+    ctx.globalAlpha = rel && !rel.jobs.has(j) ? 0.3 : 1;
+    ctx.fillStyle = C.sumTrack; ctx.beginPath(); ctx.roundRect(x1, y, Math.max(2, x2 - x1), BAR, trackRadius()); ctx.fill();
+    if (rel && j === view.hoverJob) { // ホバー中のジョブはアクセントの縁
+      ctx.strokeStyle = C.accent; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(x1 - 1, y - 1, Math.max(2, x2 - x1) + 2, BAR + 2, trackRadius() + 1); ctx.stroke();
     }
+    ctx.globalAlpha = 1;
+  }
+  // linked: ホバー中のジョブと依存でつながるタスク（帯を太くして示す）
+  function drawSummarySpan(i, x1, y, w, X, linked) {
+    const team = G.data.teams[G.T[i]].color;
+    const band = G.ST[i] === 2 ? mixColor(/^#/.test(team) ? team : C.done, C.done, 0.65) : team;
+    const xd = G.O[i] > 0 ? Math.max(x1, X(G.E[i] - G.O[i])) : x1 + w + 1;
+    const x2 = x1 + w + 1;
+    if (BAR < 6) {
+      ctx.fillStyle = band; ctx.fillRect(x1, y, Math.max(1, Math.min(x2, xd) - x1), BAR);
+      if (xd < x2) { ctx.fillStyle = C.danger; ctx.fillRect(xd, y, x2 - xd, BAR); }
+      return;
+    }
+    if (xd < x2) { // 締切を過ぎる部分の土台
+      ctx.save(); ctx.beginPath(); ctx.roundRect(X(G.jobStart[G.J[i]]), y, X(G.jobEnd[G.J[i]]) - X(G.jobStart[G.J[i]]), BAR, trackRadius()); ctx.clip();
+      ctx.fillStyle = C.sumLate; ctx.fillRect(xd, y, x2 - xd, BAR); ctx.restore();
+    }
+    const sh = linked ? BAR - 2 : Math.max(2, Math.round(BAR * 0.5)); const sy = y + (BAR - sh) / 2;
+    const pad = w > 8 ? 2 : 0.5; // 隣のタスクとの間に、わずかな切れ目
+    const bx1 = x1 + pad; const bx2 = Math.max(bx1 + 1.5, x2 - pad);
+    const r = Math.min(sh / 2, (bx2 - bx1) / 2);
+    if (xd > bx1) { ctx.fillStyle = band; ctx.beginPath(); ctx.roundRect(bx1, sy, Math.min(bx2, xd) - bx1, sh, r); ctx.fill(); }
+    if (xd < bx2) { ctx.fillStyle = C.danger; ctx.beginPath(); ctx.roundRect(Math.max(bx1, xd), sy, bx2 - Math.max(bx1, xd), sh, r); ctx.fill(); }
+  }
+
+  // 強調するチーム: 右の欄でチームにマウスが乗っている間はそのチームだけ、それ以外は押して選んだチーム
+  function focusTeams() { return view.previewTeam >= 0 ? new Set([view.previewTeam]) : view.focusTeams; }
+
+  // 俯瞰でマウスが乗っているジョブと、依存（ジョブをまたぐもの）で直接つながるジョブ・タスク
+  let relCache = null;
+  function hoverRelation() {
+    const j = view.hoverJob;
+    if (j < 0) return null;
+    if (relCache && relCache.j === j && relCache.G === G) return relCache;
+    const jobs = new Set([j]); const tasks = new Set();
+    for (const i of G.byJob[j]) {
+      for (const [k] of G.preds[i]) if (G.J[k] !== j) { jobs.add(G.J[k]); tasks.add(k); tasks.add(i); }
+      for (const [k] of G.succs[i]) if (G.J[k] !== j) { jobs.add(G.J[k]); tasks.add(k); tasks.add(i); }
+    }
+    relCache = { j, G, jobs, tasks };
+    return relCache;
+  }
+  // ホバー中のジョブの行は濃く、つながるジョブの行は淡く塗る
+  function rowHoverBand(j, x, y, w, h) {
+    const rel = hoverRelation(); if (!rel || !rel.jobs.has(j)) return;
+    ctx.save(); ctx.globalAlpha = j === view.hoverJob ? 1 : 0.5; ctx.fillStyle = C.rowSel; ctx.fillRect(x, y, w, h); ctx.restore();
   }
 
   function barY(i, yTop) {
@@ -595,10 +654,11 @@ export function createGantt(host, {
       const j = view.rows[r]; const y = yTop(r); const h = view.rowTop[r + 1] - view.rowTop[r];
       if (selJobs.has(j)) { ctx.fillStyle = C.rowSel; ctx.fillRect(0, y, NAME_W, h); }
       else if (r % 2) { ctx.fillStyle = C.rowAlt; ctx.fillRect(0, y, NAME_W, h); }
+      if (overview() && view.hoverJob >= 0) rowHoverBand(j, 0, y, NAME_W, h);
       const inset = Math.min(8, Math.floor(h * 0.2));
       ctx.fillStyle = workflows[jobs[j].wf].color; ctx.beginPath(); ctx.roundRect(6, y + inset, 4, Math.max(1, h - inset * 2), Math.min(2, h / 2)); ctx.fill(); // ワークフローの色
       if (h >= 6) { ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, Math.round(y + h) - 0.5); ctx.lineTo(NAME_W, Math.round(y + h) - 0.5); ctx.stroke(); }
-      if (view.density !== "normal") { drawSmallName(j, y, h, selJobs.has(j)); continue; } // コンパクト・俯瞰: ジョブ名だけを1行で
+      if (view.density !== "normal") { drawSmallName(j, y, h, selJobs.has(j) || j === view.hoverJob); continue; } // コンパクト・俯瞰: ジョブ名だけを1行で
       // 1行目: ジョブ名（締切を過ぎるときは、右に何日過ぎるかの赤い札）。2行目: 表示中のタスクの数と期間
       const cy = y + PAD + 10; const cy2 = cy + 15;
       let right = NAME_W - 10;
@@ -628,7 +688,7 @@ export function createGantt(host, {
         const s = `+${late}`; const pw = ctx.measureText(s).width + 8;
         ctx.fillStyle = C.danger; ctx.beginPath(); ctx.roundRect(right - pw, y + 1, pw, h - 2, (h - 2) / 2); ctx.fill();
         ctx.fillStyle = "#ffffff"; ctx.fillText(s, right - pw + 4, y + h / 2 + 0.5); right -= pw + 5;
-      } else { ctx.fillStyle = C.danger; ctx.fillRect(right - 6, y + Math.max(0, (h - 6) / 2), 6, Math.min(6, h)); right -= 10; }
+      } else { ctx.fillStyle = C.danger; ctx.fillRect(right - 3, y + Math.max(0, (h - 6) / 2), 3, Math.max(1, Math.min(6, h - 1))); right -= 8; }
     }
     if (h < 9) return;
     ctx.font = `${selected ? "700" : "500"} ${Math.min(12, h - 1.5)}px ${FONT}`; ctx.fillStyle = C.text;
@@ -759,6 +819,8 @@ export function createGantt(host, {
     const job = G.data.jobs[j];
     const lines = [job.name, `${tr("{n} タスク", { n: G.jobCount[j] })} · ${iso(G.jobStart[j])} 〜 ${iso(G.jobEnd[j] - 1)}`];
     if (G.jobLate[j]) lines.push(tr("マイルストーンの締切を{overrun_days}日超過", { overrun_days: G.jobLate[j] }));
+    const rel = hoverRelation();
+    if (rel && rel.j === j && rel.jobs.size > 1) lines.push(tr("依存でつながるジョブ: {n}件", { n: rel.jobs.size - 1 }));
     lines.push(tr("ダブルクリックで、このジョブを標準の表示で開く"));
     return lines.join("\n");
   }
@@ -954,8 +1016,10 @@ export function createGantt(host, {
     }
     const h = hit(px, py);
     const i = h && h.i !== undefined ? h.i : -1;
-    if (overview()) { // 俯瞰: ジョブの行の上で、ジョブの名前・期間・遅れを出す
+    if (overview()) { // 俯瞰: ジョブの行の上で、ジョブの名前・期間・遅れを出し、そのジョブと依存でつながるジョブを強調する
       sc.style.cursor = h && h.job !== undefined ? "pointer" : "default";
+      const hj = h && h.job !== undefined ? h.job : -1;
+      if (hj !== view.hoverJob) { view.hoverJob = hj; schedule(); }
       if (h && h.job !== undefined) { tip.textContent = jobTipText(h.job); tip.hidden = false; placeTip(px, py); } else tip.hidden = true;
       return;
     }
@@ -963,7 +1027,10 @@ export function createGantt(host, {
     if (i !== view.hover) { view.hover = i; schedule(); }
     if (i >= 0) showTip(i, px, py); else tip.hidden = true;
   });
-  sc.addEventListener("mouseleave", () => { if (!view.drag) tip.hidden = true; if (view.hover >= 0) { view.hover = -1; schedule(); } });
+  sc.addEventListener("mouseleave", () => {
+    if (!view.drag) tip.hidden = true;
+    if (view.hover >= 0 || view.hoverJob >= 0) { view.hover = -1; view.hoverJob = -1; schedule(); }
+  });
   // ダブルクリック: バーの上なら、そのタスクの編集（右の欄）を開く
   sc.addEventListener("dblclick", (e) => {
     if (!G) return;
@@ -1152,6 +1219,7 @@ export function createGantt(host, {
     indexOf: (jobKey, taskKey) => (G ? G.keyIndex.get(`${jobKey}|${taskKey}`) ?? -1 : -1),
     setArrows(mode) { view.arrows = mode; schedule(); },
     setFocusTeams(set) { view.focusTeams = set; schedule(); },
+    setPreviewTeam(k) { if (view.previewTeam !== k) { view.previewTeam = k; schedule(); } },
     redraw: schedule,
     scrollState: () => ({ left: sc.scrollLeft, top: sc.scrollTop }),
     restoreScroll: ({ left, top }) => { sc.scrollLeft = left; sc.scrollTop = top; },

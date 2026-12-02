@@ -62,9 +62,10 @@ function Side({ gantt, selected, focusTeams, setFocusTeams, onSelectTask, onClea
         <div class="stat"><div class="stat-v">${model.n.toLocaleString()}</div><div class="stat-l">${tr("タスク")}</div></div>
         <div class=${"stat" + (late ? " bad" : " good")}><div class="stat-v">${late.toLocaleString()}</div><div class="stat-l">${tr("間に合わないジョブ")}</div></div>
       </div>
-      <h3 class="side-h">${tr("チーム")}<span class="side-hint">${tr("押すとそのチームを強調")}</span></h3>
+      <h3 class="side-h">${tr("チーム")}<span class="side-hint">${tr("乗せると強調・押すと固定")}</span></h3>
       <div class="legend">${model.data.teams.map((t, k) => html`<button class=${"legend-item" + (focusTeams.size && !focusTeams.has(k) ? " off" : "") + (focusTeams.has(k) ? " on" : "")}
-        key=${k} onClick=${() => { const n = new Set(focusTeams); if (n.has(k)) n.delete(k); else n.add(k); setFocusTeams(n); }}>
+        key=${k} onClick=${() => { const n = new Set(focusTeams); if (n.has(k)) n.delete(k); else n.add(k); setFocusTeams(n); }}
+        onMouseEnter=${() => gantt && gantt.setPreviewTeam(k)} onMouseLeave=${() => gantt && gantt.setPreviewTeam(-1)}>
         <span class="sw" style=${{ background: t.color }}></span><span class="legend-name">${t.name}</span><span class="n">${(teamCount.get(k) || 0).toLocaleString()}</span>
         <span class="legend-bar"><i style=${{ width: `${(100 * (teamCount.get(k) || 0)) / maxCount}%`, background: t.color }}></i></span></button>`)}</div>
       <div class="hint-box"><kbd>Ctrl</kbd>+${tr("ホイール")}　<kbd>A</kbd> ${tr("全体")}　<kbd>F</kbd> ${tr("選択中のタスクにズーム")}　<kbd>Esc</kbd> ${tr("選択を外す")}</div>
