@@ -1066,11 +1066,16 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .rm-checks .ok .mark { background: var(--ok); }
 .rm-checks .warn .mark { background: var(--warn); }
 .rm-checks .ng .mark { background: var(--danger); }
-.rm-maps { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.rm-maps { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px 20px; }
 .rm-map-title { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 4px; }
 .rm-map table.plain td { padding: 3px 6px; font-size: 12.5px; }
 .rm-map table.plain td:first-child { white-space: nowrap; }
 .rm-map select { width: 100%; }
+.rm-map td.rm-create-cell { width: 1%; white-space: nowrap; padding-left: 0; }
+.rm-map td.rm-create-cell .btn { padding: 1px 7px; }
+.rm-map select { min-width: 11.5em; }  /* 「（対応づけない）」が切れないように */
+.rm-create-row { display: flex; align-items: center; gap: 10px; margin: 4px 0 8px; }
+.redmine-dialog .rm-confirm, .redmine-dialog .rm-result { margin: 4px 0 8px; }
 .rm-summary { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
 .chip-s { display: inline-block; padding: 1px 9px; border-radius: 10px; font-size: 12px; background: var(--surface-2);
   border: 1px solid var(--border); }

@@ -1335,23 +1335,25 @@ class ProjectDatabase:
         return result
 
     def record_redmine_link(self, local_kind, job_id, workflow_task_id, issue_id, remote_updated_on,
-                            base_values, synced_at, role="primary"):
-        """チケットとの結び付きを記録し（無ければ作る）、項目の基準値を置き換える。
-        Redmine へ送った・Redmine から読んで一致を確かめた直後に呼ぶ。戻り値は結び付きの id。"""
-        row = self._conn.execute("SELECT id FROM redmine_links WHERE issue_id = ?", (issue_id,)).fetchone()
+                            base_values, synced_at, role="primary", milestone_id=None):
+        """Redmine のチケット（local_kind が 'version' ならバージョン）との結び付きを記録し（無ければ作る）、
+        項目の基準値を置き換える。Redmine へ送った・読んで一致を確かめた直後に呼ぶ。戻り値は結び付きの id。"""
+        row = self._conn.execute(
+            "SELECT id FROM redmine_links WHERE local_kind = ? AND issue_id = ?", (local_kind, issue_id)
+        ).fetchone()
         if row is None:
             cur = self._conn.execute(
-                "INSERT INTO redmine_links(job_id, workflow_task_id, local_kind, issue_id, role, status, "
-                "remote_updated_on) VALUES (?, ?, ?, ?, ?, 'active', ?)",
-                (job_id, workflow_task_id, local_kind, issue_id, role, remote_updated_on),
+                "INSERT INTO redmine_links(job_id, workflow_task_id, milestone_id, local_kind, issue_id, role, "
+                "status, remote_updated_on) VALUES (?, ?, ?, ?, ?, ?, 'active', ?)",
+                (job_id, workflow_task_id, milestone_id, local_kind, issue_id, role, remote_updated_on),
             )
             link_id = cur.lastrowid
         else:
             link_id = row["id"]
             self._conn.execute(
-                "UPDATE redmine_links SET job_id = ?, workflow_task_id = ?, local_kind = ?, role = ?, "
+                "UPDATE redmine_links SET job_id = ?, workflow_task_id = ?, milestone_id = ?, role = ?, "
                 "status = 'active', remote_updated_on = ? WHERE id = ?",
-                (job_id, workflow_task_id, local_kind, role, remote_updated_on, link_id),
+                (job_id, workflow_task_id, milestone_id, role, remote_updated_on, link_id),
             )
         for field, value in base_values.items():
             self._conn.execute(

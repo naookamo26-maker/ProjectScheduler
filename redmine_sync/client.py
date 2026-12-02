@@ -259,6 +259,24 @@ class RedmineClient:
         """チケットを更新する（変える項目だけを渡す）。"""
         self.request("PUT", f"/issues/{issue_id}.json", json={"issue": fields})
 
+    def create_category(self, project_id: int, name: str) -> dict[str, Any]:
+        """チケットのカテゴリを作る（プロジェクトの「チケットのカテゴリの管理」の権限が要る）。"""
+        resp = self.request("POST", f"/projects/{project_id}/issue_categories.json",
+                            json={"issue_category": {"name": name}})
+        return _json(resp)["issue_category"]
+
+    def create_version(self, project_id: int, name: str, due_date: str | None = None) -> dict[str, Any]:
+        """バージョンを作る（プロジェクトの「バージョンの管理」の権限が要る）。"""
+        data = {"name": name}
+        if due_date:
+            data["due_date"] = due_date
+        resp = self.request("POST", f"/projects/{project_id}/versions.json", json={"version": data})
+        return _json(resp)["version"]
+
+    def update_version(self, version_id: int, fields: dict[str, Any]) -> None:
+        """バージョンを更新する（変える項目だけ。name・due_date）。"""
+        self.request("PUT", f"/versions/{version_id}.json", json={"version": fields})
+
 
 def _json(resp: requests.Response) -> dict[str, Any]:
     try:

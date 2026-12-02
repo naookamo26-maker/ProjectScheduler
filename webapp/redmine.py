@@ -327,12 +327,30 @@ def _app_items(db, mapping):
     return items
 
 
+def _version_items(db, mapping):
+    """バージョンの期日として送るもの（バージョンに対応づけたマイルストーン）。アプリのマイルストーンの
+    締切日は「この日より前に終える」境界（終了日 exclusive と比べる）なので、Redmine の期日（その日を
+    含む）にはタスクと同じく1日戻して送る。"""
+    ms_map = mapping.get("milestones") or {}
+    items = []
+    for m in db.list_milestones():
+        version_id = ms_map.get(str(m["id"]))
+        if version_id is None or not m["end_date"]:
+            continue
+        items.append({"milestone_id": m["id"], "ps_key": f"MS_{m['id']}", "version_id": version_id,
+                      "name": m["name"], "values": {"due_date": end_to_due(m["end_date"])}})
+    return items
+
+
 def _links_by_ps_key(db, items):
-    """今の結び付きを、送るもの（PS キー）に対応づける。"""
+    """今の結び付きを、送るもの（PS キー。バージョンは MS_<id>）に対応づける。"""
     key_of = {(i["kind"], i["job_id"], i["task_id"]): i["ps_key"] for i in items}
     result = {}
     for link in db.list_redmine_links():
         if link["status"] != "active" or link["role"] != "primary":
+            continue
+        if link["local_kind"] == "version":
+            result[f"MS_{link['milestone_id']}"] = {"link_id": link["id"], "issue_id": link["issue_id"]}
             continue
         key = key_of.get((link["local_kind"], link["job_id"], link["workflow_task_id"]))
         if key is not None:
@@ -384,8 +402,12 @@ def redmine_push_plan(api):
         raise _redmine_error(e) from e
     finally:
         client.close()
-    plan = push_plan.plan(
-        items, _links_by_ps_key(db, items), issues, db.redmine_sync_base(),
+    links = _links_by_ps_key(db, items)
+    base = db.redmine_sync_base()
+    plan = push_plan.plan_versions(
+        _version_items(db, config.get("mapping") or {}), links, {v["id"]: v for v in versions}, base,
+    ) + push_plan.plan(
+        items, links, issues, base,
         plan_days_field=fields[FIELD_PLAN_DAYS], ps_key_field=fields[FIELD_PS_KEY],
         origin_field=fields[FIELD_SYNC_ORIGIN], origin=config["sync_origin_id"])
     setattr(api.session, _PLAN_ATTR, {"plan": plan, "project_id": project_id, "db": id(db)})
@@ -481,6 +503,16 @@ def _now():
 
 def _send_one(client, db, item, fields, project_id, origin, issue_of, now):
     plan_days = fields[FIELD_PLAN_DAYS]
+    if item.kind == "version":
+        current = client.get_json(f"/versions/{item.issue_id}.json")["version"]
+        if current.get("updated_on") != item.remote_updated_on:
+            raise _Skip(tr("確認した後に Redmine で更新されました。もう一度確認してから送ってください。"))
+        client.update_version(item.issue_id, item.push_fields)
+        after = client.get_json(f"/versions/{item.issue_id}.json")["version"]
+        db.record_redmine_link("version", None, None, item.issue_id, after.get("updated_on"),
+                               push_plan.base_after_push(item, after, None), now,
+                               milestone_id=int(item.ps_key.split("_", 1)[1]))
+        return item.issue_id
     if item.action == push_plan.CREATE:
         parent_id = None
         if item.kind == "task":
@@ -508,3 +540,59 @@ def _send_one(client, db, item, fields, project_id, origin, issue_of, now):
         item.kind, item.job_id, item.task_id, issue["id"], issue.get("updated_on"),
         push_plan.base_after_push(item, issue, plan_days), now)
     return issue["id"]
+
+
+# -- カテゴリ・バージョンを Redmine に作る（接続設定の画面から。プロジェクトの管理の権限が要る） --------------
+
+@handler("redmine_create_targets")
+def redmine_create_targets(api, url, api_key, project_identifier, team_ids, milestone_ids):
+    """対応の無いチームをカテゴリとして、マイルストーンをバージョンとして、同じ名前で Redmine に作る。
+    バージョンの期日はマイルストーンの締切（送信と同じく1日戻す）。作ったバージョンは結び付きと期日の
+    基準値を記録する（次の送信で期日の差分が分かるように）。対応づけの保存は、画面の「保存」で行う。
+
+    Returns: {"teams": {team_id: category_id}, "milestones": {milestone_id: version_id},
+              "categories", "versions"（作った後の一覧）, "errors": [文言]}"""
+    db = _db(api)
+    key = _resolve_key(db, url, api_key)
+    teams = {t["id"]: t for t in db.list_teams()}
+    milestones = {m["id"]: m for m in db.list_milestones()}
+    created = {"teams": {}, "milestones": {}}
+    errors = []
+    client = RedmineClient(normalize_url(url), key)
+    try:
+        project = client.project(project_identifier)
+        for team_id in team_ids:
+            team = teams.get(team_id)
+            if team is None:
+                continue
+            try:
+                created["teams"][str(team_id)] = client.create_category(project["id"], team["name"])["id"]
+            except RedmineError as e:
+                errors.append(tr("カテゴリ「{name}」: {reason}", name=team["name"], reason=str(_redmine_error(e))))
+        now = _now()
+        for ms_id in milestone_ids:
+            m = milestones.get(ms_id)
+            if m is None:
+                continue
+            due = end_to_due(m["end_date"]) if m["end_date"] else None
+            try:
+                v = client.create_version(project["id"], m["name"], due)
+            except RedmineError as e:
+                errors.append(tr("バージョン「{name}」: {reason}", name=m["name"], reason=str(_redmine_error(e))))
+                continue
+            created["milestones"][str(ms_id)] = v["id"]
+            after = client.get_json(f"/versions/{v['id']}.json")["version"]
+            db.record_redmine_link("version", None, None, v["id"], after.get("updated_on"),
+                                   {"due_date": after.get("due_date")}, now, milestone_id=ms_id)
+        project = client.project(project["id"])
+        versions = client.versions(project["id"])
+    except RedmineError as e:
+        raise _redmine_error(e) from e
+    finally:
+        client.close()
+    return {
+        **created, "errors": errors,
+        "categories": [{"id": c["id"], "name": c["name"]} for c in project.get("issue_categories", [])],
+        "versions": [{"id": v["id"], "name": v["name"], "due_date": v.get("due_date"), "status": v.get("status")}
+                     for v in versions],
+    }

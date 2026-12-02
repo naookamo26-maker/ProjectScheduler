@@ -859,5 +859,17 @@
  "送信の確認": "Review sending",
  "送信済み": "Sent",
  "連携に使うカスタムフィールドがありません: {names}。Redmine の管理者が作り、管理者のAPIアクセスキーで接続テストをしてから保存し直してください。": "Custom fields for the integration are missing: {names}. Have a Redmine administrator create them, test the connection with an administrator's API access key, and save again.",
- "選んだ {n}件を送信": "Send {n} selected"
+ "選んだ {n}件を送信": "Send {n} selected",
+ "Redmine に {n}件を作り、対応づけました。保存すると対応づけが残ります。": "Created {n} item(s) in Redmine and mapped them. Save to keep the mapping.",
+ "Redmine に同じ名前で作ります: {items}。バージョンの期日はマイルストーンの締切の前日です。Redmine への書き込みは取り消せません。": "These will be created in Redmine with the same names: {items}. A version's due date is the day before the milestone deadline. Writing to Redmine cannot be undone.",
+ "カテゴリ {names}": "Categories {names}",
+ "カテゴリ「{name}」: {reason}": "Category \"{name}\": {reason}",
+ "バージョン {names}": "Versions {names}",
+ "バージョン「{name}」: {reason}": "Version \"{name}\": {reason}",
+ "バージョン「{name}」": "Version \"{name}\"",
+ "プロジェクトの「カテゴリの管理」「バージョンの管理」の権限が要ります。": "Requires the project permissions \"Manage issue categories\" and \"Manage versions\".",
+ "作る": "Create",
+ "作れませんでした。": "Could not create.",
+ "同じ名前で Redmine に作ります": "Create in Redmine with the same name",
+ "対応の無いものを Redmine に作る（{n}件）": "Create unmapped items in Redmine ({n})"
 }

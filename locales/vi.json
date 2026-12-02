@@ -859,5 +859,17 @@
  "送信の確認": "Xem trước khi gửi",
  "送信済み": "Đã gửi",
  "連携に使うカスタムフィールドがありません: {names}。Redmine の管理者が作り、管理者のAPIアクセスキーで接続テストをしてから保存し直してください。": "Thiếu trường tùy chỉnh dùng cho liên kết: {names}. Hãy nhờ quản trị viên Redmine tạo, kiểm tra kết nối bằng khóa truy cập API của quản trị viên rồi lưu lại.",
- "選んだ {n}件を送信": "Gửi {n} mục đã chọn"
+ "選んだ {n}件を送信": "Gửi {n} mục đã chọn",
+ "Redmine に {n}件を作り、対応づけました。保存すると対応づけが残ります。": "Đã tạo {n} mục trong Redmine và ánh xạ. Hãy lưu để giữ ánh xạ.",
+ "Redmine に同じ名前で作ります: {items}。バージョンの期日はマイルストーンの締切の前日です。Redmine への書き込みは取り消せません。": "Sẽ tạo trong Redmine với cùng tên: {items}. Ngày hết hạn của phiên bản là ngày trước hạn chót của mốc. Không thể hoàn tác việc ghi vào Redmine.",
+ "カテゴリ {names}": "Danh mục {names}",
+ "カテゴリ「{name}」: {reason}": "Danh mục \"{name}\": {reason}",
+ "バージョン {names}": "Phiên bản {names}",
+ "バージョン「{name}」: {reason}": "Phiên bản \"{name}\": {reason}",
+ "バージョン「{name}」": "Phiên bản \"{name}\"",
+ "プロジェクトの「カテゴリの管理」「バージョンの管理」の権限が要ります。": "Cần quyền dự án \"Quản lý danh mục vấn đề\" và \"Quản lý phiên bản\".",
+ "作る": "Tạo",
+ "作れませんでした。": "Không tạo được.",
+ "同じ名前で Redmine に作ります": "Tạo trong Redmine với cùng tên",
+ "対応の無いものを Redmine に作る（{n}件）": "Tạo các mục chưa ánh xạ trong Redmine ({n})"
 }

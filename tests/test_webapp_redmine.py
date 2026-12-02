@@ -156,3 +156,34 @@ def test_preview_classifies_issues_without_writing(api, fake):
 
 def test_preview_needs_a_saved_configuration(api):
     assert api.call("redmine_preview")["code"] == "not_configured"
+
+
+def test_missing_categories_and_versions_can_be_created(api, fake):
+    r = ok(api.call("redmine_test", [fake.base_url, API_KEY, "p1"]))
+    teams = {t["name"]: t["id"] for t in r["teams"]}
+    ms = r["milestones"][0]["id"]
+    fake.versions.clear()  # マイルストーンに対応するバージョンが無い状態
+    created = ok(api.call("redmine_create_targets", [r["url"], API_KEY, "p1", [teams["チームB"]], [ms]]))
+    assert created["errors"] == []
+    cat_id = created["teams"][str(teams["チームB"])]
+    assert {"id": cat_id, "name": "チームB"} in created["categories"]
+    version = fake.versions[created["milestones"][str(ms)]]
+    # マイルストーンの締切（2026-12-01 より前に終える）→ Redmine の期日はその前日
+    assert (version["name"], version["due_date"]) == ("M1", "2026-11-30")
+
+
+def test_creating_without_permission_explains_why(api, fake):
+    fake.manage_forbidden = True
+    r = ok(api.call("redmine_test", [fake.base_url, API_KEY, "p1"]))
+    teams = {t["name"]: t["id"] for t in r["teams"]}
+    created = ok(api.call("redmine_create_targets", [r["url"], API_KEY, "p1", [teams["チームB"]], []]))
+    assert created["teams"] == {} and "権限がありません" in created["errors"][0]
+
+
+def test_custom_field_ids_are_found_from_issues_without_admin(api, fake):
+    fake.admin = False
+    fake.add_issue(1, 1, "既存のチケット", custom_fields=[{"id": 101, "name": "計画日数", "value": ""},
+                                                       {"id": 102, "name": "PSキー", "value": ""}])
+    r = ok(api.call("redmine_test", [fake.base_url, API_KEY, "p1"]))
+    assert r["mapping"]["custom_fields"] == {"計画日数": 101, "PSキー": 102}
+    assert {c["key"]: c["detail"] for c in r["checks"]}["custom_fields"] == ["同期元ID"]

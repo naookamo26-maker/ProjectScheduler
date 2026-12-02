@@ -150,13 +150,27 @@ def probe(client: RedmineClient, project_identifier: str) -> ProbeResult:
     result.checks.append(Check(CHECK_VERSIONS, OK if result.versions else WARN))
     result.statuses = [{"id": s["id"], "name": s["name"], "is_closed": bool(s.get("is_closed"))}
                        for s in client.issue_statuses()]
+    # 連携に使うカスタムフィールドの id。定義の一覧は管理者しか読めないので、管理者でなければ
+    # プロジェクトのチケットに載っているもの（有効なカスタムフィールドは、番号と名前つきで載る）から探す
+    sampled = False
     if result.user["admin"]:
         found = {cf["name"]: cf["id"] for cf in client.custom_fields() if cf.get("name") in REQUIRED_FIELDS}
-        result.custom_fields = found
-        missing = [n for n in REQUIRED_FIELDS if n not in found]
-        result.checks.append(Check(CHECK_FIELDS, WARN if missing else OK, missing))
     else:
-        # 管理者でなければ、カスタムフィールドの定義は読めない（段階1の読み取りには要らない）
+        found = {}
+        sample = client.get_json("/issues.json", {"project_id": project["id"], "status_id": "*", "limit": 25})
+        for issue in sample.get("issues", []):
+            sampled = True
+            for cf in issue.get("custom_fields") or []:
+                if cf.get("name") in REQUIRED_FIELDS:
+                    found.setdefault(cf["name"], cf["id"])
+    result.custom_fields = found
+    missing = [n for n in REQUIRED_FIELDS if n not in found]
+    if not missing:
+        result.checks.append(Check(CHECK_FIELDS, OK))
+    elif result.user["admin"] or sampled:
+        result.checks.append(Check(CHECK_FIELDS, WARN, missing))
+    else:
+        # 管理者でなく、チケットも無いので確かめられない（段階1の読み取りには要らない）
         result.checks.append(Check(CHECK_ADMIN, WARN))
     return result
 

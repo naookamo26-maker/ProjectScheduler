@@ -20,7 +20,7 @@ import re
 
 from i18n import tr
 
-SCHEMA_VERSION = "22"
+SCHEMA_VERSION = "23"
 
 
 class SchemaError(Exception):
@@ -312,17 +312,20 @@ CREATE TABLE redmine_config (
 -- どちらも Undo・「変更を破棄」の対象外（ProjectDatabase._UNDO_EXCLUDED_TABLES。送信は Redmine への
 -- 書き込みで取り消せないので、基準値まで戻すと次の同期で「Redmine で変わった」と誤って判定する。§5-3）。
 -- そのため外部キーを持たない（Undo でジョブが消えても行は残り、やり直しで同じ id が戻れば結び付き直る）。
--- local_kind='job' なら workflow_task_id は NULL。role: 'primary'（アプリが作った）| 'split'（分割）。
+-- local_kind: 'job'（workflow_task_id は NULL）| 'task' | 'version'（v23。マイルストーン ↔ Redmine のバージョン。
+--   milestone_id に持ち、issue_id にバージョンの id を入れる）。role: 'primary'（アプリが作った）| 'split'（分割）。
 -- status: 'active' | 'missing'（Redmine で見つからない）| 'detached'（アプリ側が消えた）。
 CREATE TABLE redmine_links (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id INTEGER,
     workflow_task_id INTEGER,
-    local_kind TEXT NOT NULL CHECK (local_kind IN ('job', 'task')),
-    issue_id INTEGER NOT NULL UNIQUE,
+    milestone_id INTEGER,
+    local_kind TEXT NOT NULL,
+    issue_id INTEGER NOT NULL,
     role TEXT NOT NULL DEFAULT 'primary',
     status TEXT NOT NULL DEFAULT 'active',
-    remote_updated_on TEXT
+    remote_updated_on TEXT,
+    UNIQUE(local_kind, issue_id)
 );
 CREATE TABLE redmine_sync_base (
     link_id INTEGER NOT NULL,
@@ -881,6 +884,26 @@ def migrate(conn):
     PRIMARY KEY (link_id, field)
 )""")
         version = "22"
+
+    if version == "22":
+        # v23: 結び付きにバージョン（マイルストーン ↔ Redmine のバージョン）を足す。種類の CHECK を外し、
+        # milestone_id を足し、一意を (種類, 番号) にする（チケットとバージョンは番号が重なりうる）
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(redmine_links)").fetchall()]
+        if cols and "milestone_id" not in cols:
+            conn.execute(
+                "CREATE TABLE redmine_links_new (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id INTEGER, "
+                "workflow_task_id INTEGER, milestone_id INTEGER, local_kind TEXT NOT NULL, "
+                "issue_id INTEGER NOT NULL, role TEXT NOT NULL DEFAULT 'primary', "
+                "status TEXT NOT NULL DEFAULT 'active', remote_updated_on TEXT, UNIQUE(local_kind, issue_id))"
+            )
+            conn.execute(
+                "INSERT INTO redmine_links_new(id, job_id, workflow_task_id, local_kind, issue_id, role, status, "
+                "remote_updated_on) SELECT id, job_id, workflow_task_id, local_kind, issue_id, role, status, "
+                "remote_updated_on FROM redmine_links"
+            )
+            conn.execute("DROP TABLE redmine_links")
+            conn.execute("ALTER TABLE redmine_links_new RENAME TO redmine_links")
+        version = "23"
 
     conn.execute(
         "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", (version,)

@@ -148,6 +148,28 @@ def test_send_creates_issues_after_confirmation(app, page, fake, opened):
     page.wait_for_selector(".rm-confirm")
     assert len(fake.issues) == before  # 確認の帯で押すまでは送らない
     page.click(".rm-send-ok")
-    page.wait_for_selector(".rm-result.ok:has-text('成功 2件')")
+    page.wait_for_selector(".rm-result.ok:has-text('失敗 0件')")  # ジョブ・タスクとバージョンの期日
     assert len(fake.issues) == before + 2
-    assert page.locator(".rm-send-table td.res-ok").count() == 2
+    assert page.locator(".rm-send-table td.res-ok").count() == 3
+
+
+def test_a_missing_category_is_created_from_the_mapping(app, page, fake, opened):
+    on_db(app, lambda db: db.add_team("試験チーム", 1))
+    page.reload()
+    page.wait_for_selector(".tab:not([disabled])")
+    menu(page, "ファイル", "Redmine 接続設定")
+    page.fill(".rm-url", fake.base_url)
+    page.fill(".rm-project", "p1")
+    page.fill(".rm-key", API_KEY)
+    page.click(".rm-test")
+    page.wait_for_selector(".rm-result.ok")
+    assert "（1件）" in page.inner_text(".rm-create-all")
+    row = page.locator(".rm-map-team tr").filter(has=page.locator("td:first-child", has_text="試験チーム"))
+    row.locator(".rm-create-one").click()
+    page.wait_for_selector(".rm-confirm")
+    assert not any(c["name"] == "試験チーム" for c in fake.categories[1])  # 念を押すまでは作らない
+    page.click(".rm-create-ok")
+    page.wait_for_selector(".rm-result.ok:has-text('対応づけました')")
+    created = next(c for c in fake.categories[1] if c["name"] == "試験チーム")
+    assert row.locator("select").input_value() == str(created["id"])
+    assert page.locator(".rm-create-all").count() == 0

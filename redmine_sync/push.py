@@ -22,6 +22,9 @@ from redmine_sync.merge import Action, Owner, decide
 
 # 送る項目（チケットの項目名。plan_days はカスタムフィールド「計画日数」）
 JOB_FIELDS = ("subject", "start_date", "due_date", "fixed_version_id")
+# バージョン（マイルストーンの対応先）は期日だけを送る。名前は送らない（違う名前のバージョンに
+# 対応づけて運用していることがあり、送ると利用者のバージョン名を書き換えてしまうため）
+VERSION_FIELDS = ("due_date",)
 TASK_FIELDS = ("subject", "start_date", "due_date", "category_id", "fixed_version_id", "plan_days")
 
 # チケットごとの扱い
@@ -44,8 +47,8 @@ class FieldChange:
 
 @dataclass
 class PlanItem:
-    kind: str  # "job" / "task"
-    job_id: int
+    kind: str  # "job" / "task" / "version"
+    job_id: int | None
     task_id: int | None
     ps_key: str
     subject: str
@@ -159,10 +162,46 @@ def plan(app_items: list[dict[str, Any]], links: dict[str, dict[str, Any]], issu
     return result
 
 
+def plan_versions(app_items: list[dict[str, Any]], links: dict[str, dict[str, Any]],
+                  versions: dict[int, dict[str, Any]], base: dict[int, dict[str, Any]]) -> list[PlanItem]:
+    """バージョンの期日の送信の計画。app_items の各要素は
+        {"milestone_id", "ps_key", "version_id", "name", "values": {"due_date": …}}
+    versions: {version_id: Redmine のバージョン}。作るのは接続設定の画面で行うので、ここでは作らない。"""
+    result = []
+    for app in app_items:
+        item = PlanItem(kind="version", job_id=None, task_id=None, ps_key=app["ps_key"], subject=app["name"],
+                        action=UNCHANGED, issue_id=app["version_id"],
+                        values={f: app["values"].get(f) for f in VERSION_FIELDS})
+        remote = versions.get(app["version_id"])
+        if remote is None:
+            item.action = MISSING
+            result.append(item)
+            continue
+        item.remote_updated_on = remote.get("updated_on")
+        link = links.get(app["ps_key"])
+        item_base = base.get(link["link_id"], {}) if link and link["issue_id"] == app["version_id"] else None
+        for f in VERSION_FIELDS:
+            if item_base is not None and f in item_base:
+                d = decide(f, Owner.APP, item.values[f], remote.get(f), item_base[f])
+                action = d.action
+            else:
+                # 初めて照合する（既存のバージョンを対応づけた）とき、値が違えば送る候補にする。対応づけは
+                # 利用者が選んだもので、期日はアプリが正。送信の確認で旧→新を見せてから送る（衝突にすると、
+                # バージョンには解く手段が無く、いつまでも合わせられない）
+                d = decide(f, Owner.APP, item.values[f], remote.get(f))
+                action = Action.PUSH if d.action == Action.ASK else d.action
+            if action != Action.NOTHING:
+                item.changes.append(FieldChange(f, action, item.values[f], remote.get(f), d.base))
+        item.action = UPDATE if item.push_fields else UNCHANGED
+        result.append(item)
+    return result
+
+
 def base_after_push(item: PlanItem, issue_after: dict[str, Any], plan_days_field: int | None) -> dict[str, Any]:
     """送った後に記録する基準値。送った項目と、両方で同じになった項目はその値。Redmine で変わっただけの
     項目・衝突は、前の基準値のまま（無ければ記録しない）にして、次の同期でも「Redmine で変更あり」と分かるようにする。"""
-    remote = remote_values(issue_after, plan_days_field)
+    remote = remote_values(issue_after, plan_days_field) if item.kind != "version" else \
+        {f: issue_after.get(f) for f in VERSION_FIELDS}
     if item.action == CREATE:
         return {f: remote[f] for f in item.values}
     result = {}

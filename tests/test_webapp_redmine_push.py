@@ -129,9 +129,10 @@ def test_sending_requires_the_custom_fields(tmp_path, fake):
 def test_first_send_creates_the_job_and_its_tasks(opened, fake):
     api, ids = opened
     plan, result = _send_all(api)
-    assert [(i["kind"], i["action"]) for i in plan["items"]] == [("job", "create"), ("task", "create"), ("task", "create")]
+    issues = [i for i in plan["items"] if i["kind"] != "version"]
+    assert [(i["kind"], i["action"]) for i in issues] == [("job", "create"), ("task", "create"), ("task", "create")]
     assert all(r["ok"] for r in result["results"]) and result["saved"]
-    job, design, impl = (fake.issues[r["issue_id"]] for r in result["results"])
+    job, design, impl = (fake.issues[r["issue_id"]] for r in result["results"] if not r["key"].startswith("MS_"))
     assert design["parent"]["id"] == job["id"] and impl["parent"]["id"] == job["id"]
     assert design["subject"] == "ジョブ1 / 設計" and design["category"]["id"] == 11
     cfs = {cf["id"]: cf["value"] for cf in design["custom_fields"]}
@@ -148,7 +149,7 @@ def test_first_send_creates_the_job_and_its_tasks(opened, fake):
 def test_changes_in_redmine_are_not_overwritten(opened, fake):
     api, _ = opened
     _plan, result = _send_all(api)
-    design_id = result["results"][1]["issue_id"]
+    design_id = [r for r in result["results"] if not r["key"].startswith("MS_")][1]["issue_id"]
     fake.issues[design_id]["due_date"] = "2026-10-20"  # 担当者が期日を延ばした
     plan = ok(api.call("redmine_push_plan"))
     item = next(i for i in plan["items"] if i["issue_id"] == design_id)
@@ -179,7 +180,7 @@ def test_lost_links_are_restored_from_the_ps_key_not_duplicated(opened, fake):
     count = len(fake.issues)
     api._db_thread.submit(lambda: api.session.db._conn.execute("DELETE FROM redmine_links")).result()
     plan = ok(api.call("redmine_push_plan"))
-    assert {i["action"] for i in plan["items"]} == {"relink"}
+    assert {i["action"] for i in plan["items"] if i["kind"] != "version"} == {"relink"}
     _plan, result = _send_all(api)
     assert all(r["ok"] for r in result["results"]) and len(fake.issues) == count
     assert {i["action"] for i in ok(api.call("redmine_push_plan"))["items"]} == {"unchanged"}
@@ -192,13 +193,13 @@ def test_undo_does_not_forget_the_links(opened, fake):
     _send_all(api)
     ok(api.call("undo"))
     links = api._db_thread.submit(lambda: api.session.db.list_redmine_links()).result()
-    assert len(links) == 3
+    assert len(links) == 4  # ジョブ・タスク2・バージョン
 
 
 def test_issues_from_another_file_are_not_touched(opened, fake):
     api, _ = opened
     _plan, result = _send_all(api)
-    job_id = result["results"][0]["issue_id"]
+    job_id = next(r for r in result["results"] if not r["key"].startswith("MS_"))["issue_id"]
     for cf in fake.issues[job_id]["custom_fields"]:
         if cf["id"] == ORIGIN:
             cf["value"] = "another-file"
@@ -212,5 +213,19 @@ def test_discarding_a_draft_does_not_forget_the_links(opened, fake):
     db_call = lambda fn: api._db_thread.submit(lambda: fn(api.session.db)).result()  # noqa: E731
     db_call(lambda db: db.update_job_task_override_fields(ids["j1"], ids["b"], override_days=9))  # 変更案になる
     db_call(lambda db: db.discard_draft())
-    assert len(db_call(lambda db: db.list_redmine_links())) == 3
+    assert len(db_call(lambda db: db.list_redmine_links())) == 4  # ジョブ・タスク2・バージョン
     assert {i["action"] for i in ok(api.call("redmine_push_plan"))["items"]} == {"unchanged"}
+
+
+def test_a_milestone_deadline_is_sent_as_the_version_due_date(opened, fake):
+    api, _ = opened
+    plan, _result = _send_all(api)
+    assert [i["action"] for i in plan["items"] if i["kind"] == "version"] == ["update"]  # 21 の期日を合わせる
+    assert fake.versions[21]["due_date"] == "2026-11-30"
+    assert {i["action"] for i in ok(api.call("redmine_push_plan"))["items"]} == {"unchanged"}
+    # 締切を動かすと、期日の更新が送信に載る
+    db_call = lambda fn: api._db_thread.submit(lambda: fn(api.session.db)).result()  # noqa: E731
+    ms = db_call(lambda db: db.list_milestones())[0]
+    db_call(lambda db: db.update_milestone(ms["id"], ms["name"], "2026-12-15", ms.get("note", "")))
+    item = next(i for i in ok(api.call("redmine_push_plan"))["items"] if i["kind"] == "version")
+    assert item["action"] == "update" and item["push"] == {"due_date": "2026-12-14"}

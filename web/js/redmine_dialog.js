@@ -50,17 +50,21 @@ function Checks({ checks }) {
     <span class="mark">${MARK[c.level]}</span><span>${checkText(c)}</span></li>`)}</ul>`;
 }
 
-// 対応づけ: 左がアプリ（またはRedmineのステータス）、右が選ぶ相手
-function MapTable({ title, rows, options, value, onChange, cls }) {
+// 対応づけ: 左がアプリ（またはRedmineのステータス）、右が選ぶ相手。onCreate があれば、対応の無い行に
+// 「作る」（同じ名前で Redmine に作る）を出す
+function MapTable({ title, rows, options, value, onChange, cls, onCreate }) {
   return html`<div class=${"rm-map " + cls}><div class="rm-map-title">${title}</div>
     <table class="plain"><tbody>${rows.map((r) => html`<tr key=${r.key}><td>${r.label}</td><td>
       <select value=${value[r.key] == null ? "" : String(value[r.key])}
         onChange=${(e) => onChange(r.key, e.target.value === "" ? null : (r.numeric ? Number(e.target.value) : e.target.value))}>
         ${options.map((o) => html`<option value=${o.value}>${o.label}</option>`)}
-      </select></td></tr>`)}</tbody></table></div>`;
+      </select></td>
+      ${onCreate && html`<td class="rm-create-cell">${value[r.key] == null
+        ? html`<button class="btn small rm-create-one" title=${tr("同じ名前で Redmine に作ります")}
+            onClick=${() => onCreate(r.key)}>${tr("作る")}</button>` : ""}</td>`}</tr>`)}</tbody></table></div>`;
 }
 
-function Mapping({ probe, mapping, setMapping }) {
+function Mapping({ probe, mapping, setMapping, onCreate }) {
   const set = (group) => (key, v) => setMapping({ ...mapping, [group]: { ...mapping[group], [key]: v } });
   const states = STATE_LABELS();
   const none = { value: "", label: tr("（対応づけない）") };
@@ -72,11 +76,11 @@ function Mapping({ probe, mapping, setMapping }) {
     <${MapTable} title=${tr("チーム → カテゴリ")} cls="rm-map-team" value=${mapping.teams}
       rows=${probe.teams.map((t) => ({ key: String(t.id), label: t.name, numeric: true }))}
       options=${[none].concat(probe.categories.map((c) => ({ value: String(c.id), label: c.name })))}
-      onChange=${set("teams")} />
+      onChange=${set("teams")} onCreate=${(k) => onCreate([Number(k)], [])} />
     <${MapTable} title=${tr("マイルストーン → バージョン")} cls="rm-map-ms" value=${mapping.milestones}
       rows=${probe.milestones.map((m) => ({ key: String(m.id), label: m.name, numeric: true }))}
       options=${[none].concat(probe.versions.map((v) => ({ value: String(v.id), label: v.name })))}
-      onChange=${set("milestones")} />
+      onChange=${set("milestones")} onCreate=${(k) => onCreate([], [Number(k)])} />
   </div>`;
 }
 
@@ -241,7 +245,8 @@ function SendView() {
           <td><input type="checkbox" disabled=${!i.sendable || !!res} checked=${picked.has(i.key)} onChange=${() => flip(i.key)} /></td>
           <td class=${"act act-" + i.action}>${actions[i.action]}</td>
           <td class="num">${(res && res.issue_id) || i.issue_id || "—"}</td>
-          <td class="subject" style=${{ paddingLeft: i.kind === "task" ? "22px" : "6px" }}>${i.subject}</td>
+          <td class="subject" style=${{ paddingLeft: i.kind === "task" ? "22px" : "6px" }}>${i.kind === "version"
+            ? tr("バージョン「{name}」", { name: i.subject }) : i.subject}</td>
           <td class="changes">${i.action === "create" ? tr("新しく作ります")
             : html`${i.changes.map((c) => html`<div key=${c.field} class=${"chg-" + c.action}>
                 ${c.action === "push" ? tr("{field}: {old} → {new}", { field: labels[c.field], old: show(c.field, c.redmine), new: show(c.field, c.app) })
@@ -283,6 +288,8 @@ export function RedmineDialog({ options, close }) {
   const [testedWith, setTestedWith] = useState(null);
   const [mapping, setMapping] = useState(null);
   const [saved, setSaved] = useState(!!init.config);
+  const [creating, setCreating] = useState(null);  // 作る前の確認 { teams: [id], milestones: [id] }
+  const [createResult, setCreateResult] = useState(null);
   const inputs = `${url.trim().replace(/\/+$/, "")}\n${project.trim()}\n${key.trim()}`;
   const tested = probe && testedWith === inputs;
   const canTest = url.trim() && (key.trim() || init.has_key);
@@ -312,6 +319,25 @@ export function RedmineDialog({ options, close }) {
     } catch (e) { await showError(e, tr("保存できません")); }
   };
 
+  // 対応の無いチーム・マイルストーン
+  const unmapped = () => probe && mapping ? {
+    teams: probe.teams.filter((t) => mapping.teams[String(t.id)] == null).map((t) => t.id),
+    milestones: probe.milestones.filter((m) => mapping.milestones[String(m.id)] == null).map((m) => m.id),
+  } : { teams: [], milestones: [] };
+  const create = async () => {
+    const target = creating;
+    setCreating(null);
+    try {
+      const r = await call("redmine_create_targets", [url, key, project, target.teams, target.milestones]);
+      setProbe({ ...probe, categories: r.categories, versions: r.versions });
+      setMapping({ ...mapping, teams: { ...mapping.teams, ...r.teams }, milestones: { ...mapping.milestones, ...r.milestones } });
+      const n = Object.keys(r.teams).length + Object.keys(r.milestones).length;
+      setCreateResult({ kind: r.errors.length ? "error" : "ok",
+        text: tr("Redmine に {n}件を作り、対応づけました。保存すると対応づけが残ります。", { n }), errors: r.errors });
+    } catch (e) { setCreateResult({ kind: "error", text: tr("作れませんでした。"), errors: [e.message] }); }
+  };
+  const names = (ids, list) => ids.map((id) => (list.find((x) => x.id === id) || {}).name).join(", ");
+
   const saveHint = !tested ? tr("接続先を変えたときは、保存の前に接続テストを行ってください。")
     : !probe.usable ? tr("点検で × の項目を直してから保存してください。") : "";
 
@@ -337,7 +363,23 @@ export function RedmineDialog({ options, close }) {
       </fieldset>
       ${probe && probe.usable && mapping && html`<fieldset class="group"><legend>${tr("対応づけ")}</legend>
         <div class="hint">${tr("同じ名前のものは自動で対応づけています。違う名前で運用しているものは選び直してください。")}</div>
-        <${Mapping} probe=${probe} mapping=${mapping} setMapping=${setMapping} />
+        ${(() => {
+          const u = unmapped();
+          const n = u.teams.length + u.milestones.length;
+          return n > 0 && html`<div class="rm-create-row">
+            <button class="btn rm-create-all" onClick=${() => setCreating(u)}>${tr("対応の無いものを Redmine に作る（{n}件）", { n })}</button>
+            <span class="hint">${tr("プロジェクトの「カテゴリの管理」「バージョンの管理」の権限が要ります。")}</span></div>`;
+        })()}
+        ${creating && html`<div class="rm-confirm" role="alertdialog">
+          <div>${tr("Redmine に同じ名前で作ります: {items}。バージョンの期日はマイルストーンの締切の前日です。Redmine への書き込みは取り消せません。",
+            { items: [creating.teams.length ? tr("カテゴリ {names}", { names: names(creating.teams, probe.teams) }) : "",
+              creating.milestones.length ? tr("バージョン {names}", { names: names(creating.milestones, probe.milestones) }) : ""].filter(Boolean).join(", ") })}</div>
+          <div class="rm-confirm-buttons"><button class="btn" onClick=${() => setCreating(null)}>${tr("キャンセル")}</button>
+            <button class="btn primary rm-create-ok" onClick=${create}>${tr("作る")}</button></div></div>`}
+        ${createResult && html`<div class=${"rm-result " + createResult.kind}><div><div>${createResult.text}</div>
+          ${createResult.errors.map((e, i) => html`<div class="detail" key=${i}>${e}</div>`)}</div></div>`}
+        <${Mapping} probe=${probe} mapping=${mapping} setMapping=${setMapping}
+          onCreate=${(teams, milestones) => setCreating({ teams, milestones })} />
       </fieldset>`}
     </div>
     <div class="buttons">

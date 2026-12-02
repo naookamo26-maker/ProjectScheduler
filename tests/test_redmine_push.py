@@ -78,3 +78,18 @@ def test_base_after_push_keeps_the_old_base_for_fields_changed_in_redmine():
     assert b["plan_days"] == "5"
     assert b["due_date"] == "2026-10-07"  # 前の基準値のまま（次も「Redmine で変更あり」と分かる）
     assert [c.action for c in item.changes] == [Action.PROPOSE, Action.PUSH]
+
+
+def test_version_due_dates_are_planned_without_touching_the_name():
+    from redmine_sync.push import plan_versions
+
+    app = [{"milestone_id": 1, "ps_key": "MS_1", "version_id": 21, "name": "M1", "values": {"due_date": "2026-11-30"}}]
+    remote = {21: {"id": 21, "name": "リリース1（社内の呼び名）", "due_date": "2026-11-27", "updated_on": "x"}}
+    links = {"MS_1": {"link_id": 5, "issue_id": 21}}
+    [item] = plan_versions(app, links, remote, {5: {"due_date": "2026-11-27"}})
+    assert item.action == UPDATE and item.push_fields == {"due_date": "2026-11-30"}
+    # Redmine で期日を変えられていたら送らない
+    [item] = plan_versions(app, links, {21: {**remote[21], "due_date": "2026-12-10"}}, {5: {"due_date": "2026-11-30"}})
+    assert item.action == UNCHANGED and item.remote_changed
+    [item] = plan_versions(app, links, {}, {})
+    assert item.action == MISSING

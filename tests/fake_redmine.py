@@ -9,6 +9,8 @@
 - チケットの作成（POST /issues.json）と、作成時の開始日（start_date）
 - 親チケットでの絞り込み（parent_id）と、全ステータス（status_id=*）
 - チケットを開き直したときに closed_on を消す（実際の Redmine と同じ）
+- カテゴリ・バージョンの作成（POST /projects/:id/issue_categories.json・versions.json）と
+  バージョンの更新（PUT /versions/:id.json）。権限が無いときの 403 は manage_forbidden で起こす
 """
 
 from __future__ import annotations
@@ -85,6 +87,7 @@ class FakeRedmine:
         self.roles: dict[int, list[str]] = {}
         self.admin = False
         self.allowed_status_ids: list[int] | None = None  # None ならすべてのステータスに遷移できる
+        self.manage_forbidden = False  # PS: True ならカテゴリ・バージョンの作成・更新を 403 で断る
         self._lock = threading.RLock()
 
     # --- テスト用のデータ操作 ------------------------------------------------
@@ -409,6 +412,18 @@ class FakeRedmine:
                     return 403, {}
                 return 200, {"custom_fields": self.custom_fields}
             m = re.match(r"^/versions/(\d+)\.json$", path)
+            if m and method == "PUT":  # PS: バージョンの更新
+                v = self.versions.get(int(m.group(1)))
+                if v is None:
+                    return 404, {}
+                if self.manage_forbidden:
+                    return 403, {}
+                data = json.loads(body or b"{}").get("version", {})
+                for k in ("name", "due_date", "status", "description"):
+                    if k in data:
+                        v[k] = data[k] or None if k == "due_date" else data[k]
+                v["updated_on"] = now()
+                return 204, None
             if m:
                 v = self.versions.get(int(m.group(1)))
                 return (200, {"version": v}) if v else (404, {})
@@ -421,6 +436,33 @@ class FakeRedmine:
             if m:
                 u = self.users.get(int(m.group(1)))  # グループ・見えないユーザーは 404
                 return (200, {"user": u}) if u else (404, {})
+            m = re.match(r"^/projects/(\d+)/(versions|issue_categories)\.json$", path)
+            if m and method == "POST":  # PS: バージョン・カテゴリの作成
+                pid, kind = int(m.group(1)), m.group(2)
+                if not any(p["id"] == pid for p in self.projects):
+                    return 404, {}
+                if self.manage_forbidden:
+                    return 403, {}
+                data = json.loads(body or b"{}")
+                if kind == "versions":
+                    data = data.get("version", {})
+                    if not (data.get("name") or "").strip():
+                        return 422, {"errors": ["Name cannot be blank"]}
+                    if any(v["name"] == data["name"] and v["project"]["id"] == pid for v in self.versions.values()):
+                        return 422, {"errors": ["Name has already been taken"]}
+                    vid = max(self.versions, default=0) + 1
+                    v = self.add_version(vid, pid, data["name"], due_date=data.get("due_date") or None)
+                    return 201, {"version": v}
+                data = data.get("issue_category", {})
+                cats = self.categories.setdefault(pid, [])
+                if not (data.get("name") or "").strip():
+                    return 422, {"errors": ["Name cannot be blank"]}
+                if any(c["name"] == data["name"] for c in cats):
+                    return 422, {"errors": ["Name has already been taken"]}
+                cid = max([c["id"] for cs in self.categories.values() for c in cs], default=0) + 1
+                c = {"id": cid, "name": data["name"], "project": {"id": pid}}
+                cats.append(c)
+                return 201, {"issue_category": c}
             m = re.match(r"^/projects/(\d+)/versions\.json$", path)
             if m:
                 pid = int(m.group(1))
