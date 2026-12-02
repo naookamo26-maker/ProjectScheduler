@@ -2,3 +2,5 @@
 pandas>=2.0
 numpy>=1.24
 pywebview>=5.0
+# Redmine 連携の通信（redmine_sync/client.py。docs/redmine_integration_design.md §9）
+requests>=2.31
