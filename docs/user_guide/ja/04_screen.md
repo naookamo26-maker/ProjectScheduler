@@ -5,12 +5,12 @@
 <figure>
 <div class="annotated">
 <img src="images/gantt_tab.png" alt="メイン画面の各部">
-<span class="pin" style="left:27.8%;top:3.1%">1</span>
-<span class="pin" style="left:7.6%;top:8.4%">2</span>
-<span class="pin" style="left:92.5%;top:8.4%">3</span>
-<span class="pin" style="left:65.1%;top:1.2%">4</span>
-<span class="pin" style="left:25.0%;top:15.1%">5</span>
-<span class="pin" style="left:28.8%;top:98.4%">6</span>
+<span class="pin" style="left:37.0%;top:3.1%">1</span>
+<span class="pin" style="left:79.4%;top:6.6%">2</span>
+<span class="pin" style="left:94.6%;top:14.0%">3</span>
+<span class="pin" style="left:52.0%;top:1.1%">4</span>
+<span class="pin" style="left:18.9%;top:14.0%">5</span>
+<span class="pin" style="left:28.5%;top:98.4%">6</span>
 </div>
 <figcaption>メイン画面（ガントチャートタブを開いたところ）</figcaption>
 </figure>
@@ -18,8 +18,8 @@
 | | 部分 | 内容 |
 | --- | --- | --- |
 | <span class="pinref">1</span> | メニュー | ファイルの操作、元に戻す、オプション設定、バージョン情報 |
-| <span class="pinref">2</span> | 計画の状態帯 | 計画が「未確定」「確定済み」「変更案」のどの状態かを示します |
-| <span class="pinref">3</span> | 状態帯のボタン | 計画を確定する、変更を確定するなどの操作です（ガントチャートタブを開いているときだけ表示されます） |
+| <span class="pinref">2</span> | 計画の状態の札 | 計画が「未確定」「確定済み」「変更案」のどの状態かを示します。押すと、確定などの操作のメニューが開きます |
+| <span class="pinref">3</span> | 「確定する」ボタン | 計画を確定する、変更を確定する操作です（ガントチャートタブの操作の欄の右端） |
 | <span class="pinref">4</span> | タブ | 5つの画面を切り替えます |
 | <span class="pinref">5</span> | タブの中身 | 選んだタブの内容です |
 | <span class="pinref">6</span> | ステータスバー | 左に開いているファイル名、右にガントチャートの計算結果（作られたタスクの件数など）を表示します |
@@ -34,12 +34,13 @@
 
 ファイルの操作、元に戻す／やり直す、バージョン情報は「起動と初期設定」の章で説明します。
 
-## 計画の状態帯
+## 計画の状態の札
 
-どのタブを開いていても、タブの上に1本の帯が表示されます。
-帯の色と文字で、計画がいまどの状態にあるかが分かります。
+どのタブを開いていても、画面上部のタブの右に、計画の状態を示す札が表示されます。
+札の色と文字で、計画がいまどの状態にあるかが分かります。
+札を押すと、状態の説明と、確定・変更の破棄・全面再計画などの操作のメニューが開きます。
 
-| 状態 | 帯の色 | 意味 |
+| 状態 | 札の色 | 意味 |
 | --- | --- | --- |
 | 未確定 | 灰色 | 計画を試している段階です。条件を変えると日程が自由に組み直されます |
 | 確定済み | 緑 | 関係者と合意した日程が保存されています |

@@ -122,7 +122,7 @@ td .datefield:hover .date-pick:not(:disabled), td .datefield:focus-within .date-
   background: var(--surface); border-bottom: 1px solid var(--border); position: relative; z-index: 20;
 }
 /* 上部バーが狭いときは、ファイル名（…で省略できる）だけを縮める。メニュー・タブ・右のボタンは縮めない */
-.brand { flex: 0 1 260px; display: flex; align-items: center; gap: 9px; min-width: 40px; max-width: 260px; }
+.brand { flex: 0 1 260px; display: flex; align-items: center; gap: 9px; min-width: 120px; max-width: 260px; }
 .logo {
   flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: #fff;
   background: linear-gradient(135deg, #3b82f6, #6d5cf6); box-shadow: 0 2px 6px rgba(59, 92, 246, .35);
@@ -174,7 +174,8 @@ td .datefield:hover .date-pick:not(:disabled), td .datefield:focus-within .date-
 .tab:hover:not(:disabled):not([aria-selected="true"]) { color: var(--text); background: color-mix(in srgb, var(--surface) 60%, transparent); }
 .tab[aria-selected="true"] { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: var(--shadow-sm); }
 .tab:disabled { opacity: .45; }
-@media (max-width: 1250px) { .tab .tab-label { display: none; } .tab { padding: 6px 10px; } .tab[aria-selected="true"] .tab-label { display: inline; } }
+/* 上部バーに状態の札があるぶん、タブの名前は早めに（選択中のタブ以外）隠し、ファイル名の幅を残す */
+@media (max-width: 1440px) { .tab .tab-label { display: none; } .tab { padding: 6px 10px; } .tab[aria-selected="true"] .tab-label { display: inline; } }
 .tab-panel { flex: 1; min-height: 0; overflow: auto; background: var(--bg); display: flex; flex-direction: column; }
 
 /* 計画の確定の状態の札（上部バー）。幅は状態の名前によらず固定（押しても周りが左右に動かないように） */

@@ -92,12 +92,32 @@ class Shooter:
     def settle(self, ms=500):
         self.page.wait_for_timeout(ms)
 
+    def close_popups(self):
+        """前の場面で開いた小さな箱（状態の札のメニューなど）を閉じる。"""
+        if self.page.locator(".pop").count():
+            self.page.keyboard.press("Escape")
+            self.page.wait_for_selector(".pop", state="detached")
+
+    def plan_menu(self):
+        """上部バーの状態の札を押して、確定の操作のメニューを開く。"""
+        if not self.page.locator(".plan-pop").count():
+            self.page.click(".plan-chip")
+        self.page.wait_for_selector(".plan-pop")
+        self.settle(300)
+
+    def plan_action(self, action):
+        """状態の札のメニューから、確定の操作（replan・discard・clear など）を選ぶ。"""
+        self.page.wait_for_function("() => window.__ps.state.app.plan_band.ready")
+        self.plan_menu()
+        self.page.click(f".plan-pop .band-{action}")
+
     def gantt(self, name=None):
         """ガントチャートタブを開き、日程の計算が終わって描かれるのを待つ。"""
+        self.close_popups()
         self.tab(TAB_GANTT)
         self.page.wait_for_selector(".gcanvas")
         self.page.wait_for_function(
-            "window.__ps.gantt && window.__ps.gantt.model && document.querySelector('.plan-band button, .gstatus') !== null")
+            "window.__ps.gantt && window.__ps.gantt.model && document.querySelector('.plan-chip, .gstatus') !== null")
         self.page.wait_for_function("() => !document.querySelector('.statusbar').innerText.includes('計算中') "
                                     "&& !document.querySelector('.statusbar').innerText.includes('Calculating')")
         self.settle(700)
@@ -151,12 +171,12 @@ class Shooter:
         self.pins.setdefault(name, {})[number] = (round(left, 1), round(top, 1))
 
     def pin_el(self, name, number, locator, where="center"):
-        """要素の位置に丸を置く。where: center（中央）/ right（右の外）/ leftout（左の外）/ top（上端）/ topleft（左上）。
+        """要素の位置に丸を置く。where: center（中央）/ right（右の外）/ leftout（左の外）/ top（上端）/ topleft（左上）/ bottom（下の外）。
         文字や部品に重ならないよう、説明する要素の脇に置く。"""
         box = self.page.locator(locator).first.bounding_box()
         cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
         x, y = {"center": (cx, cy), "right": (box["x"] + box["width"] + 16, cy), "leftout": (box["x"] - 16, cy),
-                "top": (cx, box["y"]), "topleft": (box["x"] + 14, box["y"])}[where]
+                "top": (cx, box["y"]), "topleft": (box["x"] + 14, box["y"]), "bottom": (cx, box["y"] + box["height"] + 14)}[where]
         self.pin_point(name, number, x, y)
 
     def pin_text_end(self, name, number, locator):
@@ -289,7 +309,7 @@ def _gantt_drag(job, task, days):
     """Shift を押しながらバーをドラッグしている途中の場面。撮った後にボタンを離す（離すと編集が確定する）。"""
     def setup(s, path):
         s.gantt()
-        s.page.click("button:has-text('日単位')")
+        s.page.evaluate("window.__ps.gantt.setZoom(34)")  # 日単位（「表示」の箱のボタンと同じ倍率）
         s.settle(400)
         b = s.bar(job, task)
         s.page.evaluate("l => window.__ps.gantt.setSelection(l)", [b["i"]])
@@ -349,9 +369,9 @@ def _gantt_editor(job, task):
 
 def _plan_confirm(s, path):
     s.gantt()
-    s.page.wait_for_function("() => { const b = document.querySelector('.band-confirm'); return b && !b.disabled; }")
-    s.page.click(".band-confirm")
-    s.page.wait_for_function("document.querySelector('.plan-band').dataset.status === 'confirmed'")
+    s.page.wait_for_function("() => { const b = document.querySelector('.plan-confirm'); return b && !b.disabled; }")
+    s.page.click(".plan-confirm")
+    s.page.wait_for_function("document.querySelector('.plan-chip').dataset.status === 'confirmed'")
     s.settle(900)
     _fit_all(s)
 
@@ -400,6 +420,7 @@ def _zoom(job, task, before, after, swatch=None):
 def _jobs_plan(name):
     """変更案のジョブ作成タブ。「確定」列の見出しで並べ替え、変更のあるジョブ・未確定のジョブを上に集めてから選ぶ。"""
     def setup(s, path):
+        s.close_popups()
         s.tab(TAB_JOBS)
         s.page.wait_for_selector(".jheader")
         s.page.locator(".jheader >> text=/^確定$/").first.click()
@@ -423,15 +444,25 @@ def _jobs_of(name, wide=False):
 
 
 def _fit_all(s):
-    s.page.click("button:has-text('全体')")
+    s.page.evaluate("window.__ps.gantt.fit()")  # 全体表示（A キー・「表示」の箱の「全体」と同じ）
     s.settle(500)
+
+
+def _with_plan_menu(setup):
+    """場面を作ったあと、上部バーの状態の札のメニューを開いて撮る（状態の説明と、確定の操作が写るように）。"""
+    def wrapped(s, path):
+        result = setup(s, path)
+        s.page.wait_for_function("() => window.__ps.state.app.plan_band.ready")
+        s.plan_menu()
+        return result
+    return wrapped
 
 
 def _replan_dialog(s, path):
     _FakeDate.today_value = PLAN_TODAY
     try:
         s.gantt()
-        s.page.click(".band-replan")
+        s.plan_action("replan")
         s.page.wait_for_selector("#replan-base")
         s.settle(500)
         s.dialog_shot(path)
@@ -446,11 +477,11 @@ def _plan_replanned(s, path):
     _FakeDate.today_value = PLAN_TODAY
     try:
         s.gantt()
-        s.page.click(".band-replan")
+        s.plan_action("replan")
         s.page.wait_for_selector("#replan-base")
         s.page.fill("#replan-base", PLAN_TODAY.isoformat())
         s.page.click(".dialog .btn.primary")
-        s.page.wait_for_function("document.querySelector('.plan-band').dataset.status === 'draft'")
+        s.page.wait_for_function("document.querySelector('.plan-chip').dataset.status === 'draft'")
         s.settle(900)
         _fit_all(s)
     finally:
@@ -572,7 +603,7 @@ SWATCH_PAD = (24, 14)  # バーの左右・上下に足す余白（CSS ピクセ
 def _legend_swatches(s, path):
     """gantt_legend の場面: 通常・締切超過・固定どおりに置けない・開始日を固定、の4つを切り出す。"""
     s.gantt()
-    s.page.click("button:has-text('日単位')")
+    s.page.evaluate("window.__ps.gantt.setZoom(34)")  # 日単位（「表示」の箱のボタンと同じ倍率）
     s.settle(400)
     for name, job, task, right in (("swatch_normal", "通常のタスク", "制作", 0), ("swatch_overrun", "締切に間に合わない", "制作", 46),
                                    ("swatch_pin_conflict", "固定どおりに置けない", "制作", 0), ("swatch_pinned", "開始日を固定", "仕様作成", 0)):
@@ -590,7 +621,7 @@ def _status_swatches(s, path):
     s.on_db(mutate)
     s.reload()
     s.gantt()
-    s.page.click("button:has-text('日単位')")
+    s.page.evaluate("window.__ps.gantt.setZoom(34)")  # 日単位（「表示」の箱のボタンと同じ倍率）
     s.settle(500)
     s.swatch_bar("swatch_done", "通常のタスク", "仕様作成")
     s.swatch_bar("swatch_in_progress", "通常のタスク", "制作")
@@ -636,12 +667,12 @@ SHOTS = [
     ("placement_70", _placement_example(70), _show(TAB_GANTT)),
     ("placement_100", _placement_example(100), _show(TAB_GANTT)),
     # 6章 計画の確定と再計画（同じコピーに対して、この順に操作を重ねる）
-    ("plan_confirmed", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _plan_confirm),
-    ("plan_draft", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _plan_changes(_mutate_draft)),
+    ("plan_confirmed", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _with_plan_menu(_plan_confirm)),
+    ("plan_draft", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _with_plan_menu(_plan_changes(_mutate_draft))),
     ("plan_draft_changed", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _zoom("魔王", "組み込み", 40, 40, "swatch_baseline")),
     ("plan_draft_new", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _zoom("村人", "モデル制作", 50, 60, "swatch_unconfirmed")),
-    ("plan_draft_jobs", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _jobs_plan("魔王")),
-    ("plan_draft_large", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _plan_changes(_mutate_large)),
+    ("plan_draft_jobs", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _with_plan_menu(_jobs_plan("魔王"))),
+    ("plan_draft_large", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _with_plan_menu(_plan_changes(_mutate_large))),
     ("plan_draft_large_zoom", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _zoom("魔王", "モーション制作", 130, 70)),
     ("plan_replan_dialog", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _replan_dialog),
     ("plan_replanned", _copy_of(NEW_TITLE, "新作タイトルの制作.pschedule", ("plan",)), _plan_replanned),
@@ -653,16 +684,16 @@ SHOTS = [
 def _pins_gantt_tab(s):
     n = "gantt_tab"
     s.pin_el(n, 1, ".menubar .menu > button:has-text('ヘルプ')", "right")  # メニューの並びの右端（メニュー全体を指す）
-    s.pin_el(n, 2, ".plan-band .title", "right")
-    s.pin_el(n, 3, ".band-confirm", "leftout")
+    s.pin_el(n, 2, ".plan-chip", "bottom")  # 上部バーの状態の札
+    s.pin_el(n, 3, ".plan-confirm", "bottom")  # ガントのツールバーの確定のボタン
     s.pin_el(n, 4, ".tab:has-text('ガントチャート')", "top")
-    s.pin_text_end(n, 5, ".gbar .collapse-head")  # タブの中身（操作の欄の絞り込みのボタンを指す）
+    s.pin_el(n, 5, ".filter-btn", "bottom")  # タブの中身（操作の欄の絞り込みのボタンを指す）
     s.pin_text_end(n, 6, ".statusbar .path bdi")
 
 
 def _pins_legend(s):
     n = "gantt_legend"
-    s.pin_el(n, 1, ".galert", "topleft")
+    s.pin_el(n, 1, ".late-chip", "right")  # 締切に間に合わないジョブの数（押すと警告の文）
     box = s.page.locator(".gscroll").bounding_box()
     ms = s.page.evaluate("window.__ps.gantt.model.data.milestones.map((m) => [m.name, m.day])")
     day = next(d for name, d in ms if name == "締切")
@@ -674,13 +705,13 @@ def _pins_legend(s):
 
 
 def _pins_plan_confirmed(s):
-    s.pin_el("plan_confirmed", 1, ".plan-band .title", "right")
-    s.pin_el("plan_confirmed", 2, ".band-buttons", "leftout")
+    s.pin_el("plan_confirmed", 1, ".plan-chip", "leftout")
+    s.pin_el("plan_confirmed", 2, ".plan-pop-actions", "leftout")
 
 
 def _pins_plan_draft(s):
-    s.pin_text_end("plan_draft", 1, ".plan-band .detail")
-    s.pin_el("plan_draft", 2, ".band-buttons", "leftout")
+    s.pin_el("plan_draft", 1, ".plan-pop-head span", "leftout")
+    s.pin_el("plan_draft", 2, ".plan-pop-actions", "leftout")
 
 
 def _pins_changed(s):
@@ -691,7 +722,7 @@ def _pins_changed(s):
 
 def _pins_jobs_draft(s):
     n = "plan_draft_jobs"
-    s.pin_text_end(n, 1, ".plan-band .detail")
+    s.pin_el(n, 1, ".plan-pop-head span", "leftout")
     s.pin_el(n, 2, "th:has-text('確定日程')")
     s.pin_el(n, 3, ".jrow:has(.plan-unconfirmed) .c-plan")
     s.pin_el(n, 4, ".jrow:has(.plan-changed) .c-plan")
