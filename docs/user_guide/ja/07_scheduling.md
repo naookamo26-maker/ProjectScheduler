@@ -39,9 +39,9 @@
 <figure>
 <div class="annotated">
 <img src="images/tutorial_4_gantt.png" alt="優先度の順に進む仕様作成">
-<span class="pin" style="left:27.8%;top:25.8%">1</span>
-<span class="pin" style="left:29.7%;top:31.5%">2</span>
-<span class="pin" style="left:39.2%;top:37.2%">3</span>
+<span class="pin" style="left:27.8%;top:25.2%">1</span>
+<span class="pin" style="left:29.7%;top:30.0%">2</span>
+<span class="pin" style="left:39.2%;top:34.8%">3</span>
 </div>
 <figcaption>プランナーのライン数が 1 のとき（「クイックスタート」の手順4）</figcaption>
 </figure>
