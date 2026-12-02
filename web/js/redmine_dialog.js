@@ -1,5 +1,8 @@
-// Redmine 連携のダイアログ（ファイル → Redmine 連携…）。段階1: 接続・点検・対応づけ・取得して確認
-// （docs/redmine_integration_design.md §11）。Redmine へは書き込まない。処理は webapp/redmine.py。
+// Redmine 連携の画面（docs/redmine_integration_design.md §11）。処理は webapp/redmine.py。
+// - 「Redmine 接続設定…」: 接続・点検・対応づけ（RedmineDialog）
+// - 「Redmine のチケットを確認…」: 窓いっぱいの画面でチケットを取得して確認（RedmineReview）。設定と分けたのは、
+//   チケットが数百件になると設定のダイアログの中では見られないため。後の段階の取り込み・送信の確認もここに足す
+// どちらも Redmine へは書き込まない（段階1）。
 //
 // Remi（同じ作者の Redmine クライアント）で試した作りに合わせている:
 // - プロジェクトの画面の URL を入れても、接続テストが Redmine のトップのアドレスとプロジェクトに分けて欄を直す
@@ -77,38 +80,83 @@ function Mapping({ probe, mapping, setMapping }) {
   </div>`;
 }
 
-function Preview({ data }) {
+function matches(i, filter) {
+  if (filter.role && i.role !== filter.role) return false;
+  if (filter.state === "unmapped") { if (i.state) return false; } else if (filter.state && i.state !== filter.state) return false;
+  if (filter.problems && i.state && !(i.category && !i.team && i.role !== "job")) return false;
+  const q = filter.query.trim().toLowerCase();
+  return !q || i.subject.toLowerCase().includes(q) || String(i.id) === q.replace(/^#/, "");
+}
+
+// 窓いっぱいの、チケットの確認の画面
+function RedmineReview({ close }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [filter, setFilter] = useState({ role: "", state: "", problems: false, query: "" });
+  const load = async () => {
+    setLoading(true); setError(null);
+    try { setData(await call("redmine_preview")); } catch (e) { setError(e.message); }
+    setLoading(false);
+  };
+  useEffect(() => { load(); }, []);
+  const set = (k, v) => setFilter({ ...filter, [k]: v });
   const states = STATE_LABELS();
   const roles = ROLE_LABELS();
-  const c = data.counts;
-  const u = data.unmapped;
-  return html`<div class="rm-preview">
-    <div class="rm-summary">
-      <span class="chip-s">${tr("チケット {n}件", { n: data.total })}</span>
-      ${Object.entries(c.roles).map(([k, n]) => html`<span class="chip-s" key=${k}>${roles[k]} ${n}</span>`)}
-      ${Object.entries(states).map(([k, label]) => html`<span class=${"chip-s st-" + k} key=${k}>${label} ${c.states[k]}</span>`)}
-      ${c.states.unmapped > 0 && html`<span class="chip-s warn">${tr("状態の対応なし {n}", { n: c.states.unmapped })}</span>`}
+  const rows = data ? data.issues.filter((i) => matches(i, filter)) : [];
+  const c = data && data.counts;
+  const u = data && data.unmapped;
+  return html`<div class="body redmine-review">
+      <div class="rm-toolbar">
+        <button class="btn rm-reload" disabled=${loading} onClick=${load}>
+          ${loading ? html`<i class="spinner"></i> ${tr("取得しています…")}` : tr("取得し直す")}</button>
+        <span class="hint">${tr("Redmine には書き込みません。")}${data ? " " + data.base_url : ""}</span>
+        <span class="grow"></span>
+        <select class="rm-filter-role" value=${filter.role} onChange=${(e) => set("role", e.target.value)}>
+          <option value="">${tr("すべての役割")}</option>
+          ${Object.entries(roles).map(([k, label]) => html`<option value=${k}>${label}</option>`)}</select>
+        <select class="rm-filter-state" value=${filter.state} onChange=${(e) => set("state", e.target.value)}>
+          <option value="">${tr("すべての状態")}</option>
+          ${Object.entries(states).map(([k, label]) => html`<option value=${k}>${label}</option>`)}
+          <option value="unmapped">${tr("対応なし")}</option></select>
+        <label class="rm-filter-problems"><input type="checkbox" checked=${filter.problems}
+          onChange=${(e) => set("problems", e.target.checked)} /> ${tr("対応づけに問題のあるものだけ")}</label>
+        <input type="search" class="rm-search" placeholder=${tr("題名・番号で探す")} value=${filter.query}
+          onInput=${(e) => set("query", e.target.value)} />
+      </div>
+      ${error && html`<div class="rm-result error"><div><div>${tr("取得できませんでした。")}</div><div class="detail">${error}</div></div></div>`}
+      ${data && html`<div class="rm-summary">
+        <span class="chip-s">${tr("チケット {n}件", { n: data.total })}</span>
+        ${Object.entries(c.roles).map(([k, n]) => html`<span class="chip-s" key=${k}>${roles[k]} ${n}</span>`)}
+        ${Object.entries(states).map(([k, label]) => html`<span class=${"chip-s st-" + k} key=${k}>${label} ${c.states[k]}</span>`)}
+        ${c.states.unmapped > 0 && html`<span class="chip-s warn">${tr("状態の対応なし {n}", { n: c.states.unmapped })}</span>`}
+        ${rows.length !== data.issues.length && html`<span class="chip-s">${tr("表示 {n}件", { n: rows.length })}</span>`}
+      </div>`}
+      ${data && (u.statuses.length || u.categories.length || u.versions.length) ? html`<ul class="rm-unmapped">
+        ${u.statuses.length > 0 && html`<li>${tr("対応づけていないステータス: {names}", { names: u.statuses.join(", ") })}</li>`}
+        ${u.categories.length > 0 && html`<li>${tr("対応するチームの無いカテゴリ: {names}", { names: u.categories.join(", ") })}</li>`}
+        ${u.versions.length > 0 && html`<li>${tr("対応するマイルストーンの無いバージョン: {names}", { names: u.versions.join(", ") })}</li>`}
+      </ul>` : ""}
+      ${data && html`<p class="hint">${tr("まだチケットとタスクを結び付けていないため、役割はチケットの親子関係から推しています（親の無いチケット＝ジョブ、その子＝タスク、さらにその下＝分割）。")}
+        ${data.shown < data.total ? " " + tr("先頭の {n}件を表示しています。", { n: data.shown }) : ""}</p>`}
+      ${data && html`<div class="table-scroll rm-issues"><table class="grid">
+        <thead><tr><th>#</th><th>${tr("題名")}</th><th>${tr("役割")}</th><th>${tr("ステータス")}</th><th>${tr("状態")}</th>
+          <th>${tr("カテゴリ → チーム")}</th><th>${tr("バージョン → マイルストーン")}</th><th>${tr("開始日")}</th><th>${tr("期日")}</th><th>${tr("担当者")}</th></tr></thead>
+        <tbody>${rows.map((i) => html`<tr key=${i.id} class=${"role-" + i.role}>
+          <td class="num">${i.id}</td>
+          <td class="subject" style=${{ paddingLeft: `${6 + i.depth * 16}px` }}>${i.subject}</td>
+          <td>${roles[i.role]}</td><td>${i.status}</td>
+          <td class=${i.state ? "st-" + i.state : "warn"}>${i.state ? states[i.state] : tr("対応なし")}</td>
+          <td class=${i.category && !i.team && i.role !== "job" ? "warn" : ""}>${i.category
+            ? (i.team ? `${i.category} → ${i.team}` : `${i.category} → ${tr("対応なし")}`) : "—"}</td>
+          <td class=${i.version && !i.milestone ? "warn" : ""}>${i.version
+            ? (i.milestone ? `${i.version} → ${i.milestone}` : `${i.version} → ${tr("対応なし")}`) : "—"}</td>
+          <td>${i.start_date || "—"}</td><td>${i.due_date || "—"}</td><td>${i.assigned_to || "—"}</td>
+        </tr>`)}
+        ${rows.length === 0 && html`<tr class="empty-row"><td colspan="10">${tr("条件に合うチケットはありません")}</td></tr>`}
+        </tbody></table></div>`}
     </div>
-    ${(u.statuses.length || u.categories.length || u.versions.length) ? html`<ul class="rm-unmapped">
-      ${u.statuses.length > 0 && html`<li>${tr("対応づけていないステータス: {names}", { names: u.statuses.join(", ") })}</li>`}
-      ${u.categories.length > 0 && html`<li>${tr("対応するチームの無いカテゴリ: {names}", { names: u.categories.join(", ") })}</li>`}
-      ${u.versions.length > 0 && html`<li>${tr("対応するマイルストーンの無いバージョン: {names}", { names: u.versions.join(", ") })}</li>`}
-    </ul>` : ""}
-    <p class="hint">${tr("まだチケットとタスクを結び付けていないため、役割はチケットの親子関係から推しています（親の無いチケット＝ジョブ、その子＝タスク、さらにその下＝分割）。")}
-      ${data.shown < data.total ? " " + tr("先頭の {n}件を表示しています。", { n: data.shown }) : ""}</p>
-    <div class="table-scroll rm-issues"><table class="grid">
-      <thead><tr><th>#</th><th>${tr("題名")}</th><th>${tr("役割")}</th><th>${tr("ステータス")}</th><th>${tr("状態")}</th>
-        <th>${tr("カテゴリ → チーム")}</th><th>${tr("開始日")}</th><th>${tr("期日")}</th><th>${tr("担当者")}</th></tr></thead>
-      <tbody>${data.issues.map((i) => html`<tr key=${i.id} class=${"role-" + i.role}>
-        <td class="num">${i.id}</td>
-        <td class="subject" style=${{ paddingLeft: `${6 + i.depth * 16}px` }}>${i.subject}</td>
-        <td>${roles[i.role]}</td><td>${i.status}</td>
-        <td class=${i.state ? "st-" + i.state : "warn"}>${i.state ? states[i.state] : tr("対応なし")}</td>
-        <td class=${i.category && !i.team && i.role !== "job" ? "warn" : ""}>${i.category
-          ? (i.team ? `${i.category} → ${i.team}` : `${i.category} → ${tr("対応なし")}`) : "—"}</td>
-        <td>${i.start_date || "—"}</td><td>${i.due_date || "—"}</td><td>${i.assigned_to || "—"}</td>
-      </tr>`)}</tbody></table></div>
-  </div>`;
+    <div class="buttons"><button class="btn primary" onClick=${() => close(null)}>${tr("閉じる")}</button></div>`;
 }
 
 export function RedmineDialog({ options, close }) {
@@ -121,13 +169,9 @@ export function RedmineDialog({ options, close }) {
   const [testedWith, setTestedWith] = useState(null);
   const [mapping, setMapping] = useState(null);
   const [saved, setSaved] = useState(!!init.config);
-  const [preview, setPreview] = useState(null);
-  const [loading, setLoading] = useState(false);
   const inputs = `${url.trim().replace(/\/+$/, "")}\n${project.trim()}\n${key.trim()}`;
   const tested = probe && testedWith === inputs;
   const canTest = url.trim() && (key.trim() || init.has_key);
-
-  useEffect(() => { setPreview(null); }, [saved]);
 
   const test = async () => {
     setResult({ kind: "busy", text: tr("接続しています…") });
@@ -154,15 +198,8 @@ export function RedmineDialog({ options, close }) {
     } catch (e) { await showError(e, tr("保存できません")); }
   };
 
-  const fetchPreview = async () => {
-    setLoading(true);
-    try { setPreview(await call("redmine_preview")); } catch (e) { await showError(e, tr("取得できません")); }
-    setLoading(false);
-  };
-
   const saveHint = !tested ? tr("接続先を変えたときは、保存の前に接続テストを行ってください。")
     : !probe.usable ? tr("点検で × の項目を直してから保存してください。") : "";
-  const dirty = !saved || (tested && testedWith !== null && key.trim() !== "");
 
   return html`<div class="body redmine-dialog">
       <fieldset class="group"><legend>${tr("接続")}</legend>
@@ -188,17 +225,10 @@ export function RedmineDialog({ options, close }) {
         <div class="hint">${tr("同じ名前のものは自動で対応づけています。違う名前で運用しているものは選び直してください。")}</div>
         <${Mapping} probe=${probe} mapping=${mapping} setMapping=${setMapping} />
       </fieldset>`}
-      <fieldset class="group"><legend>${tr("取得して確認（読み取りだけ）")}</legend>
-        <div class="row">
-          <button class="btn rm-fetch" disabled=${!saved || loading} onClick=${fetchPreview}>
-            ${loading ? html`<i class="spinner"></i> ${tr("取得しています…")}` : tr("チケットを取得して確認")}</button>
-          <span class="hint">${saved ? tr("Redmine には書き込みません。") : tr("接続設定を保存すると使えます。")}</span>
-        </div>
-        ${preview && html`<${Preview} data=${preview} />`}
-      </fieldset>
     </div>
     <div class="buttons">
       <span class="muted save-hint left">${probe ? saveHint : ""}</span>
+      ${saved && html`<button class="btn rm-open-review" onClick=${() => close("review")}>${tr("チケットを確認…")}</button>`}
       <button class="btn" onClick=${() => close(null)}>${tr("閉じる")}</button>
       <button class="btn primary rm-save" disabled=${!tested || !probe.usable} onClick=${save}>${tr("保存")}</button>
     </div>`;
@@ -207,5 +237,10 @@ export function RedmineDialog({ options, close }) {
 export async function showRedmine() {
   let state;
   try { state = await call("redmine_state"); } catch (e) { await showError(e); return; }
-  await showDialog({ title: tr("Redmine 連携"), component: RedmineDialog, options: { state }, wide: true });
+  const choice = await showDialog({ title: tr("Redmine 接続設定"), component: RedmineDialog, options: { state }, wide: true });
+  if (choice === "review") await showRedmineReview();
+}
+
+export async function showRedmineReview() {
+  await showDialog({ title: tr("Redmine のチケットの確認"), component: RedmineReview, options: {}, full: true });
 }

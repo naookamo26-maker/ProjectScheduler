@@ -1,5 +1,5 @@
-"""Redmine 連携のダイアログの画面テスト（Playwright）。偽 Redmine を相手に、ファイルメニューから開いて
-接続テスト → 対応づけ → 保存 → 取得して確認、を画面で確かめる。"""
+"""Redmine 連携の画面テスト（Playwright）。偽 Redmine を相手に、ファイルメニューの「Redmine 接続設定…」で
+接続テスト → 対応づけ → 保存し、「Redmine のチケットを確認…」（窓いっぱいの画面）で取得して確認する。"""
 
 import pytest
 
@@ -57,9 +57,9 @@ def opened(app, page, tmp_path):
 
 
 def test_connect_map_save_and_preview(app, page, fake, opened):
-    menu(page, "ファイル", "Redmine 連携")
-    page.wait_for_selector(".dialog h2:has-text('Redmine 連携')")
-    assert page.is_disabled(".rm-save") and page.is_disabled(".rm-fetch")
+    menu(page, "ファイル", "Redmine 接続設定")
+    page.wait_for_selector(".dialog h2:has-text('Redmine 接続設定')")
+    assert page.is_disabled(".rm-save") and page.locator(".rm-open-review").count() == 0
     # プロジェクトの画面の URL を貼っても、トップのアドレスとプロジェクトに分けて欄を直す
     page.fill(".rm-url", fake.base_url + "/projects/p1/issues")
     page.fill(".rm-key", API_KEY)
@@ -77,15 +77,29 @@ def test_connect_map_save_and_preview(app, page, fake, opened):
     config = on_db(app, lambda db: db.get_redmine_config())
     assert config["project_identifier"] == "p1" and API_KEY not in str(config)
 
-    page.click(".rm-fetch")
+    # 確認は、設定とは別の窓いっぱいの画面で開く（開くと取得する）
+    page.click(".rm-open-review")
+    page.wait_for_selector(".dialog.full h2:has-text('Redmine のチケットの確認')")
     page.wait_for_selector(".rm-issues tbody tr")
     assert page.locator(".rm-issues tbody tr").count() == 4
     assert page.inner_text(".rm-issues tbody tr:nth-child(4)").find("分割") >= 0
     assert "設計チーム → 設計チーム" in page.inner_text(".rm-issues tbody tr:nth-child(2)")
+    # 絞り込み・検索
+    page.select_option(".rm-filter-role", "task")
+    assert page.locator(".rm-issues tbody tr").count() == 2
+    page.fill(".rm-search", "実装")
+    assert page.locator(".rm-issues tbody tr").count() == 1
+    page.click(".dialog .buttons .btn.primary")
+    page.wait_for_selector(".dialog", state="detached")
+
+    # ファイルメニューから直接開ける
+    menu(page, "ファイル", "Redmine のチケットを確認")
+    page.wait_for_selector(".rm-issues tbody tr")
+    assert page.locator(".rm-issues tbody tr").count() == 4
 
 
 def test_a_wrong_key_is_explained(page, fake, opened):
-    menu(page, "ファイル", "Redmine 連携")
+    menu(page, "ファイル", "Redmine 接続設定")
     page.fill(".rm-url", fake.base_url)
     page.fill(".rm-project", "p1")
     page.fill(".rm-key", "wrong")
@@ -93,3 +107,9 @@ def test_a_wrong_key_is_explained(page, fake, opened):
     page.wait_for_selector(".rm-result.error")
     assert "APIアクセスキーが正しくありません" in page.inner_text(".rm-result")
     assert page.is_disabled(".rm-save")
+
+
+def test_review_without_settings_explains_what_to_do(page, opened):
+    menu(page, "ファイル", "Redmine のチケットを確認")
+    page.wait_for_selector(".redmine-review .rm-result.error")
+    assert "先に接続設定を保存してください" in page.inner_text(".redmine-review .rm-result")

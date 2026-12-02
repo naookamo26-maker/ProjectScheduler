@@ -440,6 +440,8 @@ def test_a_job_specific_task_is_added_edited_undone_and_deleted(app, page, ids):
     assert page.locator("table.tasks tbody tr td.t-name").all_inner_texts() == ["設計", "実装", "追加修正固有", "検証"]
     # 同じワークフローの他のジョブには無い
     select(page, ids["j2"])
+    # 切り替えた直後はジョブ1の表が残っているので、読み直して置き換わるのを待つ
+    page.wait_for_function("document.querySelectorAll('table.tasks tbody tr').length === 3")
     assert page.locator("table.tasks .local-badge").count() == 0
 
     # 編集（名前を変える）

@@ -13,7 +13,7 @@ import { GanttTab } from "./tab_gantt.js";
 import { planLabels, runPlanAction, useCanConfirmSelected } from "./plan_actions.js";
 import { Popover } from "./popover.js";
 import { JobsTab } from "./tab_jobs.js";
-import { showRedmine } from "./redmine_dialog.js";
+import { showRedmine, showRedmineReview } from "./redmine_dialog.js";
 import { state, update, useStore } from "./store.js";
 
 // ---- メニュー ---------------------------------------------------------------------------------
@@ -90,7 +90,8 @@ export function MenuBar() {
     { label: menuLabel(tr("保存(&S)")), shortcut: "Ctrl+S", run: save, disabled: !isOpen },
     { label: menuLabel(tr("名前を付けて保存(&A)...")), shortcut: "Ctrl+Shift+S", run: saveAs, disabled: !isOpen },
     "-",
-    { label: menuLabel(tr("Redmine 連携(&R)...")), run: showRedmine, disabled: !isOpen },
+    { label: menuLabel(tr("Redmine 接続設定(&R)...")), run: showRedmine, disabled: !isOpen },
+    { label: menuLabel(tr("Redmine のチケットを確認(&K)...")), run: showRedmineReview, disabled: !isOpen },
     "-",
     { label: menuLabel(tr("終了(&X)")), run: quit },
   ];
@@ -236,7 +237,7 @@ export function DialogHost() {
   const choose = (value) => dialog.resolve(value === "__input__" ? (inputRef.current ? inputRef.current.value : "") : value);
   const Component = dialog.component;
   return html`<div class="backdrop" role="presentation">
-    <div class=${"dialog" + (dialog.wide ? " wide" : "")} role="dialog" aria-modal="true" aria-label=${dialog.title}>
+    <div class=${"dialog" + (dialog.wide ? " wide" : "") + (dialog.full ? " full" : "")} role="dialog" aria-modal="true" aria-label=${dialog.title}>
       <h2>${dialog.title}</h2>
       ${Component
         ? html`<${Component} options=${dialog.options} close=${dialog.resolve} />`

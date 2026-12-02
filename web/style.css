@@ -1021,8 +1021,19 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .dialog .body .row.sub { padding-left: 20px; }
 .dialog .body .hint { color: var(--text-muted); }
 
-/* Redmine 連携のダイアログ（web/js/redmine_dialog.js） */
+/* 窓いっぱいのダイアログ（Redmine のチケットの確認） */
+.dialog.full { width: calc(100vw - 32px); height: calc(100vh - 32px); }
+/* Redmine 連携の画面（web/js/redmine_dialog.js） */
+.dialog .body.redmine-review { flex: 1; min-height: 0; white-space: normal; display: flex; flex-direction: column; gap: 4px; }
+.rm-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.rm-toolbar .grow { flex: 1; }
+.rm-toolbar .hint { font-size: 12px; color: var(--text-muted); }
+.rm-toolbar .rm-search { width: 14em; }
+.redmine-review .rm-issues { flex: 1; min-height: 0; max-height: none; }
+.redmine-review .hint { font-size: 12px; margin: 2px 0; color: var(--text-muted); }
 .dialog .body.redmine-dialog { flex: 1; min-height: 0; white-space: normal; }
+/* 接続設定は中身の高さに合わせる（.wide の高さの固定を外す） */
+.dialog.wide:has(.redmine-dialog) { height: auto; max-height: calc(100vh - 32px); }
 .redmine-dialog .row input.rm-url, .redmine-dialog .row input.rm-project, .redmine-dialog .row input.rm-key { flex: 1; }
 .redmine-dialog .hint { font-size: 12px; margin: 2px 0 6px; }
 .rm-test-row { display: flex; align-items: flex-start; gap: 12px; margin: 8px 0 4px; }
