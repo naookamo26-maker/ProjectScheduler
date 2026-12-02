@@ -526,12 +526,14 @@ export function GanttTab() {
               <button class="btn small" onClick=${() => zoom(14)}>${tr("週単位")}</button>
               <button class="btn small" onClick=${() => zoom(34)}>${tr("日単位")}</button>
             </span>
+            <hr class="pop-sep" />
             <span class="pop-label">${tr("密度")}</span>
             <span class="seg density" title=${tr("表示の密度（俯瞰: 1ジョブ1行で全ジョブを縦に収める）")}>
               ${[["normal", tr("標準")], ["compact", tr("コンパクト")], ["overview", tr("俯瞰")]].map(([d, label]) => html`<button key=${d}
                 class=${"btn small" + (prefs && prefs.density === d ? " on" : "")} aria-pressed=${!!(prefs && prefs.density === d)}
                 onClick=${() => setPref({ density: d })}>${label}</button>`)}
             </span>
+            <hr class="pop-sep" />
             <span class="pop-label">${tr("並び")}</span>
             <span class="pop-row">
               ${prefs && sel("grouping", prefs.grouping, [["all", tr("全体")], ["workflow", tr("ワークフロー別")], ["dependency", tr("依存のつながり")]])}
@@ -543,6 +545,7 @@ export function GanttTab() {
             <span class="pop-row"><button class=${"btn small resort" + (stale ? " stale" : "")} title=${tr("編集などで、行が選んだ並び順どおりではなくなっています。押すと並べ直します。")}
               onClick=${() => setResortTick((n) => n + 1)}>${tr("並べ直す")}</button>
               ${stale && html`<span class="pop-note">${tr("並び順どおりではなくなっています")}</span>`}</span>
+            <hr class="pop-sep" />
             <span class="pop-label">${tr("依存の矢印")}</span>
             <span class="pop-row">${prefs && sel("arrows", prefs.arrows, [["none", tr("表示しない")], ["selected", tr("選択中のみ")], ["all", tr("すべて")]])}</span>
           </div>

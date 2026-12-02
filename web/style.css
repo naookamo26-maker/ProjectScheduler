@@ -206,6 +206,8 @@ td .datefield:hover .date-pick:not(:disabled), td .datefield:focus-within .date-
 .pop-text { font-size: 12px; color: var(--text-muted); line-height: 1.55; white-space: pre-wrap; max-width: 420px; margin-bottom: 8px; }
 .pop-check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
 .pop-grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; }
+/* 箱の中の項目の区切り（左の名前の列から右端まで） */
+.pop-sep { grid-column: 1 / -1; width: 100%; margin: 2px 0; border: 0; border-top: 1px solid var(--border); }
 .pop-label { font-size: 11.5px; font-weight: 600; color: var(--text-muted); white-space: nowrap; }
 .pop-row { display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
 .pop-row select { padding: 2px 6px; font-size: 13px; min-height: 26px; }
