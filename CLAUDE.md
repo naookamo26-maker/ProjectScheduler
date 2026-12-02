@@ -124,6 +124,7 @@
 | `docs/packaging.md` | 配布物（`.exe`・利用者ガイドPDF）の作り方（`build.py`） | `build.py`・`packaging/`・ビルドを触るとき |
 | `docs/user_guide/` | 利用者向けドキュメント（原稿・撮影/ビルドの手順・執筆方針は`outline.md`） | 利用者向けドキュメントを書く・直すとき。画面を変えたら画像の撮り直しを検討する |
 | `docs/project_analysis_tab_design.md` (337行) | プロジェクト分析タブ（実装中）の設計案 | プロジェクト分析タブの実装・仕様を検討するときだけ |
+| `docs/redmine_integration_design.md` | Redmine 連携の設計案（項目ごとの正・3者比較・変更案としての取り込み・着手順） | Redmine 連携を設計・実装するときだけ |
 | `docs/web_migration_plan.md` | 画面の Web 化（PySide6 → pywebview）の移行の記録・画面の見直しの記録 | Web 版の画面の設計判断を調べるとき・`prototype/webview_jobs/` を触るとき |
 
 コードを読むときは、まず`grep -n`で対象の定義位置を特定し、その周辺だけを読む。
