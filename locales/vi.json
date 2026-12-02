@@ -688,5 +688,11 @@
  "依存テンプレートはありません": "Không có mẫu phụ thuộc",
  "サードパーティのライセンス": "Giấy phép bên thứ ba",
  "配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。": "Nội dung giống tệp THIRD_PARTY_LICENSES.txt trong thư mục phân phối.",
- "+{days}日": "+{days} ngày"
+ "+{days}日": "+{days} ngày",
+ "標準": "Tiêu chuẩn",
+ "コンパクト": "Thu gọn",
+ "俯瞰": "Toàn cảnh",
+ "表示の密度（俯瞰: 1ジョブ1行で全ジョブを縦に収める）": "Mật độ hiển thị (Toàn cảnh: mỗi hạng mục một dòng, hiển thị vừa tất cả theo chiều dọc)",
+ "ダブルクリックで、このジョブを標準の表示で開く": "Nhấp đúp để mở hạng mục này ở chế độ xem tiêu chuẩn",
+ "密度": "Mật độ"
 }

@@ -832,3 +832,23 @@ def test_a_and_f_keys_work_while_a_non_text_control_has_focus_but_not_while_typi
     page.click("#gantt-q")
     page.keyboard.press("a")  # 検索欄では文字として入る
     assert ppd() == 3 and page.locator("#gantt-q").input_value() == "a"
+
+
+def test_density_buttons_switch_to_compact_and_an_overview_that_fits_all_jobs(page, ids, app):
+    """表示の密度: コンパクトは行が低くなり、俯瞰は1ジョブ1行で縦に収まる。ダブルクリックで標準に戻って拡大する。選んだ密度は覚える。"""
+    open_gantt(page)
+    height = lambda: page.evaluate("document.querySelector('.gspacer').offsetHeight")  # noqa: E731
+    normal = height()
+    page.click(".density .btn:has-text('コンパクト')")
+    page.wait_for_function("window.__ps.gantt.density === 'compact'")
+    assert height() < normal
+    page.click(".density .btn:has-text('俯瞰')")
+    page.wait_for_function("window.__ps.gantt.density === 'overview'")
+    assert height() <= page.locator(".gscroll").bounding_box()["height"]
+    assert app.settings.get_ui_state("gantt/density") == "overview"
+    r = page.evaluate("window.__ps.gantt.barRect(0)")
+    box = page.locator(".gscroll").bounding_box()
+    page.mouse.dblclick(box["x"] + (r["x1"] + r["x2"]) / 2, box["y"] + r["y"] + r["h"] / 2)
+    page.wait_for_function("window.__ps.gantt.density === 'normal'")
+    assert page.evaluate("window.__ps.gantt.selected.length") > 0
+    assert page.locator(".density .btn[aria-pressed='true']").inner_text() == "標準"

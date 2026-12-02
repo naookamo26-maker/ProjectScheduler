@@ -688,5 +688,11 @@
  "依存テンプレートはありません": "No dependency templates",
  "サードパーティのライセンス": "Third-party licenses",
  "配布フォルダの THIRD_PARTY_LICENSES.txt と同じ内容です。": "Same as THIRD_PARTY_LICENSES.txt in the distribution folder.",
- "+{days}日": "+{days}d"
+ "+{days}日": "+{days}d",
+ "標準": "Standard",
+ "コンパクト": "Compact",
+ "俯瞰": "Overview",
+ "表示の密度（俯瞰: 1ジョブ1行で全ジョブを縦に収める）": "Display density (Overview: one row per job, all jobs fit vertically)",
+ "ダブルクリックで、このジョブを標準の表示で開く": "Double-click to open this job in the standard view",
+ "密度": "Density"
 }

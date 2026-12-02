@@ -16,7 +16,12 @@ import { tr } from "./i18n.js";
 const NAME_W = 230;   // 左のジョブ名の列
 const HEAD_H = 64;    // 上の日付・マイルストーンの帯（1段目: マイルストーン・今日、2段目: 年・月、3段目: 週・日）
 const HEAD_ROW1 = 24; // 1段目の高さ
-const LANE = 30, BAR = 22, PAD = 8;
+// 1段の高さ・バーの高さ・ジョブの行の上下の余白。表示の密度（setDensity）で変わる
+let LANE = 30, BAR = 22, PAD = 8;
+// 表示の密度: normal（標準）・compact（コンパクト: 細いバー、文字はジョブ名だけ）・
+// overview（俯瞰: 1ジョブ1行。タスクの期間を1本に重ね、全ジョブが縦に収まる高さに自動で合わせる）
+const DENSITY = { normal: { LANE: 30, BAR: 22, PAD: 8 }, compact: { LANE: 13, BAR: 9, PAD: 3 } };
+const OVERVIEW_MIN = 3, OVERVIEW_MAX = 14; // 俯瞰の1行の高さの範囲（px）
 const RADIUS = 6;     // バーの角の丸み
 const TINT = 0.15;    // バーの塗り: チーム色をこの割合だけ面の色に寄せる
 const rgbOf = (c) => {
@@ -31,7 +36,7 @@ const MIN_PPD = 0.15, MAX_PPD = 60;
 const EMPTY = new Set();
 
 export function createGantt(host, {
-  onSelect = () => {}, onMove = () => {}, onResize = () => {}, onBodyPressed = () => {}, onContextMenu = () => {}, onOpen = () => {}, getModifier = () => "shift",
+  onSelect = () => {}, onDensity = null, onMove = () => {}, onResize = () => {}, onBodyPressed = () => {}, onContextMenu = () => {}, onOpen = () => {}, getModifier = () => "shift",
 } = {}) {
   host.innerHTML = '<div class="gscroll"><div class="gspacer"></div></div><canvas class="gcanvas"></canvas><div class="gtip" hidden></div>';
   const sc = host.querySelector(".gscroll");
@@ -46,7 +51,7 @@ export function createGantt(host, {
   const view = {
     d0: 0, d1: 0, ppd: 3, rows: [], rowTop: new Float64Array(1), jobRow: null, contentH: 0,
     selection: new Set(), primary: -1, hover: -1, arrows: "selected", focusTeams: new Set(), pan: null,
-    drag: null, band: null, highlight: new Set(), modDown: false,
+    drag: null, band: null, highlight: new Set(), modDown: false, density: "normal",
     label: { name: true, days: true, slack: false, period: false, team: false, milestone: false, dayCount: "work" },
   };
   let raf = 0;
@@ -63,7 +68,7 @@ export function createGantt(host, {
       ms: v("--g-milestone"), today: v("--g-today"), barText: v("--g-bar-text"), arrow: v("--g-arrow"),
       rowSel: v("--g-row-sel"), holiday: v("--g-holiday"), msSoft: v("--g-milestone-soft"), todayText: v("--g-today-text"),
       headText: v("--g-head-text"), done: v("--g-done"), rail: v("--g-rail"), badge: v("--g-badge"), badgeInk: v("--g-badge-ink"),
-      warn: v("--g-warn"),
+      warn: v("--g-warn"), sum: v("--g-sum"), sumDone: v("--g-sum-done"),
     };
     toneCache.clear();
   }
@@ -161,17 +166,46 @@ export function createGantt(host, {
       rows.push(j);
     }
     view.rows = rows;
-    view.rowTop = new Float64Array(rows.length + 1);
-    view.jobRow = new Int32Array(G.data.jobs.length).fill(-1);
-    let y = 0;
-    rows.forEach((j, r) => { view.rowTop[r] = y; view.jobRow[j] = r; y += G.jobLanes[j] * LANE + PAD * 2; });
-    view.rowTop[rows.length] = y;
-    view.contentH = y;
+    layoutRows();
     for (const i of [...view.selection]) if (!G.vis[i]) view.selection.delete(i);
     if (!view.selection.has(view.primary)) view.primary = view.selection.size ? [...view.selection][0] : -1;
     resizeSpacer();
     schedule();
   }
+
+  // 行の位置を、今の密度で計算し直す。俯瞰では1ジョブ1行で、見えている高さに全ジョブが収まるように行の高さを決める
+  function layoutRows() {
+    const rows = view.rows;
+    if (view.density === "overview") {
+      const h = Math.floor((ch - HEAD_H - 14) / Math.max(1, rows.length));
+      LANE = Math.max(OVERVIEW_MIN, Math.min(OVERVIEW_MAX, h)); PAD = 0;
+      BAR = Math.max(2, Math.round(LANE * 0.7));
+    } else ({ LANE, BAR, PAD } = DENSITY[view.density]);
+    view.rowTop = new Float64Array(rows.length + 1);
+    view.jobRow = new Int32Array(G.data.jobs.length).fill(-1);
+    let y = 0;
+    rows.forEach((j, r) => { view.rowTop[r] = y; view.jobRow[j] = r; y += lanesOf(j) * LANE + PAD * 2; });
+    view.rowTop[rows.length] = y;
+    view.contentH = y;
+  }
+  const overview = () => view.density === "overview";
+  const lanesOf = (j) => (overview() ? 1 : G.jobLanes[j]);
+  const laneOf = (i) => (overview() ? 0 : G.lane[i]);
+
+  // 密度を変える。表示している日付の範囲と、一番上に見えているジョブを保つ
+  function setDensity(d) {
+    if (!DENSITY[d] && d !== "overview") d = "normal";
+    if (d === view.density) return;
+    const top = G && view.rows.length ? rowAt(sc.scrollTop) : -1;
+    view.density = d;
+    if (!G) return;
+    layoutRows(); resizeSpacer();
+    sc.scrollTop = top >= 0 && d !== "overview" ? view.rowTop[top] : 0;
+    textCache.clear(); schedule();
+  }
+
+  // 図の中の操作（俯瞰でのダブルクリック・F）で密度を変えたときは、画面（ツールバーの表示・覚えている設定）にも知らせる
+  function changeDensity(d) { setDensity(d); if (onDensity) onDensity(d); }
 
   function resizeSpacer() {
     spacer.style.width = `${NAME_W + (view.d1 - view.d0) * view.ppd}px`;
@@ -276,7 +310,8 @@ export function createGantt(host, {
         if (!G.vis[i]) continue;
         const x1 = X(G.S[i]); const x2 = X(G.E[i]);
         if (x2 < NAME_W || x1 > W) continue;
-        const y = base + G.lane[i] * LANE; const w = Math.max(2, x2 - x1 - 1);
+        const y = base + laneOf(i) * LANE; const w = Math.max(2, x2 - x1 - 1);
+        if (overview()) { drawSummarySpan(i, x1, y, w, X); continue; }
         // 情報ごとに置き場所を決めている: 塗り = チーム（完了は灰色寄り）、右端の丸 = 状態、左端の丸 = 開始の制約、
         // はみ出した部分の赤い枠 = 締切超過、下のレール = 確定との差、外側の輪 = 選択・直前の編集で動いた
         ctx.globalAlpha = (focus && !view.focusTeams.has(G.T[i])) ? 0.15 : 1;
@@ -309,7 +344,7 @@ export function createGantt(host, {
         // 締切を何日過ぎるかの札は、バーの右（同じ段の次のバーまでに入るときだけ）。タスク名はその右に出す
         const outLimit = Math.min(X(G.next[i]) - 6, W - 4);
         let outX = x1 + w + 6;
-        if (G.O[i] > 0 && outX > NAME_W) {
+        if (G.O[i] > 0 && outX > NAME_W && BAR >= 14) {
           ctx.font = `700 10.5px ${FONT}`;
           const s = tr("+{days}日", { days: G.O[i] }); const cw2 = ctx.measureText(s).width + 10;
           if (outX + cw2 <= outLimit) {
@@ -318,7 +353,7 @@ export function createGantt(host, {
           }
           ctx.font = `11.5px ${FONT}`;
         }
-        drawBarLabel(i, textLeft, textRight, y, w, outX, outLimit, tone);
+        if (BAR >= 14) drawBarLabel(i, textLeft, textRight, y, w, outX, outLimit, tone);
         if (view.highlight.has(i)) { // 編集で動いたタスク（編集したもの以外）の黄色の輪
           ctx.strokeStyle = "#f5c400"; ctx.lineWidth = 2; ctx.globalAlpha = 1;
           ctx.beginPath(); ctx.roundRect(x1 - 3.5, y - 3.5, w + 7, BAR + 7, radius + 2.5); ctx.stroke();
@@ -328,7 +363,7 @@ export function createGantt(host, {
     ctx.globalAlpha = 1;
 
     drawArrows(X, yTop);
-    for (const i of view.selection) outline(i, C.accent, 2.5, X, yTop);
+    if (!overview()) for (const i of view.selection) outline(i, C.accent, 2.5, X, yTop);
     if (view.hover >= 0 && !view.selection.has(view.hover)) outline(view.hover, C.muted, 1.2, X, yTop);
     drawDrag(X, yTop);
     if (view.band) { // 範囲選択の四角
@@ -347,9 +382,20 @@ export function createGantt(host, {
     ctx.beginPath(); ctx.moveTo(0, HEAD_H - 0.5); ctx.lineTo(W, HEAD_H - 0.5); ctx.moveTo(NAME_W - 0.5, 0); ctx.lineTo(NAME_W - 0.5, H); ctx.stroke();
   }
 
+  // 俯瞰: タスクの期間を、ジョブの1行に重ねて塗る（重なりは同じ色なので、ジョブの期間の1本のバーに見える。
+  // タスクの無い間は切れ目になる）。色は状態: 予定どおり＝アクセントの淡い色、完了＝灰色、締切を過ぎる部分＝赤
+  function drawSummarySpan(i, x1, y, w, X) {
+    ctx.fillStyle = G.ST[i] === 2 ? C.sumDone : C.sum;
+    ctx.fillRect(x1, y, w + 1, BAR);
+    if (G.O[i] > 0) {
+      const xd = Math.max(x1, X(G.E[i] - G.O[i]));
+      ctx.fillStyle = C.danger; ctx.fillRect(xd, y, x1 + w + 1 - xd, BAR);
+    }
+  }
+
   function barY(i, yTop) {
     const r = view.jobRow[G.J[i]];
-    return r < 0 || !G.vis[i] ? null : yTop(r) + PAD + (LANE - BAR) / 2 + G.lane[i] * LANE;
+    return r < 0 || !G.vis[i] ? null : yTop(r) + PAD + (LANE - BAR) / 2 + laneOf(i) * LANE;
   }
 
   function outline(i, color, lw, X, yTop) {
@@ -396,7 +442,7 @@ export function createGantt(host, {
   // 依存の矢印（ジョブをまたぐ依存だけ）。前のタスクの右端から出て、後のタスクの左端へ入る。
   // 左に横から入る余地が無いときは、後のタスクの上端（後のタスクが上にあれば下端）へ縦に入る。
   function drawArrows(X, yTop) {
-    if (view.arrows === "none") return;
+    if (view.arrows === "none" || overview()) { view.hiddenEnds = []; return; }
     const ed = G.data.edges;
     view.hiddenEnds = [];
     // 相手が絞り込みで隠れているとき: 見えているバーの横から出る短い L 字の破線と白い丸（丸にマウスを乗せると相手を出す）
@@ -549,8 +595,10 @@ export function createGantt(host, {
       const j = view.rows[r]; const y = yTop(r); const h = view.rowTop[r + 1] - view.rowTop[r];
       if (selJobs.has(j)) { ctx.fillStyle = C.rowSel; ctx.fillRect(0, y, NAME_W, h); }
       else if (r % 2) { ctx.fillStyle = C.rowAlt; ctx.fillRect(0, y, NAME_W, h); }
-      ctx.fillStyle = workflows[jobs[j].wf].color; ctx.beginPath(); ctx.roundRect(6, y + 8, 4, h - 16, 2); ctx.fill(); // ワークフローの色
-      ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, Math.round(y + h) - 0.5); ctx.lineTo(NAME_W, Math.round(y + h) - 0.5); ctx.stroke();
+      const inset = Math.min(8, Math.floor(h * 0.2));
+      ctx.fillStyle = workflows[jobs[j].wf].color; ctx.beginPath(); ctx.roundRect(6, y + inset, 4, Math.max(1, h - inset * 2), Math.min(2, h / 2)); ctx.fill(); // ワークフローの色
+      if (h >= 6) { ctx.strokeStyle = C.grid; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, Math.round(y + h) - 0.5); ctx.lineTo(NAME_W, Math.round(y + h) - 0.5); ctx.stroke(); }
+      if (view.density !== "normal") { drawSmallName(j, y, h, selJobs.has(j)); continue; } // コンパクト・俯瞰: ジョブ名だけを1行で
       // 1行目: ジョブ名（締切を過ぎるときは、右に何日過ぎるかの赤い札）。2行目: 表示中のタスクの数と期間
       const cy = y + PAD + 10; const cy2 = cy + 15;
       let right = NAME_W - 10;
@@ -569,16 +617,35 @@ export function createGantt(host, {
     ctx.restore();
   }
 
+  // 行が低いとき（コンパクト・俯瞰）のジョブ名。文字が読めない高さでは名前を省き、締切を過ぎるジョブだけ右端に赤い印
+  function drawSmallName(j, y, rowH, selected) {
+    const late = G.jobLate[j];
+    const h = Math.min(rowH, 16); y += (rowH - h) / 2; // 段が複数ある行では、行の高さの中ほどに置く
+    let right = NAME_W - 8;
+    if (late) {
+      if (h >= 11) {
+        ctx.font = `700 ${Math.min(10, h - 2)}px ${FONT}`;
+        const s = `+${late}`; const pw = ctx.measureText(s).width + 8;
+        ctx.fillStyle = C.danger; ctx.beginPath(); ctx.roundRect(right - pw, y + 1, pw, h - 2, (h - 2) / 2); ctx.fill();
+        ctx.fillStyle = "#ffffff"; ctx.fillText(s, right - pw + 4, y + h / 2 + 0.5); right -= pw + 5;
+      } else { ctx.fillStyle = C.danger; ctx.fillRect(right - 6, y + Math.max(0, (h - 6) / 2), 6, Math.min(6, h)); right -= 10; }
+    }
+    if (h < 9) return;
+    ctx.font = `${selected ? "700" : "500"} ${Math.min(12, h - 1.5)}px ${FONT}`; ctx.fillStyle = C.text;
+    ctx.fillText(fitText(G.data.jobs[j].name, right - 18), 18, y + h / 2 + 0.5);
+  }
+
   // ---- 当たり判定・ツールチップ ----------------------------------------------------------------
   function hit(px, py) {
     if (!G || px < NAME_W || py < HEAD_H) return null;
     const yc = py - HEAD_H + sc.scrollTop; const r = rowAt(yc);
     if (r < 0 || yc >= view.rowTop[view.rows.length]) return null;
     const j = view.rows[r];
+    if (overview()) return { row: r, job: j }; // 俯瞰ではタスクを掴まない（ジョブの行として扱う）
     const lane = Math.floor((yc - view.rowTop[r] - PAD) / LANE);
     const X = (d) => NAME_W + (d - view.d0) * view.ppd - sc.scrollLeft;
     for (const i of G.byJob[j]) {
-      if (!G.vis[i] || G.lane[i] !== lane) continue;
+      if (!G.vis[i] || laneOf(i) !== lane) continue;
       const x1 = X(G.S[i]); const x2 = X(G.E[i]);
       if (px >= x1 - 2 && px <= Math.max(x2, x1 + 4) + 1) return { i };
     }
@@ -688,6 +755,14 @@ export function createGantt(host, {
     tip.style.top = `${py + 18 + th > r.height ? py - th - 10 : py + 18}px`;
   }
 
+  function jobTipText(j) {
+    const job = G.data.jobs[j];
+    const lines = [job.name, `${tr("{n} タスク", { n: G.jobCount[j] })} · ${iso(G.jobStart[j])} 〜 ${iso(G.jobEnd[j] - 1)}`];
+    if (G.jobLate[j]) lines.push(tr("マイルストーンの締切を{overrun_days}日超過", { overrun_days: G.jobLate[j] }));
+    lines.push(tr("ダブルクリックで、このジョブを標準の表示で開く"));
+    return lines.join("\n");
+  }
+
   function showTip(i, px, py) {
     tip.textContent = tooltipText(i);
     if (G.ST[i] > 0 && modifierDown(lastEvent)) tip.textContent += `\n${tr("進行中・完了のタスクは動かせません（状態を未着手に戻すと動かせます）")}`;
@@ -756,6 +831,7 @@ export function createGantt(host, {
 
   function zoomToSelection() {
     if (view.primary < 0) return;
+    if (overview()) changeDensity("normal"); // 俯瞰からは、標準の表示に戻して拡大する
     const i = view.primary; const span = Math.max(1, G.E[i] - G.S[i]);
     setZoom(Math.min(34, (cw - NAME_W) / (span * 4)));
     revealTask(i);
@@ -878,6 +954,11 @@ export function createGantt(host, {
     }
     const h = hit(px, py);
     const i = h && h.i !== undefined ? h.i : -1;
+    if (overview()) { // 俯瞰: ジョブの行の上で、ジョブの名前・期間・遅れを出す
+      sc.style.cursor = h && h.job !== undefined ? "pointer" : "default";
+      if (h && h.job !== undefined) { tip.textContent = jobTipText(h.job); tip.hidden = false; placeTip(px, py); } else tip.hidden = true;
+      return;
+    }
     sc.style.cursor = cursorFor(h, e, px);
     if (i !== view.hover) { view.hover = i; schedule(); }
     if (i >= 0) showTip(i, px, py); else tip.hidden = true;
@@ -889,6 +970,10 @@ export function createGantt(host, {
     const [px, py] = local(e);
     const h = hit(px, py);
     if (h && h.i !== undefined) onOpen(h.i);
+    else if (overview() && h && h.job !== undefined) { // 俯瞰: そのジョブを標準の表示で見せる
+      const all = G.byJob[h.job].filter((k) => G.vis[k]);
+      view.primary = all[0]; setSelection(all); changeDensity("normal"); zoomToSelection();
+    }
   });
   sc.addEventListener("mousedown", (e) => {
     if (!G) return;
@@ -911,6 +996,13 @@ export function createGantt(host, {
         if (view.drag.mode === "resize" && view.selection.size > 1 && view.selection.has(h.i)) view.drag.mode = "resize";
       } else if (e.ctrlKey || e.metaKey) toggleSelect(h.i);
       else setSelection([h.i]);
+    } else if (overview() && h && h.job !== undefined) { // 俯瞰: クリックでそのジョブの全タスクを選ぶ（Ctrl で追加・外す）
+      const all = G.byJob[h.job].filter((k) => G.vis[k]);
+      if (e.ctrlKey || e.metaKey) {
+        const next = new Set(view.selection);
+        if (all.every((k) => next.has(k))) all.forEach((k) => next.delete(k)); else all.forEach((k) => next.add(k));
+        view.primary = all[0]; setSelection([...next]);
+      } else { view.primary = all[0]; setSelection(all); }
     } else if (px >= NAME_W && py >= HEAD_H) {
       view.band = { x0: px, y0: py, x1: px, y1: py, ctrl: e.ctrlKey || e.metaKey };
     } else if (px < NAME_W && py >= HEAD_H) { // ジョブ名: そのジョブの全タスク（Ctrl で追加。すべて選ばれていれば外す）
@@ -999,6 +1091,7 @@ export function createGantt(host, {
     cv.style.width = `${cw}px`; cv.style.height = `${ch}px`;
     textCache.clear();
     if (G && view.ppd < minPpd()) { view.ppd = minPpd(); resizeSpacer(); }  // 窓を狭めたとき、縮小の限度より小さい倍率のままにしない
+    if (G && overview()) { layoutRows(); resizeSpacer(); } // 俯瞰: 高さに合わせて行の高さを決め直す
     schedule();
   }
   const resizer = new ResizeObserver(resize);
@@ -1027,7 +1120,7 @@ export function createGantt(host, {
   }
 
   return {
-    load, setRows, select, setZoom, countWork, shiftWork, fit, zoomToSelection, goToday, describe,
+    load, setRows, select, setZoom, setDensity, get density() { return view.density; }, countWork, shiftWork, fit, zoomToSelection, goToday, describe,
     get ppd() { return view.ppd; },
     get selected() { return [...view.selection]; },
     get primary() { return view.primary; },
@@ -1052,7 +1145,7 @@ export function createGantt(host, {
     barRect(i) {
       const r = view.jobRow[G.J[i]]; if (r < 0 || !G.vis[i]) return null;
       const x1 = NAME_W + (G.S[i] - view.d0) * view.ppd - sc.scrollLeft; const x2 = NAME_W + (G.E[i] - view.d0) * view.ppd - sc.scrollLeft;
-      return { x1, x2, y: HEAD_H + view.rowTop[r] - sc.scrollTop + PAD + (LANE - BAR) / 2 + G.lane[i] * LANE, h: BAR };
+      return { x1, x2, y: HEAD_H + view.rowTop[r] - sc.scrollTop + PAD + (LANE - BAR) / 2 + laneOf(i) * LANE, h: BAR };
     },
     get rows() { return view.rows; },
     get model() { return G; },

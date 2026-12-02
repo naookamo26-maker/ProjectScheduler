@@ -19,7 +19,8 @@ const cache = ganttCache;
 const SIDE_MIN = 220;
 const SIDE_MAX = 640;
 
-const PREF_NAMES = ["gantt/grouping", "gantt/order", "gantt/descending", "gantt/arrows"];
+const PREF_NAMES = ["gantt/grouping", "gantt/order", "gantt/descending", "gantt/arrows", "gantt/density"];
+const DENSITIES = ["normal", "compact", "overview"];
 
 // 前回の並びを保ったまま、今の顔ぶれ（fresh＝今の規則での並び）に合わせる（gui/gantt_row_order.py の keep_order）。
 // 前回もあったジョブは前回の順のまま、消えたジョブは除き、新しいジョブは今の並びで直前にあるジョブの後ろへ。
@@ -125,6 +126,7 @@ export function GanttTab() {
   // キャンバスは1回だけ作る
   useEffect(() => {
     const g = createGantt(host.current, {
+      onDensity: (d) => setPref({ density: d }),  // 図の中の操作（俯瞰でのダブルクリック・F）で標準に戻したとき
       onSelect: (list) => {
         const m = g.model;
         update({ selectedTasks: list.map((i) => [m.data.jobs[m.J[i]].key, m.data.tasks.k[i]]) });
@@ -164,7 +166,8 @@ export function GanttTab() {
       order: ["start", "end", "milestone", "priority"].includes(p["gantt/order"]) ? p["gantt/order"] : "start",
       descending: p["gantt/descending"] === "true",
       arrows: ["none", "selected", "all"].includes(p["gantt/arrows"]) ? p["gantt/arrows"] : "selected",
-    })).catch(() => setPrefs({ grouping: "all", order: "start", descending: false, arrows: "selected" }));
+      density: DENSITIES.includes(p["gantt/density"]) ? p["gantt/density"] : "normal",
+    })).catch(() => setPrefs({ grouping: "all", order: "start", descending: false, arrows: "selected", density: "normal" }));
   }, []);
   // 右の欄の幅・折りたたみを、覚えていたものから戻す
   useEffect(() => {
@@ -203,7 +206,7 @@ export function GanttTab() {
     setPrefs(next);
     call("set_ui_prefs", [{
       "gantt/grouping": next.grouping, "gantt/order": next.order,
-      "gantt/descending": String(next.descending), "gantt/arrows": next.arrows,
+      "gantt/descending": String(next.descending), "gantt/arrows": next.arrows, "gantt/density": next.density,
     }]).catch(() => {});
   };
 
@@ -279,6 +282,7 @@ export function GanttTab() {
     g.setSelection(sel, { notify: false, reveal: !!edit });
     setSelected(sel.map((i) => g.describe(i)));
     g.setArrows(prefs.arrows);
+    g.setDensity(prefs.density);
     g.setFocusTeams(focusTeams);
     setRatio(Math.round(payload.ratio * 100));
     if (edit && view.payload) finishEdit(g, payload, edit);
@@ -391,6 +395,7 @@ export function GanttTab() {
   };
 
   useEffect(() => { if (ganttRef.current && prefs) ganttRef.current.setArrows(prefs.arrows); }, [prefs && prefs.arrows]);
+  useEffect(() => { if (ganttRef.current && prefs) ganttRef.current.setDensity(prefs.density); }, [prefs && prefs.density]);
   useEffect(() => { if (ganttRef.current) ganttRef.current.setFocusTeams(focusTeams); }, [focusTeams]);
 
   // ショートカット: A 全体表示、F 選択中のタスクにズーム、Esc 選択を外す
@@ -515,6 +520,13 @@ export function GanttTab() {
             onInput=${(e) => setRatio(e.target.value === "" ? null : Number(e.target.value))}
             onBlur=${(e) => { const v = Math.min(100, Math.max(0, Number(e.target.value))); setRatio(v); commitRatio(v); }}
             onKeyDown=${(e) => { if (e.key === "Enter") e.target.blur(); }} /><span class="end-label">%</span>
+        </fieldset>
+        <fieldset class="gpanel"><legend>${tr("密度")}</legend>
+          <span class="seg density" title=${tr("表示の密度（俯瞰: 1ジョブ1行で全ジョブを縦に収める）")}>
+            ${[["normal", tr("標準")], ["compact", tr("コンパクト")], ["overview", tr("俯瞰")]].map(([d, label]) => html`<button key=${d}
+              class=${"btn small" + (prefs && prefs.density === d ? " on" : "")} aria-pressed=${!!(prefs && prefs.density === d)}
+              onClick=${() => setPref({ density: d })}>${label}</button>`)}
+          </span>
         </fieldset>
       </div>
     </div>
