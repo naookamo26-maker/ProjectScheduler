@@ -10,7 +10,8 @@ import { WorkflowsTab } from "./tab_workflows.js";
 import { BasicTab } from "./tab_basic.js";
 import { AnalysisTab } from "./tab_analysis.js";
 import { GanttTab } from "./tab_gantt.js";
-import { runPlanAction, useCanConfirmSelected } from "./plan_actions.js";
+import { planLabels, runPlanAction, useCanConfirmSelected } from "./plan_actions.js";
+import { Popover } from "./popover.js";
 import { JobsTab } from "./tab_jobs.js";
 import { state, update, useStore } from "./store.js";
 
@@ -52,6 +53,7 @@ export function AppBar() {
     <${MenuBar} />
     <${TabStrip} />
     <div class="appbar-actions">
+      ${isOpen && html`<${PlanChip} />`}
       <button class="icon-btn" disabled=${!(isOpen && project.can_undo)} onClick=${undo}
         title=${isOpen && project.undo_label ? tr("元に戻す: {label}", { label: project.undo_label }) : tr("元に戻す")}
         aria-label=${tr("元に戻す")}><${Icon} name="undo" /></button>
@@ -113,23 +115,31 @@ const PLAN_BUTTONS = {
   draft: ["confirm", "confirm_selected", "discard", "replan", "clear"],
 };
 
-export function PlanBand() {
+function planTitles() { return { unconfirmed: tr("未確定"), confirmed: tr("確定済み"), draft: tr("変更案") }; }
+
+// 計画の確定の状態の札（上部バー。全タブ共通）。色で状態を示し、押すと説明と操作のメニューを開く。
+// 札の幅は、どの状態の名前でも変わらないように固定する（押したり状態が変わったりしても、周りが左右に動かないように）。
+// 「選択した変更を確定」はガントチャートのタブで選んだタスクが対象なので、ほかのタブでは押せない
+export function PlanChip() {
   const s = useStore();
+  const [open, setOpen] = useState(false);
   const band = s.app && s.app.plan_band;
   const onGantt = s.tab === 3;
   const canSelected = useCanConfirmSelected(!!band && band.status === "draft" && onGantt && band.ready);
-  if (!band) return null;
-  const titles = { unconfirmed: tr("未確定"), confirmed: tr("確定済み"), draft: tr("変更案") };
-  const labels = {
-    confirm: band.status === "draft" ? tr("変更を確定") : tr("確定する"), confirm_selected: tr("選択した変更を確定"),
-    discard: tr("変更を破棄"), replan: tr("全面再計画…"), clear: tr("未確定に戻す"),
-  };
-  const buttons = onGantt ? PLAN_BUTTONS[band.status] : [];
-  return html`<div class="plan-band" data-status=${band.status}>
-    <span class="title">${titles[band.status]}</span><span class="detail">${band.detail}</span>
-    <span class="band-buttons">${buttons.map((a) => html`<button class=${"btn small band-" + a} key=${a}
-      disabled=${!band.ready || (a === "confirm_selected" && !canSelected)} onClick=${() => runPlanAction(a)}>${labels[a]}</button>`)}</span>
-  </div>`;
+  if (!band) return html`<span class="plan-chip-slot"></span>`;
+  const labels = planLabels(band);
+  const run = (a) => { setOpen(false); runPlanAction(a); };
+  return html`<${Popover} open=${open} setOpen=${setOpen} align="right" className="plan-pop" label=${tr("計画の確定")}
+    button=${html`<button class="plan-chip" data-status=${band.status} aria-expanded=${open} title=${band.detail}
+      onClick=${() => setOpen(!open)}><span class="dot"></span><span class="name">${planTitles()[band.status]}</span>
+      <span class="caret">▾</span></button>`}>
+    <div class="plan-pop-head" data-status=${band.status}><b>${planTitles()[band.status]}</b>
+      <span>${band.detail || (band.status === "unconfirmed" ? tr("まだ確定した日程はありません") : "")}</span></div>
+    <div class="plan-pop-actions">${PLAN_BUTTONS[band.status].map((a) => html`<button key=${a}
+      class=${"pop-item band-" + a} disabled=${!band.ready || (a === "confirm_selected" && !canSelected)}
+      title=${a === "confirm_selected" && !onGantt ? tr("ガントチャートのタブで、確定するタスクを選んでください") : ""}
+      onClick=${() => run(a)}>${labels[a]}</button>`)}</div>
+  <//>`;
 }
 
 export function EmptyState({ title, text, note }) {
