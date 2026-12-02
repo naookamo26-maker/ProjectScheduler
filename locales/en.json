@@ -696,7 +696,6 @@
  "ガントチャートのタブで、確定するタスクを選んでください": "Select the tasks to commit on the Gantt chart tab",
  "タスクを置く位置。早: できるだけ早く（最速）、遅: 締切に合わせて遅く（ギリギリ）": "Where tasks are placed. Early: as early as possible (Earliest); Late: as late as the deadlines allow (Latest)",
  "マイルストーンの締切に間に合わないジョブ": "Jobs that miss milestone deadlines",
- "並び順どおりではなくなっています": "Rows are no longer in the selected order",
  "早": "Early",
  "遅": "Late",
  "間に合わない": "Late",

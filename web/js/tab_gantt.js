@@ -540,11 +540,9 @@ export function GanttTab() {
               ${prefs && sel("order", prefs.order, [["start", tr("開始日順")], ["end", tr("終了日順")], ["milestone", tr("マイルストーン順")], ["priority", tr("優先度順")]])}
               <button class="btn small sort-dir" title=${prefs && prefs.descending ? tr("降順") : tr("昇順")}
                 onClick=${() => setPref({ descending: !prefs.descending })}>${prefs && prefs.descending ? "▼" : "▲"}</button>
+              <button class=${"btn small resort" + (stale ? " stale" : "")} title=${tr("編集などで、行が選んだ並び順どおりではなくなっています。押すと並べ直します。")}
+                onClick=${() => setResortTick((n) => n + 1)}>${tr("並べ直す")}</button>
             </span>
-            <span></span>
-            <span class="pop-row"><button class=${"btn small resort" + (stale ? " stale" : "")} title=${tr("編集などで、行が選んだ並び順どおりではなくなっています。押すと並べ直します。")}
-              onClick=${() => setResortTick((n) => n + 1)}>${tr("並べ直す")}</button>
-              ${stale && html`<span class="pop-note">${tr("並び順どおりではなくなっています")}</span>`}</span>
             <hr class="pop-sep" />
             <span class="pop-label">${tr("依存の矢印")}</span>
             <span class="pop-row">${prefs && sel("arrows", prefs.arrows, [["none", tr("表示しない")], ["selected", tr("選択中のみ")], ["all", tr("すべて")]])}</span>
