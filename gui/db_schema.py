@@ -16,9 +16,11 @@ CRUD本体（gui/db.py）から分離しているのは、この2つが「増え
 4. `docs/db_design.md` のテーブル一覧を追随させる。
 """
 
+import re
+
 from i18n import tr
 
-SCHEMA_VERSION = "19"
+SCHEMA_VERSION = "20"
 
 
 class SchemaError(Exception):
@@ -160,14 +162,23 @@ CREATE TABLE workflows (
     sort_order INTEGER NOT NULL DEFAULT 0
 );
 
+-- owner_job_id: NULL＝ワークフローの全ジョブが展開する共有のタスク（従来どおり）。
+-- 値があれば、そのジョブだけが展開する「ジョブ固有のタスク」（v20。
+-- docs/redmine_integration_design.md §13）。確定・変更案・実績・上書きは
+-- (job_id, workflow_task_id) をキーにしているので、固有タスクにもそのまま効く。
+-- 名前は、共有タスク同士はワークフローの中で、固有タスク同士はジョブの中で一意。
 CREATE TABLE workflow_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     workflow_id INTEGER NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
     team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE RESTRICT,
     default_days INTEGER NOT NULL CHECK (default_days >= 1),
-    UNIQUE(workflow_id, name)
+    owner_job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE
 );
+CREATE UNIQUE INDEX ux_workflow_tasks_shared ON workflow_tasks(workflow_id, name)
+    WHERE owner_job_id IS NULL;
+CREATE UNIQUE INDEX ux_workflow_tasks_job ON workflow_tasks(owner_job_id, name)
+    WHERE owner_job_id IS NOT NULL;
 
 CREATE TABLE task_dependencies (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -748,6 +759,60 @@ def migrate(conn):
                 if confirmed is None or confirmed[0] is None:
                     conn.execute("DELETE FROM confirmed_schedule")
         version = "19"
+
+    if version == "19":
+        # v20: ジョブ固有のタスク（workflow_tasks.owner_job_id）。UNIQUE(workflow_id, name)
+        # を、共有タスク同士・同じジョブの固有タスク同士の2つの部分一意インデックスに
+        # 分けるため、テーブルを作り直す（SQLite は ALTER TABLE で制約を変えられない）。
+        # 既存のタスクはすべて共有（owner_job_id = NULL）。id はそのまま移すので、
+        # 参照しているテーブル（確定・上書き・依存等）はそのまま正しい。
+        # 外部キーを切ってから DROP する（切らないと ON DELETE CASCADE で参照元が消える）。
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(workflow_tasks)").fetchall()]
+        if cols and "owner_job_id" not in cols:
+            # 元の定義（DDL）から UNIQUE(workflow_id, name) だけを取り除いて作り直す
+            # （列・他の制約はそのまま。古いファイルでは列の並びや空白が今と違いうるため、
+            # 定義を決め打ちせず元の DDL を使う）。
+            ddl = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'workflow_tasks'"
+            ).fetchone()[0]
+            body = re.sub(r",\s*UNIQUE\s*\(\s*workflow_id\s*,\s*name\s*\)", "", ddl, flags=re.I)
+            body = body[:body.rindex(")")].rstrip() + (
+                ",\n    owner_job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE\n)"
+            )
+            body = re.sub(r"^CREATE TABLE\s+\"?workflow_tasks\"?", "CREATE TABLE workflow_tasks_new", body, flags=re.I)
+            column_list = ", ".join(cols)
+            conn.commit()
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute(body)
+            conn.execute(
+                f"INSERT INTO workflow_tasks_new({column_list}) SELECT {column_list} FROM workflow_tasks"
+            )
+            # 採番（sqlite_sequence）を引き継ぐ。作り直すと「今ある最大の id」から
+            # 振り直しになり、削除したタスクの id が再利用される（変更案の破棄用
+            # スナップショット draft_base が持つ id と衝突しうる）。
+            seq = conn.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'workflow_tasks'"
+            ).fetchone()
+            conn.execute("DROP TABLE workflow_tasks")
+            conn.execute("ALTER TABLE workflow_tasks_new RENAME TO workflow_tasks")
+            if seq is not None:
+                conn.execute(
+                    "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'workflow_tasks'",
+                    (seq[0],),
+                )
+            if "workflow_id" in cols and "name" in cols:
+                conn.execute(
+                    "CREATE UNIQUE INDEX ux_workflow_tasks_shared ON workflow_tasks(workflow_id, name) "
+                    "WHERE owner_job_id IS NULL"
+                )
+            if "name" in cols:
+                conn.execute(
+                    "CREATE UNIQUE INDEX ux_workflow_tasks_job ON workflow_tasks(owner_job_id, name) "
+                    "WHERE owner_job_id IS NOT NULL"
+                )
+            conn.commit()
+            conn.execute("PRAGMA foreign_keys = ON")
+        version = "20"
 
     conn.execute(
         "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", (version,)

@@ -397,3 +397,61 @@ def test_template_pairs_are_automatic_and_cannot_be_deleted_one_by_one(jobs):
 def test_handlers_need_an_open_project(api):
     for name, args in (("jobs_snapshot", []), ("job_tasks", [1]), ("job_dependencies", [1]), ("add_job", [])):
         assert api.call(name, args)["code"] == "no_project"
+
+
+# -- ジョブ固有のタスク（docs/redmine_integration_design.md §13） -----------------------------
+
+
+def test_a_local_task_is_added_with_its_dependencies_in_one_undo_step(jobs):
+    api, ids = jobs.api, jobs.ids
+    form = ok(api.call("local_task_form", [ids["j1"], None]))
+    assert [t["id"] for t in form["tasks"]] == [ids["a1"], ids["a2"], ids["a3"]]
+    assert form["team_id"] == ids["t1"]
+
+    task_id = ok(api.call("save_local_task", [ids["j1"], None, {
+        "name": "追加修正", "team_id": ids["t2"], "days": 4,
+        "predecessors": [ids["a2"]], "successors": [ids["a3"]]}]))
+    rows = ok(api.call("job_tasks", [ids["j1"]]))["tasks"]
+    assert [(r["id"], r["is_local"]) for r in rows] == [
+        (ids["a1"], False), (ids["a2"], False), (task_id, True), (ids["a3"], False)]
+    # 同じワークフローの他のジョブには現れない
+    assert task_id not in [r["id"] for r in ok(api.call("job_tasks", [ids["j2"]]))["tasks"]]
+    snap = ok(api.call("jobs_snapshot"))
+    counts = {j["id"]: j["tasks"]["total"] for j in snap["jobs"]}
+    assert (counts[ids["j1"]], counts[ids["j2"]]) == (4, 3)
+
+    # 編集フォームは今の値を返す
+    form = ok(api.call("local_task_form", [ids["j1"], task_id]))
+    assert (form["name"], form["team_id"], form["days"]) == ("追加修正", ids["t2"], 4)
+    assert (form["predecessors"], form["successors"]) == ([ids["a2"]], [ids["a3"]])
+    assert task_id not in [t["id"] for t in form["tasks"]]
+
+    # 追加（タスク＋依存2件）は1回の Undo で戻る
+    ok(api.call("undo"))
+    assert all(not r["is_local"] for r in ok(api.call("job_tasks", [ids["j1"]]))["tasks"])
+
+
+def test_saving_a_local_task_rejects_cycles_without_writing_anything(jobs):
+    api, ids = jobs.api, jobs.ids
+    task_id = ok(api.call("save_local_task", [ids["j1"], None, {
+        "name": "追加修正", "team_id": ids["t2"], "days": 4, "predecessors": [ids["a2"]], "successors": []}]))
+    # 設計 → 実装 → 追加修正 の後に 設計 を置くと循環
+    r = api.call("save_local_task", [ids["j1"], task_id, {
+        "name": "別名", "team_id": ids["t1"], "days": 9, "predecessors": [ids["a2"]], "successors": [ids["a1"]]}])
+    assert "error" in r
+    form = ok(api.call("local_task_form", [ids["j1"], task_id]))
+    assert (form["name"], form["days"], form["successors"]) == ("追加修正", 4, [])
+    # 入力の不足は理由を返す
+    for fields in ({"name": "", "team_id": ids["t1"], "days": 1},
+                   {"name": "x", "team_id": ids["t1"], "days": 0},
+                   {"name": "x", "team_id": None, "days": 1}):
+        assert "error" in api.call("save_local_task", [ids["j1"], None, fields])
+
+
+def test_deleting_a_local_task(jobs):
+    api, ids = jobs.api, jobs.ids
+    task_id = ok(api.call("save_local_task", [ids["j1"], None, {
+        "name": "追加修正", "team_id": ids["t2"], "days": 4, "predecessors": [], "successors": []}]))
+    assert "error" in api.call("delete_local_task", [ids["j1"], ids["a1"]])  # 共有のタスクは消せない
+    ok(api.call("delete_local_task", [ids["j1"], task_id]))
+    assert all(not r["is_local"] for r in ok(api.call("job_tasks", [ids["j1"]]))["tasks"])

@@ -930,7 +930,9 @@ def test_opening_pre_dependency_lag_schema_migrates_to_finish_to_start(tmp_path)
     conn.close()
 
     db = ProjectDatabase.open_existing(str(path))
-    deps = db.list_task_dependencies(1)
+    # この最小の旧スキーマには workflow_tasks 表が無いので、タスクの所有ジョブで
+    # 絞らない読み方（include_job_tasks）で、移行した列だけを確かめる
+    deps = db.list_task_dependencies(1, include_job_tasks=True)
     assert len(deps) == 1
     assert (deps[0]["dep_type"], deps[0]["lag_days"]) == ("FS", 0)
     db.close()

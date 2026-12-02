@@ -410,7 +410,7 @@ export function RepairDialog({ options, close }) {
 
 // ---- タスク上書き ----------------------------------------------------------------------------
 
-function TaskRow({ task, data, teams, onSet }) {
+function TaskRow({ task, data, teams, onSet, onEditLocal, onDeleteLocal }) {
   const lock = task.locks;
   const plan = task.plan;
   const changed = plan && plan.changed;
@@ -420,7 +420,9 @@ function TaskRow({ task, data, teams, onSet }) {
     .concat(teams.map((t) => ({ value: t.id, label: t.name })));
   const statusOptions = [{ value: "", label: tr("未着手") }, { value: "in_progress", label: tr("進行中") }, { value: "done", label: tr("完了") }];
   return html`<tr class=${task.is_active ? "" : "off"} data-task-id=${task.id}>
-    <td class="t-name">${task.name}</td>
+    <td class="t-name">${task.name}${task.is_local && html`<span class="local-badge" title=${tr("このジョブだけが持つタスク（固有タスク）")}>${tr("固有")}</span>
+      <button class="icon-btn local-edit" title=${tr("固有タスクを編集")} onClick=${() => onEditLocal(task.id)}><${Icon} name="edit" size=${13} /></button>
+      <button class="icon-btn local-delete" title=${tr("固有タスクを削除")} onClick=${() => onDeleteLocal(task)}><${Icon} name="trash" size=${13} /></button>`}</td>
     ${data.plan_on && html`<td class=${"t-plan" + (plan.confirmed == null ? " unconfirmed" : "") + (changed ? " changed" : "")}
       title=${changed ? plan.reasons.join("\n") : ""}>${plan.confirmed == null ? tr("未確定") : plan.confirmed}</td>`}
     <td class="t-active"><${Toggle} checked=${task.is_active} disabled=${!!lock.is_active} title=${lock.is_active || ""}
@@ -442,13 +444,54 @@ function TaskRow({ task, data, teams, onSet }) {
   </tr>`;
 }
 
-function TaskOverrides({ jobId, data, teams, onSet }) {
+// ジョブ固有のタスクの追加・編集（docs/redmine_integration_design.md §13）。
+// 名前・チーム・日数と、このタスクの前に終わらせる／後に始めるタスク
+function LocalTaskDialog({ options, close }) {
+  const [name, setName] = useState(options.name);
+  const [team, setTeam] = useState(options.team_id == null ? "" : String(options.team_id));
+  const [days, setDays] = useState(String(options.days));
+  const [preds, setPreds] = useState(new Set(options.predecessors));
+  const [succs, setSuccs] = useState(new Set(options.successors));
+  const [warn, setWarn] = useState("");
+  const flip = (set, setter, id) => { const n = new Set(set); if (n.has(id)) n.delete(id); else n.add(id); setter(n); };
+  const ok = () => {
+    if (!name.trim()) { setWarn(tr("タスク名を入力してください")); return; }
+    if (!(Number(days) >= 1)) { setWarn(tr("日数は1以上で入力してください")); return; }
+    if ([...preds].some((id) => succs.has(id))) { setWarn(tr("同じタスクを前と後の両方には選べません")); return; }
+    close({ name: name.trim(), team_id: team === "" ? null : Number(team), days: Number(days),
+      predecessors: [...preds], successors: [...succs] });
+  };
+  const picks = (set, setter, cls) => html`<div class=${"pick-list " + cls}>${options.tasks.length === 0
+    ? html`<span class="muted">${tr("ほかのタスクはありません")}</span>`
+    : options.tasks.map((t) => html`<label class="pick" key=${t.id}>
+        <input type="checkbox" checked=${set.has(t.id)} onChange=${() => flip(set, setter, t.id)} />
+        ${t.name}${t.is_local && html`<span class="local-badge">${tr("固有")}</span>`}</label>`)}</div>`;
+  return html`<div class="body local-task-dialog">
+      <div class="hint">${tr("このジョブ（{name}）だけが持つタスクです。ワークフローの他のジョブには追加されません。", { name: options.job_name })}</div>
+      <div class="row"><label for="lt-name">${tr("タスク名")}</label>
+        <input id="lt-name" class="lt-name" value=${name} onInput=${(e) => setName(e.target.value)} /></div>
+      <div class="row"><label>${tr("チーム")}</label>
+        <${Select} className="lt-team" value=${team} onChange=${setTeam} options=${options.teams.map((t) => ({ value: t.id, label: t.name }))} /></div>
+      <div class="row"><label for="lt-days">${tr("日数")}</label>
+        <input id="lt-days" class="lt-days" type="number" min="1" max="9999" value=${days} onInput=${(e) => setDays(e.target.value)} /></div>
+      <div class="row top"><label>${tr("このタスクの前に終わらせる")}</label>${picks(preds, setPreds, "lt-preds")}</div>
+      <div class="row top"><label>${tr("このタスクの後に始める")}</label>${picks(succs, setSuccs, "lt-succs")}</div>
+      ${warn && html`<div class="warn">${warn}</div>`}
+    </div>
+    <div class="buttons"><button class="btn" onClick=${() => close(null)}>${tr("キャンセル")}</button>
+      <button class="btn primary" onClick=${ok}>OK</button></div>`;
+}
+
+function TaskOverrides({ jobId, data, teams, onSet, onEditLocal, onDeleteLocal }) {
   return html`<${Section} title=${tr("タスク上書き（選択中のジョブ）")} className="tasks-section card"
-    toolbar=${html`<span class="legend-ovr">${tr("このジョブだけ変えている値")}</span>`}>
+    toolbar=${html`<span class="legend-ovr">${tr("このジョブだけ変えている値")}</span>
+      <button class="btn add-local-task" onClick=${() => onEditLocal(null)}
+        title=${tr("このジョブだけが持つタスクを追加します")}>${tr("＋ 固有タスク")}</button>`}>
     <div class="table-scroll"><table class="grid tasks">
       <thead><tr><th>${tr("タスク名")}</th>${data && data.plan_on && html`<th>${tr("確定日程")}</th>`}<th>${tr("有効")}</th><th>${tr("日数")}</th>
         <th>${tr("マイルストーン")}</th><th>${tr("チーム")}</th><th>${tr("開始固定日")}</th><th>${tr("状態")}</th><th>${tr("タグ")}</th></tr></thead>
-      <tbody>${data && data.tasks.map((t) => html`<${TaskRow} key=${t.id} task=${t} data=${data} teams=${teams} onSet=${onSet} />`)}</tbody>
+      <tbody>${data && data.tasks.map((t) => html`<${TaskRow} key=${t.id} task=${t} data=${data} teams=${teams} onSet=${onSet}
+        onEditLocal=${onEditLocal} onDeleteLocal=${onDeleteLocal} />`)}</tbody>
     </table></div>
   </${Section}>`;
 }
@@ -727,6 +770,23 @@ export function JobsTab() {
     return r !== undefined;
   };
 
+  // ジョブ固有のタスク（taskId が null なら追加）
+  const editLocal = async (taskId) => {
+    const form = await attempt(() => call("local_task_form", [selected, taskId]));
+    if (!form) return;
+    const fields = await showDialog({ title: taskId == null ? tr("固有タスクを追加") : tr("固有タスクを編集"),
+      component: LocalTaskDialog, options: form });
+    if (!fields) return;
+    await attempt(() => call("save_local_task", [selected, taskId, fields]), tr("保存できません"));
+    reload();
+  };
+  const deleteLocal = async (task) => {
+    if (!(await confirmDialog(tr("削除の確認"), tr(
+      "固有タスク「{name}」を削除しますか？（前後のタスクの依存は繋ぎ直します）", { name: task.name })))) return;
+    await attempt(() => call("delete_local_task", [selected, task.id]), tr("削除できません"));
+    reload();
+  };
+
   return html`<div class="jobs-tab">
     <div class=${"jobs-main" + (side.collapsed ? " side-collapsed" : "")} style=${{ "--side-w": side.collapsed ? "36px"
       : side.width == null ? `clamp(${SIDE_MIN}px, 42%, ${SIDE_DEFAULT}px)` : `max(${SIDE_MIN}px, min(${side.width}px, calc(100% - ${LIST_MIN + 12}px)))` }}>
@@ -744,7 +804,8 @@ export function JobsTab() {
             ${selectedJob
               ? html`<div class="jobs-right">
                   <${JobSummary} job=${selectedJob} data=${data} lookups=${lookups} onSelect=${select} />
-                  <${TaskOverrides} jobId=${selected} data=${tasks} teams=${data.teams} onSet=${setTask} />
+                  <${TaskOverrides} jobId=${selected} data=${tasks} teams=${data.teams} onSet=${setTask}
+                    onEditLocal=${editLocal} onDeleteLocal=${deleteLocal} />
                   <${Dependencies} jobId=${selected} deps=${deps} setDeps=${setDeps} reload=${reload} />
                 </div>`
               : html`<div class="jobs-right empty card">

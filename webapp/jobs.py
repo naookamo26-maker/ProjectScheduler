@@ -89,6 +89,7 @@ def jobs_snapshot(api):
             st["overridden"] += 1
     workflows = db.list_workflows()
     task_count = {w["id"]: len(db.list_workflow_tasks(w["id"])) for w in workflows}
+    local_count = db.count_job_local_tasks()  # ジョブ固有のタスクの数
     # 依存: このジョブが待っているジョブ（waits_on）。待たれている側は画面で逆引きする
     waits_on = {}
     for link in db.list_all_job_dependency_links():
@@ -97,14 +98,15 @@ def jobs_snapshot(api):
     for j in db.list_jobs():
         kind, changed, unconfirmed = summary.get(j["id"], (JOB_CONFIRMED, 0, 0))
         st = stats.get(j["id"], {"inactive": 0, "in_progress": 0, "done": 0, "overridden": 0})
-        total = task_count.get(j["workflow_id"], 0)
+        total = task_count.get(j["workflow_id"], 0) + local_count.get(j["id"], 0)
         jobs.append({
             "id": j["id"], "name": j["name"], "workflow_id": j["workflow_id"],
             "milestone_id": j["default_milestone_id"], "priority": j["priority"],
             "tags": j["tags"], "task_tags": sorted(task_tags.get(j["id"], ())),
             "plan": {"kind": kind, "changed": changed, "unconfirmed": unconfirmed} if plan_on else None,
             "tasks": {"total": total, "active": max(0, total - st["inactive"]), "done": st["done"],
-                      "in_progress": st["in_progress"], "overridden": st["overridden"]},
+                      "in_progress": st["in_progress"], "overridden": st["overridden"],
+                      "local": local_count.get(j["id"], 0)},
             "waits_on": waits_on.get(j["id"], []),
         })
     # ワークフローの色は、ガントチャートのワークフロー別の色と同じ（登録順に固定のパレット）
@@ -306,7 +308,7 @@ def job_tasks(api, job_id):
             "is_active": active, "override_days": r["override_days"],
             "milestone_id": current, "milestone_options": options,
             "team_id": r["override_team_id"], "start_pin_date": r["start_pin_date"],
-            "status": r["status"], "tags": r["tags"],
+            "status": r["status"], "tags": r["tags"], "is_local": bool(r["is_local"]),
             "locks": _locks(r["status"], active),
             "plan": _plan_marks(state, job_id, r, active, team_names) if plan_on else None,
         })
@@ -440,8 +442,9 @@ def task_pair_choices(api, job_id, target_job_id):
     job, target = _job(db, job_id), _job(db, target_job_id)
     return {
         "job_name": job["name"], "target_job_name": target["name"],
-        "tasks": [{"id": t["id"], "name": t["name"]} for t in db.list_workflow_tasks(job["workflow_id"])],
-        "dep_tasks": [{"id": t["id"], "name": t["name"]} for t in db.list_workflow_tasks(target["workflow_id"])],
+        # ジョブ固有のタスクも対応づけられる
+        "tasks": [{"id": t["id"], "name": t["name"]} for t in db.list_job_tasks(job_id)],
+        "dep_tasks": [{"id": t["id"], "name": t["name"]} for t in db.list_job_tasks(target_job_id)],
     }
 
 
@@ -466,4 +469,69 @@ def delete_task_pair(api, dep_id):
 @handler("set_dependency_active")
 def set_dependency_active(api, dep_id, active):
     _db(api).set_external_dependency_active(dep_id, bool(active))
+    return True
+
+
+# -- ジョブ固有のタスク（docs/redmine_integration_design.md §13） ---------------------------------
+
+@handler("local_task_form")
+def local_task_form(api, job_id, task_id=None):
+    """固有タスクの追加・変更ダイアログの中身。task_id が None なら追加。
+
+    Returns: {"teams", "tasks"（前後に選べるこのジョブのタスク。自分は除く）,
+              "name", "team_id", "days", "predecessors", "successors"}"""
+    db = _db(api)
+    job = _job(db, job_id)
+    tasks = [t for t in db.list_job_tasks_with_overrides(job_id) if t["workflow_task_id"] != task_id]
+    result = {
+        "job_name": job["name"],
+        "teams": [{"id": t["id"], "name": t["name"]} for t in db.list_teams()],
+        "tasks": [{"id": t["workflow_task_id"], "name": t["task_name"], "is_local": bool(t["is_local"])}
+                  for t in tasks],
+        "name": "", "team_id": None, "days": 1, "predecessors": [], "successors": [],
+    }
+    if task_id is None:
+        teams = result["teams"]
+        result["team_id"] = teams[0]["id"] if teams else None
+        return result
+    task = next((t for t in db.list_job_local_tasks(job_id) if t["id"] == task_id), None)
+    if task is None:
+        raise ApiError(tr("このジョブの固有タスクではありません"))
+    deps = db.list_job_task_dependencies(job_id)
+    result.update({
+        "name": task["name"], "team_id": task["team_id"], "days": task["default_days"],
+        "predecessors": sorted(d["predecessor_task_id"] for d in deps if d["successor_task_id"] == task_id),
+        "successors": sorted(d["successor_task_id"] for d in deps if d["predecessor_task_id"] == task_id),
+    })
+    return result
+
+
+@handler("save_local_task")
+def save_local_task(api, job_id, task_id, fields):
+    """固有タスクを追加（task_id が None）・変更する。1回の Undo 単位。戻り値はタスクの id。"""
+    db = _db(api)
+    _job(db, job_id)
+    name = normalize_name(fields.get("name") or "")
+    if not name:
+        raise ApiError(tr("タスク名を入力してください"))
+    try:
+        days = int(fields.get("days"))
+    except (TypeError, ValueError):
+        days = 0
+    if days < 1:
+        raise ApiError(tr("日数は1以上で入力してください"))
+    team_id = fields.get("team_id")
+    if team_id is None:
+        raise ApiError(tr("チームを選んでください"))
+    return db.save_job_local_task(
+        job_id, task_id, name, int(team_id), days,
+        predecessors=[int(t) for t in fields.get("predecessors", [])],
+        successors=[int(t) for t in fields.get("successors", [])],
+    )
+
+
+@handler("delete_local_task")
+def delete_local_task(api, job_id, task_id):
+    """固有タスクを消す（前後の依存は橋渡しする）。"""
+    _db(api).delete_job_local_task(job_id, task_id)
     return True

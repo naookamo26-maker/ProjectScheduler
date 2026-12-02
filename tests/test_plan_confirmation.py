@@ -46,7 +46,7 @@ def test_migrating_to_v17_keeps_every_scheduled_date(tmp_path):
     shutil.copy(SAMPLE, path)
     db = ProjectDatabase.open_existing(str(path))
     try:
-        assert SCHEMA_VERSION == "19"
+        assert SCHEMA_VERSION == "20"
         jobs = db.list_jobs()
         assert all(j["stable_key"] == f"JOB_{j['id']:03d}" for j in jobs)
 

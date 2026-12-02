@@ -439,12 +439,24 @@ def _build_external_dep_map(df_extdeps):
 # 場合も同じ規則を繰り返し適用すればよい。
 # ---------------------------------------------------------------------------
 
-def _task_dependency_refs(job_id, wf_task_row, ext_dep_map):
+def _owner_job(wf_task_row):
+    """ワークフローの行の所有ジョブ（Owner_Job_ID）。共有のタスクなら None。"""
+    owner = wf_task_row.get("Owner_Job_ID")
+    if owner is None or not pd.notna(owner) or not str(owner).strip():
+        return None
+    return str(owner).strip()
+
+
+def _task_dependency_refs(job_id, wf_task_row, ext_dep_map, other_jobs_tasks=frozenset()):
     """1タスクの依存を (依存先g_id, 種別, ラグ) のリストに揃えて返す。
 
     ワークフロー内の依存（Internal_Depends、種別・ラグ付き）と、ジョブをまたぐ
     依存（External_Dependencies、現状は常に FS・ラグ0）を同じ形にして、
     橋渡し処理が両者を区別せずに扱えるようにする。
+
+    other_jobs_tasks: このジョブが展開しない、他のジョブの固有タスクの Task_ID。
+    それへの依存は、このジョブには無いのが正常なので黙って落とす（「存在しない
+    依存先」の警告にしない）。
     """
     refs = []
     internal_depends = wf_task_row.get("Internal_Depends")
@@ -453,6 +465,8 @@ def _task_dependency_refs(job_id, wf_task_row, ext_dep_map):
             if not ref.strip():
                 continue
             dep_task, dep_kind, dep_lag = parse_dependency_ref(ref)
+            if dep_task in other_jobs_tasks:
+                continue
             refs.append((f"{job_id}:{dep_task}", dep_kind, dep_lag))
     for ext_g_id in ext_dep_map.get((job_id, wf_task_row["Task_ID"]), []):
         refs.append((ext_g_id, *DEFAULT_DEPENDENCY))
@@ -632,6 +646,12 @@ def _parse_tasks(df_teams, df_ms, df_wf, df_jobs, df_jtasks, df_extdeps, project
         wf_tasks = wf_tasks_by_id.get(wf_id, [])
         if not wf_tasks:
             logger.warning(f"Job '{job_id}' の Workflow_ID '{wf_id}' に該当するタスクが Workflows に見つかりません")
+        # ジョブ固有のタスク（任意列 Owner_Job_ID）。値のあるタスクは、そのジョブだけが
+        # 展開する。他のジョブの固有タスクは飛ばし、それへの依存も落とす。
+        other_jobs_tasks = frozenset(
+            t["Task_ID"] for t in wf_tasks if _owner_job(t) not in (None, job_id)
+        )
+        wf_tasks = [t for t in wf_tasks if t["Task_ID"] not in other_jobs_tasks]
 
         for t in wf_tasks:
             t_id = t["Task_ID"]
@@ -643,7 +663,7 @@ def _parse_tasks(df_teams, df_ms, df_wf, df_jobs, df_jtasks, df_extdeps, project
             # 依存は、このタスクが無効化されていても先に読んでおく。無効化された
             # タスクは依存の鎖に空いた「所要0日の穴」として扱い、その上流と下流を
             # 繋ぎ直すため（_bridge_inactive_deps 参照）。
-            deps = _task_dependency_refs(job_id, t, ext_dep_map)
+            deps = _task_dependency_refs(job_id, t, ext_dep_map, other_jobs_tasks)
 
             if str(override.get("Is_Active", "Y")).strip().upper() == "N":
                 inactive_deps[g_id] = deps
