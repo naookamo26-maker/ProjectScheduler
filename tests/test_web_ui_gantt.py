@@ -32,6 +32,15 @@ def open_gantt(page):
     page.wait_for_function("window.__ps.gantt && window.__ps.gantt.model")
 
 
+def zoom_to(page, label):
+    """「表示」の箱を開いてズームのボタンを押し、箱を閉じる（全体・月単位・週単位・日単位）。"""
+    if not page.locator(".view-pop").count():
+        page.click(".view-btn")
+    page.click(f".view-pop .seg.zoom button:text-is('{label}')")
+    page.click(".view-btn")
+    page.wait_for_selector(".view-pop", state="detached")
+
+
 def tasks_shown(page, expected=None):
     """表示しているタスクの数。expected を渡すと、その数になるまで待つ（絞り込みは描画の後に反映される）。"""
     if expected is not None:
@@ -83,11 +92,11 @@ def test_clicking_a_job_name_selects_all_its_tasks_and_a_bar_shows_the_details(p
 def test_zoom_buttons_and_keys(page, ids):
     open_gantt(page)
     ppd = lambda: page.evaluate("window.__ps.gantt.ppd")  # noqa: E731
-    page.click("button:has-text('週単位')")
+    zoom_to(page, "週単位")
     assert ppd() == 14
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     assert ppd() == 34
-    page.click("button:has-text('月単位')")
+    zoom_to(page, "月単位")
     assert ppd() == 3
     page.keyboard.press("a")  # 全体
     fit = ppd()
@@ -130,7 +139,7 @@ def test_filters_narrow_jobs_and_tasks_and_the_header_says_so(page, ids):
     page.click(".collapse-head")
     page.uncheck(".filter-row:has(.filter-title:text-is('チーム')) label:has-text('チーム2') input")
     assert tasks_shown(page, 4) == 4  # チーム2 の検証・調整（3タスク）が消える
-    assert page.inner_text(".collapse-head") .strip().endswith("絞り込み（7件中4件のタスクを表示）")
+    assert page.get_attribute(".filter-btn", "title").strip().endswith("絞り込み（7件中4件のタスクを表示）")
     assert "絞り込みで4件を表示しています。" in page.inner_text(".gstatus")
     assert job_names(page, ["ジョブ1", "ジョブ2"]) == ["ジョブ1", "ジョブ2"]  # 表示するタスクが無くなったジョブは出ない
     page.click(".filter-row:has(.filter-title:text-is('チーム')) button:has-text('すべて表示')")
@@ -153,9 +162,10 @@ def test_only_late_jobs_and_the_error_panel(page, ids, app):
     page.reload()
     page.wait_for_selector(".tab:not([disabled])")
     open_gantt(page)
-    assert "締切に間に合いません" in page.inner_text(".galert")
-    page.click(".collapse-head")
-    page.check("label:has-text('間に合わないジョブのみ表示') input")
+    assert page.locator(".galert").count() == 0  # 締切の警告は帯（1行）ではなく、ツールバーの札の中
+    page.click(".late-chip")
+    assert "締切に間に合いません" in page.inner_text(".late-pop .pop-text")
+    page.check(".late-pop label:has-text('間に合わないジョブだけ表示') input")
     assert job_names(page, ["ジョブ2"]) == ["ジョブ2"]
     assert page.evaluate("window.__ps.gantt.model.jobLate[window.__ps.gantt.rows[0]]") > 0
     del ok
@@ -171,10 +181,17 @@ def test_a_project_that_cannot_be_scheduled_shows_the_reason_in_the_tab(page):
     assert "チャートを表示できません" in page.inner_text(".gmsg")
 
 
+def open_view_menu(page):
+    if not page.locator(".view-pop").count():
+        page.click(".view-btn")
+    page.wait_for_selector(".view-pop")
+
+
 def test_order_and_arrow_choices_are_remembered(page, ids, app):
     open_gantt(page)
-    page.select_option(".gpanel:has(legend:text-is('並び')) select >> nth=1", "priority")
-    page.select_option(".gpanel:has(legend:text-is('依存の矢印')) select", "all")
+    open_view_menu(page)
+    page.select_option(".view-pop select >> nth=1", "priority")
+    page.select_option(".view-pop select >> nth=2", "all")
     page.click(".sort-dir")
     # 優先度の降順: 未指定（最低優先）が先、次に数値の大きいもの
     assert job_names(page, ["ジョブ2", "ジョブ3", "ジョブ1"]) == ["ジョブ2", "ジョブ3", "ジョブ1"]
@@ -184,8 +201,9 @@ def test_order_and_arrow_choices_are_remembered(page, ids, app):
     page.reload()
     page.wait_for_selector(".tab:not([disabled])")
     open_gantt(page)
-    assert page.input_value(".gpanel:has(legend:text-is('並び')) select >> nth=1") == "priority"
-    assert page.input_value(".gpanel:has(legend:text-is('依存の矢印')) select") == "all"
+    open_view_menu(page)
+    assert page.input_value(".view-pop select >> nth=1") == "priority"
+    assert page.input_value(".view-pop select >> nth=2") == "all"
 
 
 def test_the_order_is_kept_after_a_change_until_re_sort_is_pressed(page, ids, app):
@@ -195,10 +213,11 @@ def test_the_order_is_kept_after_a_change_until_re_sort_is_pressed(page, ids, ap
     page.click(".tab:has-text('ジョブ作成')")
     page.click(".tab:has-text('ガントチャート')")
     page.wait_for_function("window.__ps.gantt && window.__ps.gantt.model")
-    # 並びが選んだ順どおりでなくなっていれば、「並べ直す」を強調する（このタブを開き直しても前回の並び）
-    page.wait_for_selector(".resort", state="visible")
+    # 並びが選んだ順どおりでなくなっていれば、「表示」のボタンに印を付け、中の「並べ直す」を強調する
+    # （このタブを開き直しても前回の並び）
+    open_view_menu(page)
     page.click(".resort")
-    page.wait_for_function("!document.querySelector('.resort.stale')")
+    page.wait_for_function("!document.querySelector('.resort.stale') && !document.querySelector('.view-btn.stale')")
 
 
 def test_cross_job_dependencies_are_drawn_as_arrows(page, ids, app):
@@ -305,7 +324,7 @@ def pin(app, ids, job, task):
 
 def test_shift_drag_moves_the_bar_by_working_days_with_a_preview_and_one_undo(page, ids, app):
     open_gantt(page)
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     start = page.evaluate(f"window.__ps.gantt.model.S[{b['i']}]")
     x = (b["x1"] + b["x2"]) / 2
@@ -324,7 +343,7 @@ def test_shift_drag_moves_the_bar_by_working_days_with_a_preview_and_one_undo(pa
 
 def test_dragging_without_the_modifier_does_not_move_the_bar(page, ids, app):
     open_gantt(page)
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     x = (b["x1"] + b["x2"]) / 2
     page.mouse.move(x, b["y"]); page.mouse.down(); page.mouse.move(x + 100, b["y"], steps=6); page.mouse.up()
@@ -334,7 +353,7 @@ def test_dragging_without_the_modifier_does_not_move_the_bar(page, ids, app):
 
 def test_dragging_the_right_edge_changes_the_working_days_and_esc_cancels(page, ids, app):
     open_gantt(page)
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     page.keyboard.down("Shift")
     page.mouse.move(b["x2"] - 2, b["y"]); page.mouse.down(); page.mouse.move(b["x2"] + 34 * 2, b["y"], steps=6)
@@ -355,7 +374,7 @@ def test_started_tasks_cannot_be_dragged_and_say_why(page, ids, app):
     page.reload()
     page.wait_for_selector(".tab:not([disabled])")
     open_gantt(page)
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     x = (b["x1"] + b["x2"]) / 2
     page.keyboard.down("Shift")
@@ -368,7 +387,7 @@ def test_started_tasks_cannot_be_dragged_and_say_why(page, ids, app):
 
 def test_ctrl_click_toggles_and_a_range_drag_selects_and_ctrl_a_selects_all(page, ids):
     open_gantt(page)
-    page.click("button:has-text('週単位')")
+    zoom_to(page, "週単位")
     a = bar(page, "ジョブ1", "設計")
     page.evaluate("window.__ps.gantt.setSelection([])")
     page.mouse.click((a["x1"] + a["x2"]) / 2, a["y"])
@@ -397,7 +416,7 @@ def test_ctrl_click_toggles_and_a_range_drag_selects_and_ctrl_a_selects_all(page
 
 def test_moving_several_selected_bars_is_one_undo_and_other_moved_bars_are_noted(page, ids, app):
     open_gantt(page)
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     page.evaluate("window.__ps.gantt.setSelection([...new Set([%d, ...window.__ps.gantt.model.byJob[window.__ps.gantt.model.J[%d]]])])" % (b["i"], b["i"]))
     x = (b["x1"] + b["x2"]) / 2
@@ -440,7 +459,7 @@ def test_the_drag_preview_uses_the_team_holidays_so_it_matches_the_saved_positio
     page.reload()
     page.wait_for_selector(".tab:not([disabled])")
     open_gantt(page)
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     x = (b["x1"] + b["x2"]) / 2
     page.keyboard.down("Shift")
@@ -531,7 +550,7 @@ def test_status_locks_the_fields_that_do_not_matter_and_actual_dates_appear(page
 def test_the_multi_editor_shifts_unpins_and_edits_tags_and_shows_mixed_values(page, ids, app):
     app.api.call("set_task_override", [ids["j1"], ids["a1"], {"team_id": ids["t2"], "start_pin_date": "2026-03-02"}])
     open_gantt(page)
-    page.click("button:has-text('週単位')")
+    zoom_to(page, "週単位")
     select_bars(page, ("ジョブ1", "設計"), ("ジョブ1", "実装"))
     page.wait_for_selector(".editor.multi")
     assert "2件のタスクを編集" in page.inner_text(".editor h3")
@@ -558,7 +577,7 @@ def test_the_multi_editor_shifts_unpins_and_edits_tags_and_shows_mixed_values(pa
 
 def test_the_right_click_menu_acts_on_the_selection_and_disables_what_does_not_apply(page, ids, app):
     open_gantt(page)
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     page.evaluate("window.__ps.gantt.setSelection([])")
     page.mouse.click((b["x1"] + b["x2"]) / 2, b["y"], button="right")  # 選ばれていないバー → そのバーだけを選んでメニュー
@@ -608,7 +627,7 @@ def test_a_move_of_started_and_not_started_tasks_says_how_many_were_skipped(page
     page.reload()
     page.wait_for_selector(".tab:not([disabled])")
     open_gantt(page)
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     idx = select_bars(page, ("ジョブ1", "設計"), ("ジョブ1", "実装"))
     b = bar(page, "ジョブ1", "実装")
     page.evaluate("l => window.__ps.gantt.setSelection(l)", idx)
@@ -671,22 +690,39 @@ def test_the_side_panel_can_be_collapsed_and_resized_and_is_remembered(page, ids
 # ---- 計画の確定・変更案（P3-c） ----------------------------------------------------------------
 
 def wait_band(page, status):
-    page.wait_for_function("s => { const t = document.querySelector('.plan-band .title'); return t && t.dataset.x !== 1 && "
-                           "document.querySelector('.plan-band').dataset.status === s; }", arg=status)
-    page.wait_for_function("() => ![...document.querySelectorAll('.plan-band .btn')].some((b) => b.disabled && b.classList.contains('band-confirm'))")
+    page.wait_for_function("s => { const c = document.querySelector('.plan-chip'); return c && c.dataset.status === s; }", arg=status)
+    page.wait_for_function("() => window.__ps.state.app.plan_band.ready")
 
 
-def test_the_band_buttons_show_only_on_the_gantt_tab_and_confirm_and_clear_the_plan(page, ids):
-    assert page.locator(".plan-band .btn").count() == 0  # ジョブ作成タブなど、ガント以外では出さない
+def plan_menu(page):
+    """上部バーの状態の札を開く（確定の操作のメニュー）。"""
+    if not page.locator(".plan-pop").count():
+        page.click(".plan-chip")
+    page.wait_for_selector(".plan-pop")
+
+
+def plan(page, action):
+    plan_menu(page)
+    page.click(f".plan-pop .band-{action}")
+
+
+def test_the_status_chip_menu_works_on_every_tab_and_confirms_and_clears_the_plan(page, ids):
+    # ジョブ作成タブでも、上部バーの札から状態を確かめて確定できる（ガントのツールバーの確定のボタンはガントだけ）
+    assert page.inner_text(".plan-chip .name") == "未確定" and page.locator(".plan-confirm").count() == 0
+    plan_menu(page)
+    assert page.locator(".plan-pop .band-confirm").count() == 1
+    page.keyboard.press("Escape")
     open_gantt(page)
-    assert page.inner_text(".plan-band .title") == "未確定"
-    page.click(".band-confirm")
+    page.click(".plan-confirm")
     wait_band(page, "confirmed")
-    assert page.locator(".band-confirm").count() == 0
-    assert page.locator(".band-replan").count() == 1 and page.locator(".band-clear").count() == 1
+    assert page.inner_text(".plan-confirm") == "確定済み" and page.is_disabled(".plan-confirm")
+    plan_menu(page)
+    assert page.locator(".plan-pop .band-confirm").count() == 0
+    assert page.locator(".plan-pop .band-replan").count() == 1 and page.locator(".plan-pop .band-clear").count() == 1
+    page.keyboard.press("Escape")
     # 確定したら、全部のバーに確定位置があり、斜線（未確定の印）は無い
     page.wait_for_function("() => { const m = window.__ps.gantt.model; return m.CS && !Array.from(m.CS).includes(-1000000); }")
-    page.click(".band-clear")
+    plan(page, "clear")
     page.click(".dialog .btn.primary")
     wait_band(page, "unconfirmed")
     page.keyboard.press("Control+z")
@@ -696,7 +732,7 @@ def test_the_band_buttons_show_only_on_the_gantt_tab_and_confirm_and_clear_the_p
 def test_a_move_makes_a_draft_that_can_be_discarded_and_the_tooltip_tells_both_positions(page, ids):
     open_gantt(page)
     page.evaluate("() => { window.__m0 = window.__ps.gantt.model; }")
-    page.click(".band-confirm")
+    page.click(".plan-confirm")
     wait_band(page, "confirmed")
     # 確定後の結果が届くのを待つ（届くと表示が作り直され、バーの位置が変わる）
     page.wait_for_function("() => window.__ps.gantt.model !== window.__m0 && window.__ps.gantt.model.CS")
@@ -705,7 +741,7 @@ def test_a_move_makes_a_draft_that_can_be_discarded_and_the_tooltip_tells_both_p
         page.wait_for_timeout(700)
         if page.evaluate("() => window.__ps.gantt.model === window.__m1"):
             break
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     for _ in range(4):  # 確定後の再描画と重なるとドラッグが空振りすることがあるので、変更案にならなければやり直す
         idx = select_bars(page, ("ジョブ1", "設計"))
         page.evaluate("l => window.__ps.gantt.setSelection(l)", idx)
@@ -713,24 +749,25 @@ def test_a_move_makes_a_draft_that_can_be_discarded_and_the_tooltip_tells_both_p
         x = (b["x1"] + b["x2"]) / 2
         drag(page, x, b["y"], x + 34 * 2, b["y"])
         try:
-            page.wait_for_function("() => document.querySelector('.plan-band').dataset.status === 'draft'", timeout=5000)
+            page.wait_for_function("() => document.querySelector('.plan-chip').dataset.status === 'draft'", timeout=5000)
             break
         except Exception:  # noqa: BLE001 - 空振り
             page.wait_for_timeout(500)
     wait_band(page, "draft")
     # 結果が届くまで待つ（変更案の帯になった直後は、ボタンの可否・ツールチップがまだ前の状態のことがある）
-    page.wait_for_function("() => { const b = document.querySelector('.band-confirm_selected'); return b && !b.disabled; }")
+    plan_menu(page)
+    page.wait_for_function("() => { const b = document.querySelector('.plan-pop .band-confirm_selected'); return b && !b.disabled; }")
     page.wait_for_function("() => { const g = window.__ps.gantt; const t = g.tooltipText(g.selected[0]); return t.includes('確定:') && t.includes('変更案:'); }")
-    page.click(".band-discard")
+    page.click(".plan-pop .band-discard")
     page.click(".dialog .btn.primary")
     wait_band(page, "confirmed")
 
 
 def test_the_full_replan_dialog_previews_counts_and_confirms_the_base_date(page, ids):
     open_gantt(page)
-    page.click(".band-confirm")
+    page.click(".plan-confirm")
     wait_band(page, "confirmed")
-    page.click(".band-replan")
+    plan(page, "replan")
     page.wait_for_selector("#replan-base")
     assert "置き直します" in page.inner_text(".replan-preview")
     page.fill("#replan-base", "2099-01-04")
@@ -748,7 +785,7 @@ def test_the_bar_label_options_add_days_and_period_to_the_bar_text(page, ids, ap
 
 def test_dragging_a_bar_before_its_predecessor_warns_but_does_not_refuse(page, ids):
     open_gantt(page)
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "実装")
     page.evaluate("l => window.__ps.gantt.setSelection(l)", [b["i"]])
     x = (b["x1"] + b["x2"]) / 2
@@ -764,7 +801,7 @@ def test_dragging_a_bar_before_its_predecessor_warns_but_does_not_refuse(page, i
 
 def test_the_date_axis_colors_saturday_blue_and_sunday_and_holidays_red(page, ids):
     open_gantt(page)
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     page.wait_for_timeout(500)
     # 2026-01-10（土）→ 青、2026-01-11（日）→ 赤のラベル。キャンバスの色を直接読む
     info = page.evaluate("""() => { const g = window.__ps.gantt; const m = g.model; const o = Date.UTC(2026, 0, 5) / 86400000;
@@ -781,7 +818,7 @@ def test_an_arrow_to_a_hidden_task_ends_in_a_white_circle_that_names_the_other_t
     page.click("button:has(.filter-title-text)")
     page.fill("#gantt-q", "ジョブ1")  # ジョブ3 を隠す
     page.wait_for_function("window.__ps.gantt.rows.length === 1")
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     idx = select_bars(page, ("ジョブ1", "設計"))
     page.evaluate("async () => { const g = window.__ps.gantt; g.setArrows('all'); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }")
     ends = page.evaluate("window.__ps.gantt.hiddenEnds")
@@ -796,9 +833,84 @@ def test_double_clicking_a_bar_opens_the_editor_even_when_the_side_panel_is_coll
     open_gantt(page)
     page.click("button.side-toggle[title*='たたむ']")
     page.wait_for_selector(".gside.collapsed")
-    page.click("button:has-text('日単位')")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     page.mouse.dblclick((b["x1"] + b["x2"]) / 2, b["y"])
     page.wait_for_selector(".gside .editor")
     assert page.locator(".gside.collapsed").count() == 0
     page.wait_for_function("document.activeElement && document.activeElement.closest('.editor')")
+
+
+@pytest.mark.parametrize("control", [".today-btn", ".filter-btn", "input[type=range]", "#gantt-q"])
+def test_a_and_f_keys_work_after_touching_a_control_and_clicking_the_chart(page, ids, control):
+    """プルダウン・チェックボックス・スライダー・検索欄を触った後でも、図をクリックすれば A・F が効く。
+    （図の mousedown の preventDefault でフォーカスが前の欄に残り、キーが届かなかった）"""
+    open_gantt(page)
+    ppd = lambda: page.evaluate("window.__ps.gantt.ppd")  # noqa: E731
+    zoom_to(page, "月単位")
+    page.locator(control).first.focus()
+    box = page.locator(".gscroll").bounding_box()
+    page.mouse.click(box["x"] + 600, box["y"] + 300)  # 図の空いた所
+    page.keyboard.press("a")
+    assert ppd() < 3
+
+
+def test_a_and_f_keys_work_while_a_non_text_control_has_focus_but_not_while_typing(page, ids):
+    open_gantt(page)
+    ppd = lambda: page.evaluate("window.__ps.gantt.ppd")  # noqa: E731
+    zoom_to(page, "月単位")
+    open_view_menu(page)
+    select = page.locator(".view-pop select").first
+    value = select.input_value()
+    select.focus()
+    page.keyboard.press("a")  # プルダウンにいても全体表示。プルダウンの選択は変えない
+    fit = ppd()
+    assert fit < 3 and select.input_value() == value
+    zoom_to(page, "月単位")
+    page.click("#gantt-q")
+    page.keyboard.press("a")  # 検索欄では文字として入る
+    assert ppd() == 3 and page.locator("#gantt-q").input_value() == "a"
+
+
+def test_density_buttons_switch_to_compact_and_an_overview_that_fits_all_jobs(page, ids, app):
+    """表示の密度: コンパクトは行が低くなり、俯瞰は1ジョブ1行で縦に収まる。ダブルクリックで標準に戻って拡大する。選んだ密度は覚える。"""
+    open_gantt(page)
+    height = lambda: page.evaluate("document.querySelector('.gspacer').offsetHeight")  # noqa: E731
+    normal = height()
+    open_view_menu(page)
+    page.click(".density .btn:has-text('コンパクト')")
+    page.wait_for_function("window.__ps.gantt.density === 'compact'")
+    assert height() < normal
+    page.click(".density .btn:has-text('俯瞰')")
+    page.wait_for_function("window.__ps.gantt.density === 'overview'")
+    assert height() <= page.locator(".gscroll").bounding_box()["height"]
+    assert app.settings.get_ui_state("gantt/density") == "overview"
+    r = page.evaluate("window.__ps.gantt.barRect(0)")
+    box = page.locator(".gscroll").bounding_box()
+    page.mouse.dblclick(box["x"] + (r["x1"] + r["x2"]) / 2, box["y"] + r["y"] + r["h"] / 2)
+    page.wait_for_function("window.__ps.gantt.density === 'normal'")
+    assert page.evaluate("window.__ps.gantt.selected.length") > 0
+    open_view_menu(page)
+    assert page.locator(".density .btn[aria-pressed='true']").inner_text() == "標準"
+
+
+def test_the_toolbar_does_not_shift_when_filters_the_late_toggle_or_the_plan_state_change(page, ids, app):
+    """ツールバーの部品は、押したり状態が変わったりしても左右に動かない（幅が中身で変わらない）。上部バーの札も同じ。"""
+    app.api.call("set_task_override", [ids["j2"], ids["a3"], {"milestone_id": ids["m1"], "override_days": 90}])
+    page.reload()
+    page.wait_for_selector(".tab:not([disabled])")
+    open_gantt(page)
+    parts = [".filter-btn", ".late-chip", ".placement", ".today-btn", ".view-btn", ".plan-confirm", ".plan-chip"]
+    where = lambda: [page.locator(p).bounding_box()["x"] for p in parts]  # noqa: E731
+    before = where()
+    page.click(".late-chip")
+    page.check(".late-pop .late-only input")  # 間に合わないジョブだけ表示
+    page.keyboard.press("Escape")
+    page.click(".filter-btn")
+    page.uncheck(".filter-row:has(.filter-title:text-is('チーム')) label:has-text('チーム2') input")  # 絞り込み中
+    page.keyboard.press("Escape")
+    page.wait_for_selector(".filter-btn.active")
+    assert where() == before
+    page.click(".plan-confirm")
+    page.wait_for_function("document.querySelector('.plan-chip').dataset.status === 'confirmed'")
+    assert where() == before

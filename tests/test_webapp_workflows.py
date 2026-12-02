@@ -93,6 +93,25 @@ def test_edges_are_added_without_cycles_edited_for_kind_and_lag_and_deleted(jobs
     assert dep["id"] not in {e["id"] for e in graph(api, ids["wa"])["edges"]}
 
 
+def test_an_edge_is_reconnected_keeping_its_kind_and_lag_in_one_undo(jobs):
+    """線の先の付け替え（解除＋接続）。種別・ラグは引き継ぎ、1回の Undo で元に戻る。"""
+    api, ids = jobs.api, jobs.ids
+    pairs = lambda: {(e["pred"], e["succ"]) for e in graph(api, ids["wa"])["edges"]}  # noqa: E731
+    dep = next(e for e in graph(api, ids["wa"])["edges"] if (e["pred"], e["succ"]) == (ids["a1"], ids["a2"]))
+    ok(api.call("update_edge", [dep["id"], "SS", 1]))
+    new_id = ok(api.call("reconnect_edge", [ids["wa"], dep["id"], ids["a3"]]))
+    assert pairs() == {(ids["a1"], ids["a3"]), (ids["a2"], ids["a3"])}
+    assert next(e for e in graph(api, ids["wa"])["edges"] if e["id"] == new_id)["label"] == "SS+1"
+    ok(api.call("undo"))
+    assert pairs() == {(ids["a1"], ids["a2"]), (ids["a2"], ids["a3"])}
+    # 同じ先へは何もしない・元のタスク自身・既にある依存・循環は拒否する（何も変わらない）
+    dep = next(e for e in graph(api, ids["wa"])["edges"] if (e["pred"], e["succ"]) == (ids["a2"], ids["a3"]))
+    assert ok(api.call("reconnect_edge", [ids["wa"], dep["id"], ids["a3"]])) is None
+    assert "error" in err(api.call("reconnect_edge", [ids["wa"], dep["id"], ids["a2"]]))
+    assert err(api.call("reconnect_edge", [ids["wa"], dep["id"], ids["a1"]]))["code"] == "cycle"
+    assert pairs() == {(ids["a1"], ids["a2"]), (ids["a2"], ids["a3"])}
+
+
 def test_deleting_tasks_bridges_the_neighbors_and_is_one_undo(jobs):
     api, ids = jobs.api, jobs.ids
     # A→B→C から B を消すと A→C

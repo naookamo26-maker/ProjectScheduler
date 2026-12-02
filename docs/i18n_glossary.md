@@ -44,6 +44,7 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | 開始固定日 / 手動ピン | pinned start date / pin | ngày bắt đầu cố định / ghim | 固定开始日 / 固定 |
 | 配置 | Placement | Bố trí | 排布 |
 | 最速 / ギリギリ | Earliest / Latest | Sớm nhất / Muộn nhất | 最早 / 最晚 |
+| 早 / 遅（配置のスライダーの両端。最速 / ギリギリの短い形） | Early / Late | Sớm / Muộn | 早 / 晚 |
 | 違反 | violation | vi phạm | 冲突 |
 
 ## 構成要素
@@ -64,7 +65,9 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | バー（ガントのタスクの棒） | bar | thanh | 条形 |
 | 依存の矢印（ガントでジョブ間の依存を示す線） | dependency arrows | mũi tên phụ thuộc | 依赖箭头 |
 | 依存のつながり（依存でつながったジョブのまとまり） | dependency chain | chuỗi phụ thuộc | 依赖链 |
+| 付け替え（依存の線の先を別のタスクへ移す） | reconnect | nối lại | 重新连接 |
 | ラグ | lag | độ trễ | 滞后 |
+| 表示の密度: 標準 / コンパクト / 俯瞰（ガントの行の詰め方） | display density: Standard / Compact / Overview | mật độ hiển thị: Tiêu chuẩn / Thu gọn / Toàn cảnh | 显示密度：标准 / 紧凑 / 概览 |
 | タスク対応（依存先ジョブの先行→本ジョブの後続） | task mapping | ánh xạ tác vụ | 任务对应 |
 | 変動点（同時ライン数の変更点） | change point | điểm thay đổi | 变更点 |
 | 優先度 | priority | độ ưu tiên | 优先级 |

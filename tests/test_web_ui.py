@@ -16,13 +16,13 @@ def test_empty_state_before_a_project_is_opened(page):
     assert page.is_visible("text=プロジェクトファイルを新規作成するか、開いてください")
     assert all(t.is_disabled() for t in page.query_selector_all(".tab"))
     assert page.title() == "プロジェクトスケジューラー"
-    assert not page.is_visible(".plan-band")  # 帯はプロジェクトを開いてから
+    assert not page.is_visible(".plan-chip")  # 状態の札はプロジェクトを開いてから
 
 
 def test_new_project_enables_the_tabs_and_shows_the_band_and_title(page):
     menu(page, "ファイル", "新規プロジェクト")
     page.wait_for_selector(".tab:not([disabled])")
-    assert page.inner_text(".plan-band .title") == "未確定"
+    assert page.inner_text(".plan-chip .name") == "未確定"
     assert page.title() == "プロジェクトスケジューラー — *無題（未保存）"
     assert len(page.query_selector_all(".tab")) == 5
 
@@ -174,7 +174,7 @@ def test_the_page_is_translated_to_the_display_language(browser, app):
     assert page.evaluate("document.documentElement.lang") == "en"
     menu(page, "File", "New project")
     page.wait_for_selector(".tab:not([disabled])")
-    assert page.inner_text(".plan-band .title") == "Uncommitted"
+    assert page.inner_text(".plan-chip .name") == "Uncommitted"
 
 
 def test_python_events_update_the_screen(page, app):
@@ -183,7 +183,7 @@ def test_python_events_update_the_screen(page, app):
     page.wait_for_selector(".tab:not([disabled])")
     on_db(app, build_minimal)
     page.wait_for_function("window.__ps.state.app.schedule.state === 'fresh'")
-    assert page.inner_text(".plan-band .title") == "未確定"
+    assert page.inner_text(".plan-chip .name") == "未確定"
 
 
 def test_the_about_box_shows_the_third_party_licenses(page):

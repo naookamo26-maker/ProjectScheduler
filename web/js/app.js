@@ -7,11 +7,11 @@ import {
 } from "./actions.js";
 import { setCatalog, tr } from "./i18n.js";
 import { state, update } from "./store.js";
-import { AppBar, DialogHost, PlanBand, StatusBar, TabPanel, ToastHost } from "./ui.js";
+import { AppBar, DialogHost, StatusBar, TabPanel, ToastHost } from "./ui.js";
 
 function App() {
   return html`<div class="app">
-    <${AppBar} /><${PlanBand} /><${TabPanel} /><${StatusBar} /><${DialogHost} /><${ToastHost} />
+    <${AppBar} /><${TabPanel} /><${StatusBar} /><${DialogHost} /><${ToastHost} />
   </div>`;
 }
 

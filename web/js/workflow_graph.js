@@ -2,15 +2,32 @@
 // 座標（自動整列）は Python 側（webapp/workflows.py）が決めて渡す。ここでドラッグして動かした位置は、
 // 内容が変わる（読み直す）までの一時的なもの（旧デスクトップ版と同じ。座標は DB に保存しない）。
 // 操作: クリックで選択（Ctrl/Shift で追加）・背景のドラッグで移動・ホイールで拡大縮小・A キーで全体・F キーで選択だけを表示・
-//       ノードの右の丸から別のノードへドラッグして依存を作る・線を掴んで何もない所へドラッグして離すと依存を解除・ダブルクリックで編集・右クリックでメニュー・Delete で削除。
+//       ノードの右の丸から別のノードへドラッグして依存を作る・線を掴んで何もない所へドラッグして離すと依存を解除・
+//       線を掴んで別のノードの入力の丸へ移すと付け替え（解除と接続を一度に）・ダブルクリックで編集・右クリックでメニュー・Delete で削除。
+//       接続・付け替えのドラッグ中は、つなげる先の入力の丸を強調し、カーソルの下のものを光らせる（循環になる先は警告の色）。
 import { html, useEffect, useLayoutEffect, useRef, useState } from "../vendor/preact-htm.module.js";
 import { tr } from "./i18n.js";
 import { Icon, ICON_PATHS } from "./icons.js";
+import { letterKey } from "./keys.js";
 
 export const NODE_W = 170;
 export const NODE_H = 64;
 const HEADER_H = 20;
 const ANCHOR_R = 8;
+const SNAP_PX = 26;   // 入力の丸に吸い付く距離（画面の px。倍率によらず一定）
+
+// pred → succ の依存を足すと循環になるか（succ から辿って pred に着くか）
+function makesCycle(edges, pred, succ) {
+  const next = new Map();
+  for (const e of edges) { if (!next.has(e.pred)) next.set(e.pred, []); next.get(e.pred).push(e.succ); }
+  const seen = new Set(); const stack = [succ];
+  while (stack.length) {
+    const n = stack.pop(); if (n === pred) return true;
+    if (seen.has(n)) continue; seen.add(n);
+    for (const m of next.get(n) || []) stack.push(m);
+  }
+  return false;
+}
 
 export const keyOf = (kind, id) => `${kind}:${id}`;
 
@@ -45,7 +62,7 @@ function Marker({ x0, x1, y, text }) {
     <text x=${left + 11 + 12 + 5} y=${y + 4.2} class="wmarker-text">${text}</text></g>`;
 }
 
-export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, onMenu, onDelete, onFitKey, keepLayout }) {
+export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onReconnect, onOpen, onMenu, onDelete, onFitKey, keepLayout }) {
   const box = useRef(null);
   const svgRef = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -102,6 +119,31 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
     return { x: (e.clientX - r.left - view.tx) / view.k, y: (e.clientY - r.top - view.ty) / view.k };
   };
   const hitNode = (p) => g.nodes.find((n) => { const q = place("t", n); return p.x >= q.x && p.x <= q.x + NODE_W && p.y >= q.y && p.y <= q.y + NODE_H; });
+  const hitTemplate = (p) => g.templates.find((n) => { const q = place("p", n); return p.x >= q.x && p.x <= q.x + NODE_W && p.y >= q.y && p.y <= q.y + NODE_H; });
+  const edgeBy = new Map(g.edges.map((e) => [e.id, e]));
+  // 接続・付け替えのドラッグで、今離したらどこへつながるか。pred: 線の元のタスク、moving: 付け替え中の依存（無ければ新規）
+  // 返り値: null（つなげる先なし）か {id, same（元の先と同じ＝変わらない）, cycle（循環になる）}
+  // 入力の丸の近く（SNAP_PX 以内）か、ノードの上ならそのノード
+  const dropTarget = (p, pred, moving) => {
+    let node = null; let best = SNAP_PX / view.k;
+    for (const n of g.nodes) {
+      const a = anchorIn(n); const d = Math.hypot(p.x - a.x, p.y - a.y);
+      if (d <= best) { best = d; node = n; }
+    }
+    if (!node) node = hitNode(p);
+    if (!node || node.id === pred) return null;
+    if (moving && node.id === moving.succ) return { id: node.id, same: true, cycle: false };
+    const others = moving ? g.edges.filter((e) => e.id !== moving.id) : g.edges;
+    if (others.some((e) => e.pred === pred && e.succ === node.id)) return null;  // 既にある依存
+    return { id: node.id, same: false, cycle: makesCycle(others, pred, node.id) };
+  };
+  // ドラッグ中の線の、元のタスクと付け替え中の依存
+  const dragSource = () => {
+    if (!drag) return null;
+    if (drag.type === "connect") return { pred: drag.from, moving: null };
+    if (drag.type === "edge" && drag.moved) { const e = edgeBy.get(drag.id); return e ? { pred: e.pred, moving: e } : null; }
+    return null;
+  };
 
   // ---- 操作 ----
   const onPointerDown = (e) => {
@@ -112,7 +154,7 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
     svgRef.current.focus();
     if (kind === "anchor") { // 出力の丸から依存を作る
       const id = Number(target.dataset.id); const n = nodeBy.get(id); const q = place("t", n);
-      setDrag({ type: "connect", from: id, x0: q.x + NODE_W, y0: q.y + NODE_H / 2, at: toWorld(e) });
+      setDrag({ type: "connect", from: id, x0: q.x + NODE_W, y0: q.y + NODE_H / 2, at: toWorld(e), target: null });
       svgRef.current.setPointerCapture(e.pointerId); e.preventDefault(); return;
     }
     if (kind === "e") { // 線を掴む。そのまま動かして何もない所で離すと、依存を解除する
@@ -152,20 +194,25 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
       if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
       if (!drag.moved) setDrag({ ...drag, moved: true });
       setMoved((cur) => ({ ...cur, ...Object.fromEntries(Object.entries(drag.starts).map(([k, p]) => [k, { x: p.x + dx, y: p.y + dy }])) }));
-    } else if (drag.type === "connect") setDrag({ ...drag, at: toWorld(e) });
+    } else if (drag.type === "connect") { const at = toWorld(e); setDrag({ ...drag, at, target: dropTarget(at, drag.from, null) }); }
     else if (drag.type === "edge") {
       const moved = drag.moved || Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) >= 6;
       if (moved && !drag.moved) svgRef.current.setPointerCapture(e.pointerId);
-      setDrag({ ...drag, moved, at: toWorld(e) });
+      const at = toWorld(e); const edge = edgeBy.get(drag.id);
+      setDrag({ ...drag, moved, at, target: moved && edge ? dropTarget(at, edge.pred, edge) : null });
     }
   };
   const onPointerUp = (e) => {
     if (!drag) return;
     if (drag.type === "connect") {
-      const target = hitNode(toWorld(e));
-      if (target && target.id !== drag.from) onConnect(drag.from, target.id);
-    } else if (drag.type === "edge") {
-      if (drag.moved && !hitNode(toWorld(e)) && onDisconnect) onDisconnect(drag.id);  // ノードの上で離したときは、何もしない（取り消し）
+      const t = dropTarget(toWorld(e), drag.from, null);
+      if (t) onConnect(drag.from, t.id);  // 循環になる先でも送る（理由をダイアログで知らせる）
+    } else if (drag.type === "edge" && drag.moved) {
+      const p = toWorld(e); const edge = edgeBy.get(drag.id);
+      const t = edge ? dropTarget(p, edge.pred, edge) : null;
+      if (t) { if (!t.same && onReconnect) onReconnect(drag.id, t.id); }  // 別のノードの入力へ: 付け替え（元のノードなら何もしない）
+      else if (!hitNode(p) && !hitTemplate(p) && onDisconnect) onDisconnect(drag.id);  // 何もない所: 解除
+      // つなげられないノード（元のタスク自身・既にある依存）の上で離したときは、何もしない（取り消し）
     } else if (drag.type === "pan" && !drag.moved && !drag.additive) onSelect([]);
     setDrag(null);
   };
@@ -182,8 +229,8 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
   });
   const onKeyDown = (e) => {
     if (e.key === "Delete" || e.key === "Backspace") { if (sel.length) { e.preventDefault(); onDelete(); } }
-    else if ((e.key === "a" || e.key === "A") && !e.ctrlKey && !e.metaKey) { fit(null); }
-    else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey) { fit(new Set(sel)); }
+    else if (letterKey(e) === "a") { e.preventDefault(); fit(null); }
+    else if (letterKey(e) === "f") { e.preventDefault(); fit(new Set(sel)); }
   };
   // ポインターを捕まえている間は、イベントの対象が svg 自身になる。そのため、座標からも探す
   const targetOf = (e) => {
@@ -191,7 +238,7 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
     if (t) return t.dataset.k !== "anchor" ? { kind: t.dataset.k, id: Number(t.dataset.id) } : null;
     const p = toWorld(e);
     const n = hitNode(p); if (n) return { kind: "t", id: n.id };
-    const tpl = g.templates.find((x) => { const q = place("p", x); return p.x >= q.x && p.x <= q.x + NODE_W && p.y >= q.y && p.y <= q.y + NODE_H; });
+    const tpl = hitTemplate(p);
     return tpl ? { kind: "p", id: tpl.id } : null;
   };
   const onDouble = (e) => { const t = targetOf(e); if (t) onOpen(t.kind, t.id); };
@@ -208,10 +255,22 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
   const anchorIn = (item) => { const q = place("t", item); return { x: q.x, y: q.y + NODE_H / 2 }; };
   // 線と▶の先は、入力の丸の縁で止める（丸の中心までだと、丸に隠れて▶が見えない）
   const tip = (b) => ({ x: b.x - ANCHOR_R, y: b.y });
-  const curve = (a, b) => { const dx = Math.max(30, Math.abs(b.x - a.x) / 2); return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`; };
+  // 逆向き（先が元より左）の線は、ノードを横切らないように下へ回り込ませる（ドラッグ中・手で動かした後に起きる）
+  const curve = (a, b) => {
+    if (b.x < a.x - 10) {
+      const dx = 80; const dy = Math.abs(b.y - a.y) < NODE_H ? NODE_H : 0;
+      return `M${a.x},${a.y} C${a.x + dx},${a.y + dy} ${b.x - dx},${b.y + dy} ${b.x},${b.y}`;
+    }
+    const dx = Math.max(30, Math.abs(b.x - a.x) / 2); return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`;
+  };
   // 線は矢印の付け根（先から9px手前）で終え、矢印は付け根から先へ水平に描く（線の延長上に乗る）
   const base = (b) => ({ x: b.x - 9, y: b.y });
   const arrow = (b) => `${b.x},${b.y} ${b.x - 9},${b.y - 4.5} ${b.x - 9},${b.y + 4.5}`;
+  // 接続・付け替えのドラッグ中: つなげる先の候補と、今の吸い付き先。
+  // 掴んでいる線（付け替え中）は、ノードに隠れないように線の並びからは外し、ノードより手前に重ねて描く
+  const source = dragSource();
+  const target = drag && source ? drag.target : null;
+  const dragEnd = target ? tip(anchorIn(nodeBy.get(target.id))) : drag && drag.at;
   const taskBoxes = g.nodes.map((n) => place("t", n));
   const allBoxes = [...taskBoxes, ...g.templates.map((n) => place("p", n))];
   // 最短日数の目盛り: 拡大縮小の外（画面の座標）に描き、文字の大きさを倍率によらず一定にする。位置と長さだけ図に合わせる
@@ -235,7 +294,7 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
   };
 
   return html`<div class="wgraph" ref=${box}>
-    <svg ref=${svgRef} tabindex="0" class=${"wsvg" + (drag && drag.type === "pan" && drag.moved ? " panning" : "")}
+    <svg ref=${svgRef} tabindex="0" class=${"wsvg" + (drag && drag.type === "pan" && drag.moved ? " panning" : "") + (source ? " linking" : "") + (drag && drag.type === "edge" && drag.moved ? " grabbing" : "")}
       style=${{ visibility: ready ? "visible" : "hidden" }}
       onPointerDown=${onPointerDown} onPointerMove=${onPointerMove} onPointerUp=${onPointerUp}
       onDblClick=${onDouble} onContextMenu=${onContext} onKeyDown=${onKeyDown}>
@@ -249,8 +308,7 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
           const a = anchorOut("t", p); const b = tip(anchorIn(s)); const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
           const on = selSet.has(keyOf("e", e.id));
           const grabbed = drag && drag.type === "edge" && drag.moved && drag.id === e.id;
-          if (grabbed) return html`<g key=${"e" + e.id} class="wedge selected grabbed" pointer-events="none">
-            <path d=${curve(a, drag.at)} class="wedge-line" /></g>`;
+          if (grabbed) return null;
           return html`<g key=${"e" + e.id} class=${"wedge" + (on ? " selected" : "")}>
             <path d=${curve(a, base(b))} class="wedge-line" /><polygon points=${arrow(b)} class="wedge-head" />
             <path d=${curve(a, base(b))} class="wedge-hit" data-k="e" data-id=${e.id} />
@@ -272,7 +330,9 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
             <text x="35" y="48" class="wnode-sub" pointer-events="none">${clip(n.team_name, NODE_W - 95, 11)}</text>
             <rect x=${NODE_W - 52} y="35" width="40" height="18" rx="9" class="wnode-days-bg" pointer-events="none" />
             <text x=${NODE_W - 32} y="48" text-anchor="middle" class="wnode-days" pointer-events="none">${tr("{default_days}日", { default_days: n.days })}</text>
-            <circle cx="0" cy=${NODE_H / 2} r=${ANCHOR_R} class="wanchor" pointer-events="none" />
+            ${target && target.id === n.id && html`<circle cx="0" cy=${NODE_H / 2} r=${ANCHOR_R + 7} class=${"wanchor-glow" + (target.cycle ? " bad" : "")} pointer-events="none" />`}
+            <circle cx="0" cy=${NODE_H / 2} r=${target && target.id === n.id ? ANCHOR_R + 2 : ANCHOR_R} pointer-events="none"
+              class=${"wanchor in" + (source && n.id !== source.pred ? " candidate" : "") + (target && target.id === n.id ? (target.cycle ? " target bad" : " target") : "")} />
             <circle cx=${NODE_W} cy=${NODE_H / 2} r=${ANCHOR_R} class="wanchor out" data-k="anchor" data-id=${n.id} /></g>`;
         })}
         ${g.templates.map((t) => {
@@ -286,11 +346,21 @@ export function NodeView({ g, sel, onSelect, onConnect, onDisconnect, onOpen, on
             <text x="10" y="55" class="wtpl-text" pointer-events="none">${clip(t.target_name, NODE_W - 20, 12.5)}</text>
             <circle cx=${NODE_W} cy=${HEADER_H + (NODE_H - HEADER_H) / 2} r="5" class="wtpl-anchor" pointer-events="none" /></g>`;
         })}
-        ${drag && drag.type === "connect" && html`<line x1=${drag.x0} y1=${drag.y0} x2=${drag.at.x} y2=${drag.at.y} class="wconnect" />`}
+        ${(() => {
+          const e = drag && drag.type === "edge" && drag.moved && edgeBy.get(drag.id); const p = e && nodeBy.get(e.pred);
+          if (!p) return null;
+          const a = anchorOut("t", p);
+          return html`<g class=${"wedge selected grabbed" + (target ? " snapped" : "") + (target && target.cycle ? " bad" : "")} pointer-events="none">
+            ${target ? html`<path d=${curve(a, base(dragEnd))} class="wedge-line" /><polygon points=${arrow(dragEnd)} class="wedge-head" />`
+              : html`<path d=${curve(a, dragEnd)} class="wedge-line" />`}</g>`;
+        })()}
+        ${drag && drag.type === "connect" && (target
+          ? html`<g class=${"wconnect-snap" + (target.cycle ? " bad" : "")} pointer-events="none"><path d=${curve({ x: drag.x0, y: drag.y0 }, base(dragEnd))} class="wconnect-line" /><polygon points=${arrow(dragEnd)} class="wconnect-head" /></g>`
+          : html`<line x1=${drag.x0} y1=${drag.y0} x2=${drag.at.x} y2=${drag.at.y} class="wconnect" />`)}
       </g>
     </svg>
     ${g.nodes.length === 0 && g.templates.length === 0 && html`<div class="wempty">${tr("何もない場所を右クリックして、タスクを追加してください。")}</div>`}
-    <div class="wgraph-hint">${tr("右クリックで追加・右端の丸からドラッグで依存・線を掴んで外すと解除・ホイールで拡大縮小")}</div>
+    <div class="wgraph-hint">${tr("右クリックで追加・右端の丸からドラッグで依存・線を掴んで外すと解除、別の入力の丸へ移すと付け替え・ホイールで拡大縮小")}</div>
     <div class="wgraph-tools"><button class="btn small" title=${tr("全体")} onClick=${() => fit(null)}><${Icon} name="fit" size=${14} />${tr("全体")}</button></div>
   </div>`;
 }

@@ -56,6 +56,12 @@ function ReplanDialog({ options, close }) {
       <button class="btn primary" disabled=${!md} onClick=${() => close(base)}>${tr("全面再計画")}</button></div>`;
 }
 
+// 確定の操作のボタンの名前（上部バーの状態の札のメニューと、ガントのツールバーの確定のボタン）
+export const planLabels = (band) => ({
+  confirm: band.status === "draft" ? tr("変更を確定") : tr("確定する"), confirm_selected: tr("選択した変更を確定"),
+  discard: tr("変更を破棄"), replan: tr("全面再計画…"), clear: tr("未確定に戻す"),
+});
+
 export async function runPlanAction(action) {
   try {
     if (action === "confirm") await call("plan_action", ["confirm"]);

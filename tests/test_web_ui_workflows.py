@@ -189,14 +189,69 @@ def test_grabbing_a_line_and_dropping_it_on_empty_space_removes_the_dependency_w
     page.wait_for_function("document.querySelectorAll('.wedge').length === 2")
 
 
-def test_dropping_a_grabbed_line_on_a_node_cancels(page, ids):
-    open_wf(page)
-    b = page.locator(".wedge-hit").first.bounding_box()
+def edge_pairs(app, ids):
+    g = app.api.call("workflow_graph", [ids["wa"]])["result"]
+    names = {n["id"]: n["name"] for n in g["nodes"]}
+    return {(names[e["pred"]], names[e["succ"]]) for e in g["edges"]}
+
+
+def grab_line(page, n):
+    b = page.locator(".wedge-hit").nth(n).bounding_box()
     page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
     page.mouse.down()
-    x, y = center(page, node(page, "検証").locator(".wnode-body"))
-    page.mouse.move(x, y, steps=8); page.mouse.up()
-    assert page.locator(".wedge").count() == 2
+
+
+def test_hovering_a_line_highlights_it(page, ids):
+    open_wf(page)
+    line = page.locator(".wedge-line").first
+    before = line.evaluate("(el) => getComputedStyle(el).strokeWidth")
+    b = page.locator(".wedge-hit").first.bounding_box()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 2)
+    assert line.evaluate("(el) => getComputedStyle(el).strokeWidth") != before
+    assert page.locator(".wedge-hit").first.evaluate("(el) => getComputedStyle(el).cursor") == "grab"
+
+
+def test_dropping_a_grabbed_line_back_on_its_node_or_its_own_task_cancels(page, ids, app):
+    open_wf(page)
+    before = edge_pairs(app, ids)
+    for name in ("実装", "設計"):  # 元の先・元のタスク自身
+        grab_line(page, 0)  # 設計→実装
+        x, y = center(page, node(page, name).locator(".wnode-body"))
+        page.mouse.move(x, y, steps=8); page.mouse.up()
+        page.wait_for_timeout(200)
+        assert edge_pairs(app, ids) == before
+
+
+def test_a_grabbed_line_is_reconnected_to_another_input_which_lights_up_and_undo_restores_it(page, ids, app):
+    open_wf(page)
+    grab_line(page, 0)  # 設計→実装 の先を 検証 へ
+    x, y = center(page, node(page, "検証").locator(".wanchor:not(.out)"))
+    page.mouse.move(x - 12, y + 10, steps=8)  # 丸の少し外でも吸い付く
+    target = node(page, "検証").locator(".wanchor.in.target")
+    assert target.count() == 1 and not target.evaluate("(el) => el.classList.contains('bad')")
+    assert node(page, "設計").locator(".wanchor.in.candidate").count() == 0  # 元のタスク自身へはつなげない
+    before = positions(page)
+    page.mouse.up()
+    page.wait_for_selector(".wanchor.in.target", state="detached")
+    page.wait_for_function("window.__ps.state.app.project.can_undo")
+    assert edge_pairs(app, ids) == {("設計", "検証"), ("実装", "検証")}
+    assert positions(page) == before  # 付け替えても、ノードは動かない
+    page.keyboard.press("Control+z")  # 1回の Undo で元に戻る
+    page.wait_for_function("document.querySelectorAll('.wedge').length === 2")
+    page.wait_for_timeout(200)
+    assert edge_pairs(app, ids) == {("設計", "実装"), ("実装", "検証")}
+
+
+def test_dragging_a_new_connection_lights_up_the_input_under_the_cursor_and_a_cycle_in_red(page, ids):
+    open_wf(page)
+    x0, y0 = center(page, node(page, "検証").locator(".wanchor.out"))
+    page.mouse.move(x0, y0); page.mouse.down()
+    x, y = center(page, node(page, "設計").locator(".wanchor:not(.out)"))
+    page.mouse.move(x, y, steps=8)
+    assert node(page, "設計").locator(".wanchor.in.target.bad").count() == 1  # 検証→設計 は循環
+    page.mouse.move(x0 + 300, y0 + 200, steps=4)
+    assert page.locator(".wanchor.in.target").count() == 0
+    page.mouse.up()
 
 
 def test_deleting_a_node_keeps_the_other_nodes_where_they_are(page, ids):

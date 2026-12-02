@@ -10,6 +10,9 @@ import { createGantt } from "./gantt_canvas.js";
 import { ganttCache, state, update, useStore } from "./store.js";
 import { FilterPopover, FilterRow, NONE, splitTags } from "./tab_jobs.js";
 import { Icon } from "./icons.js";
+import { isTextEntry, letterKey } from "./keys.js";
+import { Popover } from "./popover.js";
+import { planLabels, runPlanAction } from "./plan_actions.js";
 
 // 受け取ったデータ。タブを行き来しても、内容が変わっていなければ送り直さず、作り直さない
 // 受け取った最新の結果。再計算の間も前の結果（チャート・警告文・件数の文）を見せ続けるために持つ（store.js）
@@ -18,7 +21,8 @@ const cache = ganttCache;
 const SIDE_MIN = 220;
 const SIDE_MAX = 640;
 
-const PREF_NAMES = ["gantt/grouping", "gantt/order", "gantt/descending", "gantt/arrows"];
+const PREF_NAMES = ["gantt/grouping", "gantt/order", "gantt/descending", "gantt/arrows", "gantt/density"];
+const DENSITIES = ["normal", "compact", "overview"];
 
 // 前回の並びを保ったまま、今の顔ぶれ（fresh＝今の規則での並び）に合わせる（gui/gantt_row_order.py の keep_order）。
 // 前回もあったジョブは前回の順のまま、消えたジョブは除き、新しいジョブは今の並びで直前にあるジョブの後ろへ。
@@ -60,9 +64,10 @@ function Side({ gantt, selected, focusTeams, setFocusTeams, onSelectTask, onClea
         <div class="stat"><div class="stat-v">${model.n.toLocaleString()}</div><div class="stat-l">${tr("タスク")}</div></div>
         <div class=${"stat" + (late ? " bad" : " good")}><div class="stat-v">${late.toLocaleString()}</div><div class="stat-l">${tr("間に合わないジョブ")}</div></div>
       </div>
-      <h3 class="side-h">${tr("チーム")}<span class="side-hint">${tr("押すとそのチームを強調")}</span></h3>
+      <h3 class="side-h">${tr("チーム")}<span class="side-hint">${tr("乗せると強調・押すと固定")}</span></h3>
       <div class="legend">${model.data.teams.map((t, k) => html`<button class=${"legend-item" + (focusTeams.size && !focusTeams.has(k) ? " off" : "") + (focusTeams.has(k) ? " on" : "")}
-        key=${k} onClick=${() => { const n = new Set(focusTeams); if (n.has(k)) n.delete(k); else n.add(k); setFocusTeams(n); }}>
+        key=${k} onClick=${() => { const n = new Set(focusTeams); if (n.has(k)) n.delete(k); else n.add(k); setFocusTeams(n); }}
+        onMouseEnter=${() => gantt && gantt.setPreviewTeam(k)} onMouseLeave=${() => gantt && gantt.setPreviewTeam(-1)}>
         <span class="sw" style=${{ background: t.color }}></span><span class="legend-name">${t.name}</span><span class="n">${(teamCount.get(k) || 0).toLocaleString()}</span>
         <span class="legend-bar"><i style=${{ width: `${(100 * (teamCount.get(k) || 0)) / maxCount}%`, background: t.color }}></i></span></button>`)}</div>
       <div class="hint-box"><kbd>Ctrl</kbd>+${tr("ホイール")}　<kbd>A</kbd> ${tr("全体")}　<kbd>F</kbd> ${tr("選択中のタスクにズーム")}　<kbd>Esc</kbd> ${tr("選択を外す")}</div>
@@ -99,7 +104,9 @@ export function GanttTab() {
   const s = useStore();
   const host = useRef(null);
   const ganttRef = useRef(null);
-  const [prefs, setPrefs] = useState(null);                 // 並び・依存の矢印（利用者ごとに覚える）
+  const [prefs, setPrefs] = useState(null);
+  const [lateOpen, setLateOpen] = useState(false);   // ツールバーの「間に合わない」の箱
+  const [viewOpen, setViewOpen] = useState(false);   // ツールバーの「表示」の箱                 // 並び・依存の矢印（利用者ごとに覚える）
   const [view, setView] = useState(null);                   // gantt_view の結果
   const [tick, setTick] = useState(0);                      // 計算が終わった・内容が変わった合図
   const [filter, setFilter] = useState(emptyFilter);
@@ -124,6 +131,7 @@ export function GanttTab() {
   // キャンバスは1回だけ作る
   useEffect(() => {
     const g = createGantt(host.current, {
+      onDensity: (d) => setPref({ density: d }),  // 図の中の操作（俯瞰でのダブルクリック・F）で標準に戻したとき
       onSelect: (list) => {
         const m = g.model;
         update({ selectedTasks: list.map((i) => [m.data.jobs[m.J[i]].key, m.data.tasks.k[i]]) });
@@ -163,7 +171,8 @@ export function GanttTab() {
       order: ["start", "end", "milestone", "priority"].includes(p["gantt/order"]) ? p["gantt/order"] : "start",
       descending: p["gantt/descending"] === "true",
       arrows: ["none", "selected", "all"].includes(p["gantt/arrows"]) ? p["gantt/arrows"] : "selected",
-    })).catch(() => setPrefs({ grouping: "all", order: "start", descending: false, arrows: "selected" }));
+      density: DENSITIES.includes(p["gantt/density"]) ? p["gantt/density"] : "normal",
+    })).catch(() => setPrefs({ grouping: "all", order: "start", descending: false, arrows: "selected", density: "normal" }));
   }, []);
   // 右の欄の幅・折りたたみを、覚えていたものから戻す
   useEffect(() => {
@@ -202,7 +211,7 @@ export function GanttTab() {
     setPrefs(next);
     call("set_ui_prefs", [{
       "gantt/grouping": next.grouping, "gantt/order": next.order,
-      "gantt/descending": String(next.descending), "gantt/arrows": next.arrows,
+      "gantt/descending": String(next.descending), "gantt/arrows": next.arrows, "gantt/density": next.density,
     }]).catch(() => {});
   };
 
@@ -278,6 +287,7 @@ export function GanttTab() {
     g.setSelection(sel, { notify: false, reveal: !!edit });
     setSelected(sel.map((i) => g.describe(i)));
     g.setArrows(prefs.arrows);
+    g.setDensity(prefs.density);
     g.setFocusTeams(focusTeams);
     setRatio(Math.round(payload.ratio * 100));
     if (edit && view.payload) finishEdit(g, payload, edit);
@@ -390,19 +400,26 @@ export function GanttTab() {
   };
 
   useEffect(() => { if (ganttRef.current && prefs) ganttRef.current.setArrows(prefs.arrows); }, [prefs && prefs.arrows]);
+  useEffect(() => { if (ganttRef.current && prefs) ganttRef.current.setDensity(prefs.density); }, [prefs && prefs.density]);
   useEffect(() => { if (ganttRef.current) ganttRef.current.setFocusTeams(focusTeams); }, [focusTeams]);
 
   // ショートカット: A 全体表示、F 選択中のタスクにズーム、Esc 選択を外す
+  // 文字を打つ欄（検索・右の欄の入力）にいるときだけ横取りしない。プルダウン・チェックボックス・スライダーを
+  // 触った後でも効くようにする（以前はこれらにフォーカスが残ると A・F が効かなかった）
   useEffect(() => {
     const onKey = (e) => {
-      if (state.dialog || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      if (state.dialog || isTextEntry(e.target)) return;
       const g = ganttRef.current;
       if (!g || !g.model) return;
-      if ((e.ctrlKey || e.metaKey) && (e.key === "a" || e.key === "A")) { e.preventDefault(); g.selectAll(); return; } // すべてのタスクを選ぶ
-      if (e.ctrlKey || e.metaKey) return;
-      if (e.key === "a" || e.key === "A") g.fit();
-      else if (e.key === "f" || e.key === "F") g.zoomToSelection();
-      else if (e.key === "Escape") g.setSelection([]);
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "a" || e.key === "A" || e.code === "KeyA")) {
+        if (e.target.tagName === "SELECT") return;
+        e.preventDefault(); g.selectAll(); return; // すべてのタスクを選ぶ
+      }
+      const key = letterKey(e);
+      if (key === "a" || key === "f") {
+        e.preventDefault(); // プルダウンにフォーカスがあるとき、その文字で始まる項目へ選び直されないように
+        if (key === "a") g.fit(); else g.zoomToSelection();
+      } else if (e.key === "Escape" && !e.ctrlKey && !e.metaKey) g.setSelection([]);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -452,16 +469,21 @@ export function GanttTab() {
   const sel = (name, value, options) => html`<select value=${value} onChange=${(e) => setPref({ [name]: e.target.value })}>
     ${options.map(([v, label]) => html`<option value=${v}>${label}</option>`)}</select>`;
   const zoom = (ppd) => g && g.setZoom(ppd);
+  // 締切の警告（計算のエラーではないもの）は、ツールバーの「間に合わない」の札の中に出す（帯で1行使わない）
+  const warnText = view && view.state === "error" ? "" : errorText;
+  const lateCount = g && g.model ? g.model.jobLate.reduce((n, d) => n + (d > 0 ? 1 : 0), 0) : 0;
+  const band = s.app && s.app.plan_band;
 
   return html`<div class="gantt-tab">
     <div class="gbar card">
-      <div class="gcontrols grow1">
+      <div class="gcontrols one">
         <input id="gantt-q" type="search" class="job-search" placeholder=${tr("ジョブ名で探す")} value=${filter.q}
           onInput=${(e) => setFilter({ ...filter, q: e.target.value })} />
         <${FilterPopover} open=${filterOpen && !!filterItems} setOpen=${setFilterOpen}
           onReset=${() => setFilter({ ...filter, workflow: new Set(), team: new Set(), tag: new Set(), taskTag: new Set() })}
-          button=${html`<button class=${"collapse-head btn small" + (filtered ? " active" : "")} aria-expanded=${filterOpen} onClick=${() => setFilterOpen(!filterOpen)}>
-            <${Icon} name="filter" size=${14} /><span class="filter-title-text">${filterTitle}</span></button>`}>
+          button=${html`<button class=${"collapse-head btn small filter-btn" + (filtered ? " active" : "")} aria-expanded=${filterOpen} title=${filterTitle}
+            onClick=${() => setFilterOpen(!filterOpen)}><${Icon} name="filter" size=${14} /><span class="filter-title-text">${tr("絞り込み")}</span>
+            <span class="mark" aria-hidden="true"></span></button>`}>
           ${filterItems && html`<div class="filter-body">
             <${FilterRow} title=${tr("ワークフロー")} items=${filterItems.workflow} hidden=${filter.workflow} onChange=${(v) => setFilter({ ...filter, workflow: v })} />
             <${FilterRow} title=${tr("チーム")} items=${filterItems.team} hidden=${filter.team} onChange=${(v) => setFilter({ ...filter, team: v })} />
@@ -469,49 +491,68 @@ export function GanttTab() {
             <${FilterRow} title=${tr("タスク タグ")} items=${filterItems.taskTag} hidden=${filter.taskTag} onChange=${(v) => setFilter({ ...filter, taskTag: v })} />
           </div>`}
         <//>
-        <label class=${"filter-item chip late-only" + (filter.late ? " on" : "")}>
-          <input type="checkbox" checked=${filter.late} onChange=${(e) => setFilter({ ...filter, late: e.target.checked })} />
-          ${tr("間に合わないジョブのみ表示")}</label>
-        <div class="gright">
-        <fieldset class="gpanel"><legend>${tr("表示")}</legend>
-          <span class="seg">
-            <button class="btn small" onClick=${() => g && g.fit()}>${tr("全体")}</button>
-            <button class="btn small" onClick=${() => zoom(3)}>${tr("月単位")}</button>
-            <button class="btn small" onClick=${() => zoom(14)}>${tr("週単位")}</button>
-            <button class="btn small" onClick=${() => zoom(34)}>${tr("日単位")}</button>
-          </span>
-          <button class="btn small" onClick=${() => g && g.goToday()}><${Icon} name="today" size=${13} />${tr("今日")}</button>
-        </fieldset>
-        </div>
-      </div>
-      <div class="gcontrols grow2">
-        <fieldset class="gpanel"><legend>${tr("並び")}</legend>
-          ${prefs && sel("grouping", prefs.grouping, [["all", tr("全体")], ["workflow", tr("ワークフロー別")], ["dependency", tr("依存のつながり")]])}
-          ${prefs && sel("order", prefs.order, [["start", tr("開始日順")], ["end", tr("終了日順")], ["milestone", tr("マイルストーン順")], ["priority", tr("優先度順")]])}
-          <button class="btn small sort-dir" title=${prefs && prefs.descending ? tr("降順") : tr("昇順")}
-            onClick=${() => setPref({ descending: !prefs.descending })}>${prefs && prefs.descending ? "▼" : "▲"}</button>
-          <button class=${"btn small resort" + (stale ? " stale" : "")} title=${tr("編集などで、行が選んだ並び順どおりではなくなっています。押すと並べ直します。")}
-            onClick=${() => setResortTick((n) => n + 1)}>${tr("並べ直す")}</button>
-        </fieldset>
-        <span class="gsep"></span>
-        <fieldset class="gpanel"><legend>${tr("依存の矢印")}</legend>
-          ${prefs && sel("arrows", prefs.arrows, [["none", tr("表示しない")], ["selected", tr("選択中のみ")], ["all", tr("すべて")]])}
-        </fieldset>
-        <span class="gsep"></span>
-        <fieldset class="gpanel placement"><legend>${tr("配置")}</legend>
-          <span class="end-label">${tr("最速")}</span>
+        <${Popover} open=${lateOpen} setOpen=${setLateOpen} className="late-pop" label=${tr("マイルストーンの締切に間に合わないジョブ")}
+          button=${html`<button class=${"btn small late-chip" + (lateCount || warnText ? " bad" : "") + (filter.late ? " on" : "")}
+            aria-expanded=${lateOpen} onClick=${() => setLateOpen(!lateOpen)}>
+            <${Icon} name="alert" size=${13} /><span>${tr("間に合わない")}</span><span class="num">${lateCount.toLocaleString()}</span></button>`}>
+          <div class="pop-head"><b>${tr("マイルストーンの締切に間に合わないジョブ")}</b></div>
+          <div class="pop-text">${warnText || tr("間に合わないジョブはありません。")}</div>
+          <label class=${"pop-check late-only" + (filter.late ? " on" : "")}>
+            <input type="checkbox" checked=${filter.late} onChange=${(e) => setFilter({ ...filter, late: e.target.checked })} />
+            ${tr("間に合わないジョブだけ表示")}</label>
+        <//>
+        <span class="gfill"></span>
+        <fieldset class="gpanel placement" title=${tr("タスクを置く位置。早: できるだけ早く（最速）、遅: 締切に合わせて遅く（ギリギリ）")}>
+          <legend>${tr("配置")}</legend>
+          <span class="end-label">${tr("早")}</span>
           <input type="range" class="ratio-slider" min="0" max="100" value=${ratio == null ? 70 : ratio} disabled=${!ready}
             onInput=${(e) => setRatio(Number(e.target.value))}
             onChange=${(e) => { const v = Number(e.target.value); clearTimeout(ratioTimer.current); ratioTimer.current = setTimeout(() => commitRatio(v), 400); }} />
-          <span class="end-label">${tr("ギリギリ")}</span>
+          <span class="end-label">${tr("遅")}</span>
           <input type="number" class="ratio-number" min="0" max="100" value=${ratio == null ? "" : ratio} disabled=${!ready}
             onInput=${(e) => setRatio(e.target.value === "" ? null : Number(e.target.value))}
             onBlur=${(e) => { const v = Math.min(100, Math.max(0, Number(e.target.value))); setRatio(v); commitRatio(v); }}
             onKeyDown=${(e) => { if (e.key === "Enter") e.target.blur(); }} /><span class="end-label">%</span>
         </fieldset>
+        <button class="btn small today-btn" title=${tr("今日")} onClick=${() => g && g.goToday()}><${Icon} name="today" size=${13} /><span class="label">${tr("今日")}</span></button>
+        <${Popover} open=${viewOpen} setOpen=${setViewOpen} align="right" className="view-pop" label=${tr("表示")}
+          button=${html`<button class=${"btn small view-btn" + (stale ? " stale" : "")} aria-expanded=${viewOpen} onClick=${() => setViewOpen(!viewOpen)}>
+            <${Icon} name="layers" size=${13} />${tr("表示")}<span class="caret">▾</span><span class="mark" aria-hidden="true"></span></button>`}>
+          <div class="pop-grid">
+            <span class="pop-label">${tr("ズーム")}</span>
+            <span class="seg zoom" title=${tr("A キーで全体、Ctrl+ホイールで拡大・縮小")}>
+              <button class="btn small" onClick=${() => g && g.fit()}>${tr("全体")}</button>
+              <button class="btn small" onClick=${() => zoom(3)}>${tr("月単位")}</button>
+              <button class="btn small" onClick=${() => zoom(14)}>${tr("週単位")}</button>
+              <button class="btn small" onClick=${() => zoom(34)}>${tr("日単位")}</button>
+            </span>
+            <hr class="pop-sep" />
+            <span class="pop-label">${tr("密度")}</span>
+            <span class="seg density" title=${tr("表示の密度（俯瞰: 1ジョブ1行で全ジョブを縦に収める）")}>
+              ${[["normal", tr("標準")], ["compact", tr("コンパクト")], ["overview", tr("俯瞰")]].map(([d, label]) => html`<button key=${d}
+                class=${"btn small" + (prefs && prefs.density === d ? " on" : "")} aria-pressed=${!!(prefs && prefs.density === d)}
+                onClick=${() => setPref({ density: d })}>${label}</button>`)}
+            </span>
+            <hr class="pop-sep" />
+            <span class="pop-label">${tr("並び")}</span>
+            <span class="pop-row">
+              ${prefs && sel("grouping", prefs.grouping, [["all", tr("全体")], ["workflow", tr("ワークフロー別")], ["dependency", tr("依存のつながり")]])}
+              ${prefs && sel("order", prefs.order, [["start", tr("開始日順")], ["end", tr("終了日順")], ["milestone", tr("マイルストーン順")], ["priority", tr("優先度順")]])}
+              <button class="btn small sort-dir" title=${prefs && prefs.descending ? tr("降順") : tr("昇順")}
+                onClick=${() => setPref({ descending: !prefs.descending })}>${prefs && prefs.descending ? "▼" : "▲"}</button>
+              <button class=${"btn small resort" + (stale ? " stale" : "")} title=${tr("編集などで、行が選んだ並び順どおりではなくなっています。押すと並べ直します。")}
+                onClick=${() => setResortTick((n) => n + 1)}>${tr("並べ直す")}</button>
+            </span>
+            <hr class="pop-sep" />
+            <span class="pop-label">${tr("依存の矢印")}</span>
+            <span class="pop-row">${prefs && sel("arrows", prefs.arrows, [["none", tr("表示しない")], ["selected", tr("選択中のみ")], ["all", tr("すべて")]])}</span>
+          </div>
+        <//>
+        ${band && html`<button class="btn small primary plan-confirm" disabled=${!band.ready || band.status === "confirmed"}
+          title=${band.detail} onClick=${() => runPlanAction("confirm")}>${band.status === "confirmed" ? tr("確定済み") : planLabels(band).confirm}</button>`}
       </div>
     </div>
-    ${errorText ? html`<div class="galert" role="alert">${errorText}</div>` : null}
+    ${view && view.state === "error" ? html`<div class="galert" role="alert">${errorText}</div>` : null}
     <div class=${"gmain" + (side.collapsed ? " side-collapsed" : "")} style=${{ "--side-w": `${side.collapsed ? 30 : side.width}px` }}>
       <div class="gwrap section" ref=${host}></div>
       ${message === "pending" ? html`<div class="gmsg busy" role="status"><span><i class="spinner"></i>${tr("スケジューリング結果を計算中です...")}</span></div>`
