@@ -27,9 +27,11 @@ def push(api, keys, timeout=120):
     if "error" in r:
         return r
     end = time.monotonic() + timeout
+    results = []
     while time.monotonic() < end:
-        st = api.call("redmine_push_status", [0])["result"]
+        st = api.call("redmine_push_status", [len(results)])["result"]  # 画面と同じく、差分だけを受け取る
+        results += st["results"]
         if not st["running"]:
-            return {"result": st}
-        time.sleep(0.01)
+            return {"result": {**st, "results": results}}
+        time.sleep(0.05)
     raise TimeoutError("redmine_push")

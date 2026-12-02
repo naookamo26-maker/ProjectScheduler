@@ -555,6 +555,7 @@ class _PushJob:
         self.concurrency = max(1, int(concurrency))
         self.total = len(self.items)
         self.results = []
+        self.ok = 0  # 成功の件数（問い合わせのたびに数え直さない）
         self.running = True
         self.cancelled = False  # 利用者が中止した
         self.stopped = False  # 続けても同じように失敗する誤り（接続・キー）で止めた
@@ -585,6 +586,7 @@ class _PushJob:
     def _add(self, result):
         with self.lock:
             self.results.append(result)
+            self.ok += 1 if result["ok"] else 0
 
     def _send(self, item):
         if self.cancelled or self.stopped:
@@ -634,7 +636,7 @@ class _PushJob:
         with self.lock:
             results = self.results[since:]
             done = len(self.results)
-        ok = sum(1 for r in self.results if r["ok"])
+            ok = self.ok
         return {"running": self.running, "total": self.total, "done": done, "ok": ok, "ng": done - ok,
                 "cancelled": self.cancelled, "saved": self.saved, "results": results}
 
@@ -661,12 +663,14 @@ def redmine_push(api, keys):
 
 @handler("redmine_push_status")
 def redmine_push_status(api, since=0):
-    """送信の進み具合。results は since 件目より後の分だけ（数千件を毎回返さない）。"""
+    """送信の進み具合。results は since 件目より後の分だけ（数千件を毎回返さない）。画面の状態（未保存の印など）は
+    送信が終わったときだけ添える（送信中に何度も組み立てると、DB の流れを占めて記録を待たせる）。"""
     job = getattr(api.session, _JOB_ATTR, None)
     if job is None:
         return {"running": False, "total": 0, "done": 0, "ok": 0, "ng": 0, "cancelled": False, "saved": False,
                 "results": [], "state": api.app_state()}
-    return {**job.status(since), "state": api.app_state()}
+    st = job.status(since)
+    return {**st, "state": None if st["running"] else api.app_state()}
 
 
 @handler("redmine_push_cancel")
