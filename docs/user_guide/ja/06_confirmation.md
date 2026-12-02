@@ -87,8 +87,8 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_draft_changed.png" alt="動いたタスクと確定していた位置">
-<span class="pin" style="left:54.4%;top:53.1%">1</span>
-<span class="pin" style="left:45.3%;top:54.9%">2</span>
+<span class="pin" style="left:54.4%;top:59.1%">1</span>
+<span class="pin" style="left:45.3%;top:60.8%">2</span>
 </div>
 <figcaption>確定から動いたタスク（拡大）</figcaption>
 </figure>
@@ -170,8 +170,8 @@
 <figure>
 <div class="annotated">
 <img src="images/plan_draft_large_zoom.png" alt="日数を延ばした変更案">
-<span class="pin" style="left:56.3%;top:53.1%">1</span>
-<span class="pin" style="left:51.7%;top:58.6%">2</span>
+<span class="pin" style="left:56.3%;top:59.1%">1</span>
+<span class="pin" style="left:51.7%;top:64.0%">2</span>
 </div>
 <figcaption>魔王のモーション制作を25日から30日に延ばした変更案（拡大）</figcaption>
 </figure>
