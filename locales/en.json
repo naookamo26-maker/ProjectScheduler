@@ -697,13 +697,12 @@
  "タスクを置く位置。早: できるだけ早く（最速）、遅: 締切に合わせて遅く（ギリギリ）": "Where tasks are placed. Early: as early as possible (Earliest); Late: as late as the deadlines allow (Latest)",
  "マイルストーンの締切に間に合わないジョブ": "Jobs that miss milestone deadlines",
  "並び順どおりではなくなっています": "Rows are no longer in the selected order",
- "日": "D",
- "週": "W",
- "月": "M",
  "早": "Early",
  "遅": "Late",
  "間に合わない": "Late",
  "間に合わないジョブだけ表示": "Show only jobs that miss deadlines",
  "間に合わないジョブはありません。": "No jobs miss their deadlines.",
- "まだ確定した日程はありません": "No committed schedule yet"
+ "まだ確定した日程はありません": "No committed schedule yet",
+ "ズーム": "Zoom",
+ "A キーで全体、Ctrl+ホイールで拡大・縮小": "A key: whole project; Ctrl+wheel: zoom in/out"
 }

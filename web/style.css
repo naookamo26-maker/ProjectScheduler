@@ -580,7 +580,6 @@ table.deps { min-width: 420px; }
 .late-chip .num { margin-left: auto; min-width: 3.2ch; text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
 .late-chip.bad { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
 .late-chip.on { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); }
-.seg.zoom .btn { min-width: 2.4em; justify-content: center; }
 .plan-confirm { min-width: 7.6em; justify-content: center; }
 .gpanel.placement .ratio-slider { width: 110px; }
 .gcontrols.one { flex-wrap: nowrap; }
@@ -590,7 +589,6 @@ table.deps { min-width: 420px; }
   .gcontrols.one { gap: 6px; }
   .gpanel.placement .ratio-slider { width: 60px; }
   .today-btn .label { display: none; }
-  .seg.zoom .btn { min-width: 2em; padding: 1px 6px; }
 }
 .gcontrols.grow2 { gap: 6px 10px; padding: 5px 10px; background: var(--surface-2); border-top: 1px solid var(--border); border-radius: 0 0 var(--radius) var(--radius); }
 .gsep { width: 1px; align-self: stretch; margin: 3px 2px; background: var(--border-strong); }

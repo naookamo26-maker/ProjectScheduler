@@ -514,17 +514,18 @@ export function GanttTab() {
             onBlur=${(e) => { const v = Math.min(100, Math.max(0, Number(e.target.value))); setRatio(v); commitRatio(v); }}
             onKeyDown=${(e) => { if (e.key === "Enter") e.target.blur(); }} /><span class="end-label">%</span>
         </fieldset>
-        <span class="seg zoom">
-          <button class="btn small" title=${tr("全体") + " (A)"} onClick=${() => g && g.fit()}>${tr("全体")}</button>
-          <button class="btn small" title=${tr("月単位")} onClick=${() => zoom(3)}>${tr("月")}</button>
-          <button class="btn small" title=${tr("週単位")} onClick=${() => zoom(14)}>${tr("週")}</button>
-          <button class="btn small" title=${tr("日単位")} onClick=${() => zoom(34)}>${tr("日")}</button>
-        </span>
         <button class="btn small today-btn" title=${tr("今日")} onClick=${() => g && g.goToday()}><${Icon} name="today" size=${13} /><span class="label">${tr("今日")}</span></button>
         <${Popover} open=${viewOpen} setOpen=${setViewOpen} align="right" className="view-pop" label=${tr("表示")}
           button=${html`<button class=${"btn small view-btn" + (stale ? " stale" : "")} aria-expanded=${viewOpen} onClick=${() => setViewOpen(!viewOpen)}>
             <${Icon} name="layers" size=${13} />${tr("表示")}<span class="caret">▾</span><span class="mark" aria-hidden="true"></span></button>`}>
           <div class="pop-grid">
+            <span class="pop-label">${tr("ズーム")}</span>
+            <span class="seg zoom" title=${tr("A キーで全体、Ctrl+ホイールで拡大・縮小")}>
+              <button class="btn small" onClick=${() => g && g.fit()}>${tr("全体")}</button>
+              <button class="btn small" onClick=${() => zoom(3)}>${tr("月単位")}</button>
+              <button class="btn small" onClick=${() => zoom(14)}>${tr("週単位")}</button>
+              <button class="btn small" onClick=${() => zoom(34)}>${tr("日単位")}</button>
+            </span>
             <span class="pop-label">${tr("密度")}</span>
             <span class="seg density" title=${tr("表示の密度（俯瞰: 1ジョブ1行で全ジョブを縦に収める）")}>
               ${[["normal", tr("標準")], ["compact", tr("コンパクト")], ["overview", tr("俯瞰")]].map(([d, label]) => html`<button key=${d}

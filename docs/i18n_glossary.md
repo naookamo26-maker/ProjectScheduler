@@ -45,7 +45,6 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | 配置 | Placement | Bố trí | 排布 |
 | 最速 / ギリギリ | Earliest / Latest | Sớm nhất / Muộn nhất | 最早 / 最晚 |
 | 早 / 遅（配置のスライダーの両端。最速 / ギリギリの短い形） | Early / Late | Sớm / Muộn | 早 / 晚 |
-| 月 / 週 / 日（ズームのボタン。月単位などの短い形） | M / W / D | Tháng / Tuần / Ngày | 月 / 周 / 日 |
 | 違反 | violation | vi phạm | 冲突 |
 
 ## 構成要素

@@ -697,13 +697,12 @@
  "タスクを置く位置。早: できるだけ早く（最速）、遅: 締切に合わせて遅く（ギリギリ）": "Vị trí đặt tác vụ. Sớm: càng sớm càng tốt (Sớm nhất); Muộn: muộn theo hạn chót (Muộn nhất)",
  "マイルストーンの締切に間に合わないジョブ": "Hạng mục trễ hạn chót của mốc",
  "並び順どおりではなくなっています": "Các dòng không còn theo thứ tự đã chọn",
- "日": "Ngày",
- "週": "Tuần",
- "月": "Tháng",
  "早": "Sớm",
  "遅": "Muộn",
  "間に合わない": "Trễ hạn",
  "間に合わないジョブだけ表示": "Chỉ hiện hạng mục trễ hạn",
  "間に合わないジョブはありません。": "Không có hạng mục nào trễ hạn.",
- "まだ確定した日程はありません": "Chưa có lịch đã chốt"
+ "まだ確定した日程はありません": "Chưa có lịch đã chốt",
+ "ズーム": "Thu phóng",
+ "A キーで全体、Ctrl+ホイールで拡大・縮小": "Phím A: toàn bộ; Ctrl+cuộn: phóng to/thu nhỏ"
 }

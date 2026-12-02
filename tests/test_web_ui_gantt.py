@@ -32,6 +32,15 @@ def open_gantt(page):
     page.wait_for_function("window.__ps.gantt && window.__ps.gantt.model")
 
 
+def zoom_to(page, label):
+    """「表示」の箱を開いてズームのボタンを押し、箱を閉じる（全体・月単位・週単位・日単位）。"""
+    if not page.locator(".view-pop").count():
+        page.click(".view-btn")
+    page.click(f".view-pop .seg.zoom button:text-is('{label}')")
+    page.click(".view-btn")
+    page.wait_for_selector(".view-pop", state="detached")
+
+
 def tasks_shown(page, expected=None):
     """表示しているタスクの数。expected を渡すと、その数になるまで待つ（絞り込みは描画の後に反映される）。"""
     if expected is not None:
@@ -83,11 +92,11 @@ def test_clicking_a_job_name_selects_all_its_tasks_and_a_bar_shows_the_details(p
 def test_zoom_buttons_and_keys(page, ids):
     open_gantt(page)
     ppd = lambda: page.evaluate("window.__ps.gantt.ppd")  # noqa: E731
-    page.click(".seg.zoom button[title='週単位']")
+    zoom_to(page, "週単位")
     assert ppd() == 14
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     assert ppd() == 34
-    page.click(".seg.zoom button[title='月単位']")
+    zoom_to(page, "月単位")
     assert ppd() == 3
     page.keyboard.press("a")  # 全体
     fit = ppd()
@@ -315,7 +324,7 @@ def pin(app, ids, job, task):
 
 def test_shift_drag_moves_the_bar_by_working_days_with_a_preview_and_one_undo(page, ids, app):
     open_gantt(page)
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     start = page.evaluate(f"window.__ps.gantt.model.S[{b['i']}]")
     x = (b["x1"] + b["x2"]) / 2
@@ -334,7 +343,7 @@ def test_shift_drag_moves_the_bar_by_working_days_with_a_preview_and_one_undo(pa
 
 def test_dragging_without_the_modifier_does_not_move_the_bar(page, ids, app):
     open_gantt(page)
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     x = (b["x1"] + b["x2"]) / 2
     page.mouse.move(x, b["y"]); page.mouse.down(); page.mouse.move(x + 100, b["y"], steps=6); page.mouse.up()
@@ -344,7 +353,7 @@ def test_dragging_without_the_modifier_does_not_move_the_bar(page, ids, app):
 
 def test_dragging_the_right_edge_changes_the_working_days_and_esc_cancels(page, ids, app):
     open_gantt(page)
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     page.keyboard.down("Shift")
     page.mouse.move(b["x2"] - 2, b["y"]); page.mouse.down(); page.mouse.move(b["x2"] + 34 * 2, b["y"], steps=6)
@@ -365,7 +374,7 @@ def test_started_tasks_cannot_be_dragged_and_say_why(page, ids, app):
     page.reload()
     page.wait_for_selector(".tab:not([disabled])")
     open_gantt(page)
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     x = (b["x1"] + b["x2"]) / 2
     page.keyboard.down("Shift")
@@ -378,7 +387,7 @@ def test_started_tasks_cannot_be_dragged_and_say_why(page, ids, app):
 
 def test_ctrl_click_toggles_and_a_range_drag_selects_and_ctrl_a_selects_all(page, ids):
     open_gantt(page)
-    page.click(".seg.zoom button[title='週単位']")
+    zoom_to(page, "週単位")
     a = bar(page, "ジョブ1", "設計")
     page.evaluate("window.__ps.gantt.setSelection([])")
     page.mouse.click((a["x1"] + a["x2"]) / 2, a["y"])
@@ -407,7 +416,7 @@ def test_ctrl_click_toggles_and_a_range_drag_selects_and_ctrl_a_selects_all(page
 
 def test_moving_several_selected_bars_is_one_undo_and_other_moved_bars_are_noted(page, ids, app):
     open_gantt(page)
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     page.evaluate("window.__ps.gantt.setSelection([...new Set([%d, ...window.__ps.gantt.model.byJob[window.__ps.gantt.model.J[%d]]])])" % (b["i"], b["i"]))
     x = (b["x1"] + b["x2"]) / 2
@@ -450,7 +459,7 @@ def test_the_drag_preview_uses_the_team_holidays_so_it_matches_the_saved_positio
     page.reload()
     page.wait_for_selector(".tab:not([disabled])")
     open_gantt(page)
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     x = (b["x1"] + b["x2"]) / 2
     page.keyboard.down("Shift")
@@ -541,7 +550,7 @@ def test_status_locks_the_fields_that_do_not_matter_and_actual_dates_appear(page
 def test_the_multi_editor_shifts_unpins_and_edits_tags_and_shows_mixed_values(page, ids, app):
     app.api.call("set_task_override", [ids["j1"], ids["a1"], {"team_id": ids["t2"], "start_pin_date": "2026-03-02"}])
     open_gantt(page)
-    page.click(".seg.zoom button[title='週単位']")
+    zoom_to(page, "週単位")
     select_bars(page, ("ジョブ1", "設計"), ("ジョブ1", "実装"))
     page.wait_for_selector(".editor.multi")
     assert "2件のタスクを編集" in page.inner_text(".editor h3")
@@ -568,7 +577,7 @@ def test_the_multi_editor_shifts_unpins_and_edits_tags_and_shows_mixed_values(pa
 
 def test_the_right_click_menu_acts_on_the_selection_and_disables_what_does_not_apply(page, ids, app):
     open_gantt(page)
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     page.evaluate("window.__ps.gantt.setSelection([])")
     page.mouse.click((b["x1"] + b["x2"]) / 2, b["y"], button="right")  # 選ばれていないバー → そのバーだけを選んでメニュー
@@ -618,7 +627,7 @@ def test_a_move_of_started_and_not_started_tasks_says_how_many_were_skipped(page
     page.reload()
     page.wait_for_selector(".tab:not([disabled])")
     open_gantt(page)
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     idx = select_bars(page, ("ジョブ1", "設計"), ("ジョブ1", "実装"))
     b = bar(page, "ジョブ1", "実装")
     page.evaluate("l => window.__ps.gantt.setSelection(l)", idx)
@@ -732,7 +741,7 @@ def test_a_move_makes_a_draft_that_can_be_discarded_and_the_tooltip_tells_both_p
         page.wait_for_timeout(700)
         if page.evaluate("() => window.__ps.gantt.model === window.__m1"):
             break
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     for _ in range(4):  # 確定後の再描画と重なるとドラッグが空振りすることがあるので、変更案にならなければやり直す
         idx = select_bars(page, ("ジョブ1", "設計"))
         page.evaluate("l => window.__ps.gantt.setSelection(l)", idx)
@@ -776,7 +785,7 @@ def test_the_bar_label_options_add_days_and_period_to_the_bar_text(page, ids, ap
 
 def test_dragging_a_bar_before_its_predecessor_warns_but_does_not_refuse(page, ids):
     open_gantt(page)
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "実装")
     page.evaluate("l => window.__ps.gantt.setSelection(l)", [b["i"]])
     x = (b["x1"] + b["x2"]) / 2
@@ -792,7 +801,7 @@ def test_dragging_a_bar_before_its_predecessor_warns_but_does_not_refuse(page, i
 
 def test_the_date_axis_colors_saturday_blue_and_sunday_and_holidays_red(page, ids):
     open_gantt(page)
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     page.wait_for_timeout(500)
     # 2026-01-10（土）→ 青、2026-01-11（日）→ 赤のラベル。キャンバスの色を直接読む
     info = page.evaluate("""() => { const g = window.__ps.gantt; const m = g.model; const o = Date.UTC(2026, 0, 5) / 86400000;
@@ -809,7 +818,7 @@ def test_an_arrow_to_a_hidden_task_ends_in_a_white_circle_that_names_the_other_t
     page.click("button:has(.filter-title-text)")
     page.fill("#gantt-q", "ジョブ1")  # ジョブ3 を隠す
     page.wait_for_function("window.__ps.gantt.rows.length === 1")
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     idx = select_bars(page, ("ジョブ1", "設計"))
     page.evaluate("async () => { const g = window.__ps.gantt; g.setArrows('all'); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }")
     ends = page.evaluate("window.__ps.gantt.hiddenEnds")
@@ -824,7 +833,7 @@ def test_double_clicking_a_bar_opens_the_editor_even_when_the_side_panel_is_coll
     open_gantt(page)
     page.click("button.side-toggle[title*='たたむ']")
     page.wait_for_selector(".gside.collapsed")
-    page.click(".seg.zoom button[title='日単位']")
+    zoom_to(page, "日単位")
     b = bar(page, "ジョブ1", "設計")
     page.mouse.dblclick((b["x1"] + b["x2"]) / 2, b["y"])
     page.wait_for_selector(".gside .editor")
@@ -832,13 +841,13 @@ def test_double_clicking_a_bar_opens_the_editor_even_when_the_side_panel_is_coll
     page.wait_for_function("document.activeElement && document.activeElement.closest('.editor')")
 
 
-@pytest.mark.parametrize("control", [".seg.zoom button", ".filter-btn", "input[type=range]", "#gantt-q"])
+@pytest.mark.parametrize("control", [".today-btn", ".filter-btn", "input[type=range]", "#gantt-q"])
 def test_a_and_f_keys_work_after_touching_a_control_and_clicking_the_chart(page, ids, control):
     """プルダウン・チェックボックス・スライダー・検索欄を触った後でも、図をクリックすれば A・F が効く。
     （図の mousedown の preventDefault でフォーカスが前の欄に残り、キーが届かなかった）"""
     open_gantt(page)
     ppd = lambda: page.evaluate("window.__ps.gantt.ppd")  # noqa: E731
-    page.click(".seg.zoom button[title='月単位']")
+    zoom_to(page, "月単位")
     page.locator(control).first.focus()
     box = page.locator(".gscroll").bounding_box()
     page.mouse.click(box["x"] + 600, box["y"] + 300)  # 図の空いた所
@@ -849,7 +858,7 @@ def test_a_and_f_keys_work_after_touching_a_control_and_clicking_the_chart(page,
 def test_a_and_f_keys_work_while_a_non_text_control_has_focus_but_not_while_typing(page, ids):
     open_gantt(page)
     ppd = lambda: page.evaluate("window.__ps.gantt.ppd")  # noqa: E731
-    page.click(".seg.zoom button[title='月単位']")
+    zoom_to(page, "月単位")
     open_view_menu(page)
     select = page.locator(".view-pop select").first
     value = select.input_value()
@@ -857,7 +866,7 @@ def test_a_and_f_keys_work_while_a_non_text_control_has_focus_but_not_while_typi
     page.keyboard.press("a")  # プルダウンにいても全体表示。プルダウンの選択は変えない
     fit = ppd()
     assert fit < 3 and select.input_value() == value
-    page.click(".seg.zoom button[title='月単位']")
+    zoom_to(page, "月単位")
     page.click("#gantt-q")
     page.keyboard.press("a")  # 検索欄では文字として入る
     assert ppd() == 3 and page.locator("#gantt-q").input_value() == "a"
@@ -891,7 +900,7 @@ def test_the_toolbar_does_not_shift_when_filters_the_late_toggle_or_the_plan_sta
     page.reload()
     page.wait_for_selector(".tab:not([disabled])")
     open_gantt(page)
-    parts = [".filter-btn", ".late-chip", ".placement", ".seg.zoom", ".today-btn", ".view-btn", ".plan-confirm", ".plan-chip"]
+    parts = [".filter-btn", ".late-chip", ".placement", ".today-btn", ".view-btn", ".plan-confirm", ".plan-chip"]
     where = lambda: [page.locator(p).bounding_box()["x"] for p in parts]  # noqa: E731
     before = where()
     page.click(".late-chip")
