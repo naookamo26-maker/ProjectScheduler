@@ -394,11 +394,31 @@ def job_dependencies(api, job_id):
             "link_id": link["id"], "target_job_id": link["depends_on_job_id"],
             "target_job_name": link["depends_on_job_name"],
             "pairs": [{
-                "dep_id": d["id"], "task_name": d["task_name"], "dep_task_name": d["depends_on_task_name"],
-                "auto": d["source_link_id"] is not None, "active": bool(d["is_active"]),
+                "dep_id": _pair_ref(d), "task_name": d["task_name"], "dep_task_name": d["depends_on_task_name"],
+                "auto": d["template_id"] is not None, "active": bool(d["is_active"]),
             } for d in pairs if d["depends_on_job_id"] == link["depends_on_job_id"]],
         })
     return {"job_id": job_id, "links": links}
+
+
+def _pair_ref(d):
+    """画面で対応を指す文字列。テンプレートから決まる対応は保存した行を持たないので、
+    リンクとテンプレートの組で指す（"t{link_id}-{template_id}"）。手動の対応は "m{id}"。"""
+    if d["template_id"] is not None:
+        return f"t{d['link_id']}-{d['template_id']}"
+    return f"m{d['id']}"
+
+
+def _parse_pair_ref(ref):
+    try:
+        if ref.startswith("t"):
+            link_id, template_id = ref[1:].split("-")
+            return "auto", (int(link_id), int(template_id))
+        if ref.startswith("m"):
+            return "manual", int(ref[1:])
+    except (AttributeError, ValueError):
+        pass
+    raise ApiError(tr("この依存関係は存在しません"))
 
 
 @handler("dependency_candidates")
@@ -458,17 +478,20 @@ def add_task_pair(api, job_id, task_id, target_job_id, dep_task_id):
 
 @handler("delete_task_pair")
 def delete_task_pair(api, dep_id):
-    db = _db(api)
-    dep = next((d for d in db.list_external_dependencies() if d["id"] == dep_id), None)
-    if dep is not None and dep["source_link_id"] is not None:
+    kind, ref = _parse_pair_ref(dep_id)
+    if kind == "auto":
         raise ApiError(tr("自動生成された対応です。不要な場合は「有効」のチェックを外してください。"), "auto_pair")
-    db.delete_external_dependency(dep_id)
+    _db(api).delete_external_dependency(ref)
     return True
 
 
 @handler("set_dependency_active")
 def set_dependency_active(api, dep_id, active):
-    _db(api).set_external_dependency_active(dep_id, bool(active))
+    kind, ref = _parse_pair_ref(dep_id)
+    if kind == "auto":
+        _db(api).set_template_dependency_active(*ref, bool(active))
+    else:
+        _db(api).set_external_dependency_active(ref, bool(active))
     return True
 
 

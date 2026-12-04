@@ -60,7 +60,7 @@
 
 | マーカー | 対象モジュール | 必要な依存 | 件数 / 時間 |
 | --- | --- | --- | --- |
-| `core` | `gui/db.py` `gui/db_schema.py` `gui/undo_manager.py` `gui/gantt_edit.py` `gui/resource_histogram.py` `i18n.py` `locales/` `app_version.py` `assets/icon/` `redmine_sync/merge.py` `redmine_sync/dates.py` | pytestのみ | 173件 / 約4秒 |
+| `core` | `gui/db.py` `gui/db_schema.py` `gui/undo_manager.py` `gui/gantt_edit.py` `gui/resource_histogram.py` `i18n.py` `locales/` `app_version.py` `assets/icon/` `redmine_sync/merge.py` `redmine_sync/dates.py` `redmine_sync/pull.py` | pytestのみ | 173件 / 約4秒 |
 | `scheduler` | `project_scheduler.py` `gui/gantt_generator.py` `gui/summary_metrics.py` `gui/plan_confirmation.py` `gui/plan_actions.py` `gui/gantt_row_order.py` | + pandas, numpy | 211件 / 約5秒 |
 | `webapi` | `webapp/`（画面の Python 側）、`web/js/`の訳（`tests/test_web_i18n.py`）、`redmine_sync/client.py`（偽Redmine `tests/fake_redmine.py` を相手に） | pytest・pandas・numpy・requests | 189件 / 約30秒 |
 | `web` | `web/`（画面） | + Playwright + Chromium（無ければ skip） | 93件 / 約150秒 |
@@ -69,7 +69,7 @@
 
 | 変更した場所 | コマンド |
 | --- | --- |
-| `gui/db.py`, `gui/db_schema.py`, `gui/undo_manager.py`, `gui/gantt_edit.py`, `gui/resource_histogram.py`, `i18n.py`, `locales/*.json`, `app_version.py`, `redmine_sync/merge.py`, `redmine_sync/dates.py` | `pytest -m core` |
+| `gui/db.py`, `gui/db_schema.py`, `gui/undo_manager.py`, `gui/gantt_edit.py`, `gui/resource_histogram.py`, `i18n.py`, `locales/*.json`, `app_version.py`, `redmine_sync/merge.py`, `redmine_sync/dates.py`, `redmine_sync/pull.py` | `pytest -m core` |
 | `redmine_sync/client.py`, `redmine_sync/errors.py`, `tests/fake_redmine.py` | `pytest -m webapi tests/test_redmine_client.py` |
 | `project_scheduler.py`, `gui/gantt_generator.py`, `gui/summary_metrics.py`, `gui/plan_confirmation.py`, `gui/plan_actions.py`, `gui/gantt_row_order.py` | `pytest -m scheduler` |
 | `webapp/*.py`, `run_web.py`, `web/js/*.js`（文言・訳）, `tests/js_strings.py` | `pytest -m "core or webapi"`（`test_i18n.py` が `webapp/`・`web/js/` も調べるため） |

@@ -137,142 +137,6 @@ def test_reorder_workflows_persists_across_reopen(tmp_path):
     reopened.close()
 
 
-def test_opening_pre_sort_order_schema_migrates_and_keeps_name_order(tmp_path):
-    """sort_order列が存在しない旧バージョンの.pscheduleファイルを模して、
-    open_existing()が自動的にマイグレーションし、既存の並び順（名前順）を
-    保ったままsort_orderを振ることを確認する。"""
-    import sqlite3
-
-    path = tmp_path / "legacy.pschedule"
-    conn = sqlite3.connect(str(path))
-    conn.executescript(
-        """
-        CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-        CREATE TABLE project (
-            id INTEGER PRIMARY KEY CHECK (id = 1),
-            project_name TEXT NOT NULL DEFAULT '',
-            start_date TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE workflows (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE);
-        """
-    )
-    conn.execute("INSERT INTO schema_meta(key, value) VALUES ('schema_version', '1')")
-    conn.execute("INSERT INTO project(id, project_name, start_date) VALUES (1, '', '')")
-    conn.execute("INSERT INTO workflows(name) VALUES ('Zワークフロー')")
-    conn.execute("INSERT INTO workflows(name) VALUES ('Aワークフロー')")
-    conn.commit()
-    conn.close()
-
-    db = ProjectDatabase.open_existing(str(path))
-    names = [w["name"] for w in db.list_workflows()]
-    assert names == ["Aワークフロー", "Zワークフロー"]  # 旧仕様の名前順を踏襲
-
-    new_id = db.add_workflow("新規ワークフロー")
-    assert [w["name"] for w in db.list_workflows()][-1] == "新規ワークフロー"
-    db.close()
-
-
-def test_opening_pre_is_active_schema_migrates_and_defaults_to_active(tmp_path):
-    """job_external_dependencies.is_active列が無い旧バージョン(v2)の
-    .pscheduleファイルを開いた際、自動的に列が追加され、既存行はすべて
-    有効（is_active=1）として扱われることを確認する。"""
-    import sqlite3
-
-    from gui.db import _SCHEMA_SQL
-
-    path = tmp_path / "legacy_v2.pschedule"
-    conn = sqlite3.connect(str(path))
-    # 現行スキーマから is_active 列だけを取り除いた v2 相当のテーブルを再現する。
-    legacy_sql = _SCHEMA_SQL.replace("    is_active INTEGER NOT NULL DEFAULT 1,\n", "")
-    conn.executescript(legacy_sql)
-    conn.execute("INSERT INTO schema_meta(key, value) VALUES ('schema_version', '2')")
-    conn.execute("INSERT INTO project(id, project_name, start_date) VALUES (1, '', '')")
-    team_id = conn.execute("INSERT INTO teams(name, max_lines) VALUES ('チームA', 1)").lastrowid
-    wf1 = conn.execute("INSERT INTO workflows(name, sort_order) VALUES ('WF1', 0)").lastrowid
-    wf2 = conn.execute("INSERT INTO workflows(name, sort_order) VALUES ('WF2', 1)").lastrowid
-    t1 = conn.execute(
-        "INSERT INTO workflow_tasks(workflow_id, name, team_id, default_days) VALUES (?, 'A', ?, 1)",
-        (wf1, team_id),
-    ).lastrowid
-    t2 = conn.execute(
-        "INSERT INTO workflow_tasks(workflow_id, name, team_id, default_days) VALUES (?, 'B', ?, 1)",
-        (wf2, team_id),
-    ).lastrowid
-    j1 = conn.execute(
-        "INSERT INTO jobs(name, workflow_id, priority) VALUES ('J1', ?, 100)", (wf1,)
-    ).lastrowid
-    j2 = conn.execute(
-        "INSERT INTO jobs(name, workflow_id, priority) VALUES ('J2', ?, 100)", (wf2,)
-    ).lastrowid
-    conn.execute(
-        "INSERT INTO job_external_dependencies"
-        "(job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id) "
-        "VALUES (?, ?, ?, ?)",
-        (j1, t1, j2, t2),
-    )
-    conn.commit()
-    conn.close()
-
-    db = ProjectDatabase.open_existing(str(path))
-    rows = db.list_external_dependencies(job_id=j1)
-    assert len(rows) == 1
-    assert rows[0]["is_active"] == 1
-    db.close()
-
-
-def test_opening_legacy_file_backfills_missing_dependency_links(tmp_path):
-    """旧バージョンでは「依存先ジョブ」のリンクを作らずに個別のタスク依存だけを
-    追加できたため、そのような孤立したjob_external_dependencies行がある
-    .pscheduleファイルを開くと、対応するjob_dependency_links行が自動的に
-    補完されることを確認する（新UIはリンク経由でしかタスク対応を表示しない
-    ため、補完しないと既存データが見えなくなってしまう）。"""
-    import sqlite3
-
-    from gui.db import _SCHEMA_SQL
-
-    path = tmp_path / "legacy_v4.pschedule"
-    conn = sqlite3.connect(str(path))
-    conn.executescript(_SCHEMA_SQL)
-    conn.execute("INSERT INTO schema_meta(key, value) VALUES ('schema_version', '4')")
-    conn.execute("INSERT INTO project(id, project_name, start_date) VALUES (1, '', '')")
-    team_id = conn.execute("INSERT INTO teams(name, max_lines) VALUES ('チームA', 1)").lastrowid
-    wf1 = conn.execute("INSERT INTO workflows(name, sort_order) VALUES ('WF1', 0)").lastrowid
-    wf2 = conn.execute("INSERT INTO workflows(name, sort_order) VALUES ('WF2', 1)").lastrowid
-    t1 = conn.execute(
-        "INSERT INTO workflow_tasks(workflow_id, name, team_id, default_days) VALUES (?, 'A', ?, 1)",
-        (wf1, team_id),
-    ).lastrowid
-    t2 = conn.execute(
-        "INSERT INTO workflow_tasks(workflow_id, name, team_id, default_days) VALUES (?, 'B', ?, 1)",
-        (wf2, team_id),
-    ).lastrowid
-    j1 = conn.execute(
-        "INSERT INTO jobs(name, workflow_id, priority) VALUES ('J1', ?, 100)", (wf1,)
-    ).lastrowid
-    j2 = conn.execute(
-        "INSERT INTO jobs(name, workflow_id, priority) VALUES ('J2', ?, 100)", (wf2,)
-    ).lastrowid
-    # job_dependency_links を経由しない「孤立した」個別のタスク依存（旧UIで作成可能だった）
-    conn.execute(
-        "INSERT INTO job_external_dependencies"
-        "(job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id) "
-        "VALUES (?, ?, ?, ?)",
-        (j1, t1, j2, t2),
-    )
-    conn.commit()
-    conn.close()
-
-    assert sqlite3.connect(str(path)).execute(
-        "SELECT COUNT(*) FROM job_dependency_links"
-    ).fetchone()[0] == 0  # 補完前は0件であることの前提確認
-
-    db = ProjectDatabase.open_existing(str(path))
-    links = db.list_job_dependency_links(j1)
-    assert len(links) == 1
-    assert links[0]["depends_on_job_id"] == j2
-    db.close()
-
-
 def test_duplicate_names_are_rejected(tmp_path):
     db = ProjectDatabase.create_new(str(tmp_path / "project.pschedule"))
     db.add_team("チームA", 1)
@@ -411,11 +275,9 @@ def test_dependency_template_rejects_direct_and_transitive_cycles(tmp_path):
     db.close()
 
 
-def test_adding_template_after_link_upgrades_matching_manual_pair(tmp_path):
-    """依存先ジョブのリンクを先に作り、タスク対応を手動で追加した後に、
-    ワークフロー設計タブで同じタスク同士の依存テンプレートを追加すると、
-    重複した行を作らず、既存の手動追加行を自動生成扱い（source_link_id設定）
-    に昇格させることを確認する。"""
+def test_template_covers_a_matching_manual_pair_without_duplicating_it(tmp_path):
+    """手動で足した対応と同じ対応のテンプレートを後から足すと、テンプレートの側だけを
+    出す（重複しない）。テンプレートを消すと、手動の対応がまた出る。"""
     db = ProjectDatabase.create_new(str(tmp_path / "project.pschedule"))
     team_id = db.add_team("チームA", 1)
     wf1 = db.add_workflow("WF1")
@@ -426,18 +288,41 @@ def test_adding_template_after_link_upgrades_matching_manual_pair(tmp_path):
     j2 = db.add_job("J2", wf2, None, 100)
 
     link_id = db.add_job_dependency_link(j1, j2)  # まだテンプレートは無い
-    db.add_external_dependency(j1, t1, j2, t2)  # 手動でタスク対応を追加
+    manual_id = db.add_external_dependency(j1, t1, j2, t2)  # 手動でタスク対応を追加
+    assert [p["id"] for p in db.list_external_dependencies(job_id=j1)] == [manual_id]
 
-    pairs_before = db.list_external_dependencies(job_id=j1)
-    assert len(pairs_before) == 1
-    assert pairs_before[0]["source_link_id"] is None  # 手動のまま
+    tpl_id = db.add_dependency_template(wf1, t1, wf2, t2)  # 同じタスク対応をテンプレート化
+    pairs = db.list_external_dependencies(job_id=j1)
+    assert len(pairs) == 1  # 重複せず1件のまま
+    assert (pairs[0]["id"], pairs[0]["link_id"], pairs[0]["template_id"]) == (None, link_id, tpl_id)
+    # テンプレートから決まる対応と同じものは、手動では足せない
+    db.delete_external_dependency(manual_id)
+    with pytest.raises(ProjectDatabaseError):
+        db.add_external_dependency(j1, t1, j2, t2)
+    db.close()
 
-    db.add_dependency_template(wf1, t1, wf2, t2)  # 同じタスク対応をテンプレート化
 
-    pairs_after = db.list_external_dependencies(job_id=j1)
-    assert len(pairs_after) == 1  # 重複せず1件のまま
-    assert pairs_after[0]["id"] == pairs_before[0]["id"]  # 同じ行が
-    assert pairs_after[0]["source_link_id"] == link_id  # 自動生成扱いに昇格
+def test_template_pairs_can_be_disabled_per_link(tmp_path):
+    """テンプレートから決まる対応は、リンクごとに無効にできる（他のジョブには効いたまま）。
+    テンプレートの対応を変えると、無効にした記録は捨てる。"""
+    db = ProjectDatabase.create_new(str(tmp_path / "project.pschedule"))
+    (wf1, t1), (wf2, t2), (_wf3, _t3) = _build_three_workflows(db)
+    j1 = db.add_job("J1", wf1, None, 100)
+    j1b = db.add_job("J1b", wf1, None, 100)
+    j2 = db.add_job("J2", wf2, None, 100)
+    tpl_id = db.add_dependency_template(wf1, t1, wf2, t2)
+    link_id = db.add_job_dependency_link(j1, j2)
+    db.add_job_dependency_link(j1b, j2)
+
+    db.set_template_dependency_active(link_id, tpl_id, False)
+    active = {(p["job_id"], p["is_active"]) for p in db.list_external_dependencies()}
+    assert active == {(j1, 0), (j1b, 1)}
+    # 複製したジョブも、無効にした記録を引き継ぐ
+    dup = db.duplicate_job(j1)
+    assert [p["is_active"] for p in db.list_external_dependencies(job_id=dup)] == [0]
+
+    db.update_dependency_template(tpl_id, t1, wf2, t2)  # 同じ対応に「変更」しても記録は捨てる
+    assert all(p["is_active"] for p in db.list_external_dependencies())
     db.close()
 
 
@@ -460,7 +345,7 @@ def test_adding_template_after_link_expands_to_existing_links_without_manual_pai
 
     pairs = db.list_external_dependencies(job_id=j1)
     assert len(pairs) == 1
-    assert pairs[0]["source_link_id"] == link_id
+    assert pairs[0]["link_id"] == link_id and pairs[0]["template_id"] is not None
     db.close()
 
 
@@ -477,7 +362,7 @@ def test_updating_template_resyncs_existing_links(tmp_path):
     j3 = db.add_job("J3", wf3, None, 100)
 
     tpl_id = db.add_dependency_template(wf1, t1, wf2, t2)
-    db.add_job_dependency_link(j1, j2)  # WF1->WF2のテンプレートで自動展開される
+    db.add_job_dependency_link(j1, j2)  # WF1->WF2のテンプレートで対応が決まる
     link_to_j3 = db.add_job_dependency_link(j1, j3)  # まだWF1->WF3のテンプレートは無い
 
     pairs_before = db.list_external_dependencies(job_id=j1)
@@ -487,7 +372,7 @@ def test_updating_template_resyncs_existing_links(tmp_path):
 
     pairs_after = db.list_external_dependencies(job_id=j1)
     assert {p["depends_on_job_id"] for p in pairs_after} == {j3}  # J2向けは消え、J3向けが追加
-    assert pairs_after[0]["source_link_id"] == link_to_j3
+    assert pairs_after[0]["link_id"] == link_to_j3
     db.close()
 
 
@@ -515,7 +400,7 @@ def test_deleting_template_removes_stale_auto_pair_but_keeps_manual(tmp_path):
     pairs = db.list_external_dependencies(job_id=j1)
     assert len(pairs) == 1
     assert pairs[0]["depends_on_workflow_task_id"] == t3
-    assert pairs[0]["source_link_id"] is None
+    assert pairs[0]["template_id"] is None
     db.close()
 
 
@@ -530,7 +415,7 @@ def test_job_workflow_reassignment_resyncs_dependency_templates(tmp_path):
 
     db.add_dependency_template(wf1, t1, wf2, t2)
     db.add_job_dependency_link(j1, j2)
-    assert len(db.list_external_dependencies(job_id=j1)) == 1  # 自動展開済み
+    assert len(db.list_external_dependencies(job_id=j1)) == 1  # テンプレートから決まる
 
     job = next(j for j in db.list_jobs() if j["id"] == j1)
     wf3 = next(w["id"] for w in db.list_workflows() if w["id"] not in (wf1, wf2))

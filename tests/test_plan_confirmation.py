@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 pd = pytest.importorskip("pandas")
 
 from gui.db import ProjectDatabase  # noqa: E402
-from gui.db_schema import SCHEMA_VERSION  # noqa: E402
 
 # 分類: scheduler（スケジューリング結果の比較に pandas が要る）
 pytestmark = pytest.mark.scheduler
@@ -34,33 +33,6 @@ def _schedule(frames, **kwargs):
     with contextlib.redirect_stdout(io.StringIO()):
         df = compute_schedule_from_frames(frames, verbose=False, **kwargs)
     return df.sort_values(["Job_ID", "Task_ID"]).reset_index(drop=True)
-
-
-def test_migrating_to_v17_keeps_every_scheduled_date(tmp_path):
-    """旧形式（v16）のファイルを開くと v17 に移行され、既存ジョブの安定キーには
-    今の内部IDの文字列が入る。スケジューラはこれまで Job_ID をばらつきの種に
-    していたので、移行しただけでは1件も日程が動かない。"""
-    from gui.gantt_generator import build_frames
-
-    path = tmp_path / "sample.pschedule"
-    shutil.copy(SAMPLE, path)
-    db = ProjectDatabase.open_existing(str(path))
-    try:
-        assert SCHEMA_VERSION == "23"
-        jobs = db.list_jobs()
-        assert all(j["stable_key"] == f"JOB_{j['id']:03d}" for j in jobs)
-
-        frames = build_frames(db)
-        migrated = _schedule(frames)
-        # 移行前と同じ条件（安定キー無し＝Job_ID を種にする）で計算した結果と一致する
-        legacy_frames = dict(frames, jobs=frames["jobs"].drop(columns=["Jitter_Key"]))
-        legacy = _schedule(legacy_frames)
-        pd.testing.assert_frame_equal(
-            migrated[["Job_ID", "Task_ID", "Start_Date", "End_Date"]],
-            legacy[["Job_ID", "Task_ID", "Start_Date", "End_Date"]],
-        )
-    finally:
-        db.close()
 
 
 def test_new_and_duplicated_jobs_get_their_own_stable_keys(tmp_path):
@@ -916,3 +888,33 @@ def test_discarding_after_confirming_part_of_a_priority_change_returns_to_confir
     df, state, _info = _compute(db)
     assert state.status == CONFIRMED
     assert state.changed == set()
+
+
+def test_confirming_one_task_of_a_new_job_link_keeps_only_that_task_after_discarding(tmp_path):
+    """依存先ジョブを足すと、テンプレートから決まる対応が同じワークフローのジョブすべてに
+    現れうる（保存はせず、リンクとテンプレートから決まる）。そのうち1つのタスクだけを
+    「選択した変更を確定」してから「変更を破棄」すると、確定したタスクの対応だけが残り、
+    確定していないタスク（別のリンク）は確定した時点に戻る。"""
+    from gui.plan_actions import confirm_all, confirm_selected
+    from gui.plan_confirmation import CONFIRMED, successor_map
+
+    db, ids = _plan_project(tmp_path, jobs=2)
+    j0, j1 = ids["jobs"]
+    wf = db.list_jobs()[0]["workflow_id"]
+    wf2 = db.add_workflow("素材")
+    tx = db.add_workflow_task(wf2, "素材作成", ids["team"], 3)
+    x = db.add_job("素材ジョブ", wf2, None, 9)
+    db.add_dependency_template(wf, ids["t1"], wf2, tx)
+    confirm_all(db, _compute(db)[0])
+
+    db.add_job_dependency_link(j0, x)
+    db.add_job_dependency_link(j1, x)
+    df, state, _info = _compute(db)
+    assert {(j0, ids["t1"]), (j1, ids["t1"])} <= state.changed
+    confirm_selected(db, df, {(j0, ids["t1"])}, successor_map(db))
+
+    db.discard_draft()
+    active = {(d["job_id"], d["workflow_task_id"]) for d in db.list_external_dependencies() if d["is_active"]}
+    assert active == {(j0, ids["t1"])}
+    assert [l["depends_on_job_id"] for l in db.list_job_dependency_links(j1)] == []
+    assert _compute(db)[1].status == CONFIRMED

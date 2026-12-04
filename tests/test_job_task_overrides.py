@@ -210,11 +210,26 @@ def test_partial_update_creates_a_row_and_removes_it_when_back_to_defaults(tmp_p
     db = ProjectDatabase.create_new(str(tmp_path / "p.pschedule"))
     ids = _build_chain_job(db)
 
-    db.update_job_task_override_fields(ids["job"], ids["t1"], status="done")
+    db.update_job_task_override_fields(ids["job"], ids["t1"], tags="急ぎ")
     assert _override(db, ids["job"], ids["t1"])["override_id"] is not None
 
-    db.update_job_task_override_fields(ids["job"], ids["t1"], status=None)
+    db.update_job_task_override_fields(ids["job"], ids["t1"], tags="")
     assert _override(db, ids["job"], ids["t1"])["override_id"] is None
+
+
+def test_status_is_kept_apart_from_the_overrides(tmp_path):
+    """状態は進み具合（task_progress）に持ち、上書き行は作らない（上書きは既定との差分だけ）。"""
+    db = ProjectDatabase.create_new(str(tmp_path / "p.pschedule"))
+    ids = _build_chain_job(db)
+
+    db.update_job_task_override_fields(ids["job"], ids["t1"], status="done")
+    row = _override(db, ids["job"], ids["t1"])
+    assert row["override_id"] is None and row["status"] == "done"
+    assert [r["status"] for r in db.list_all_job_task_overrides()] == ["done"]
+
+    db.update_job_task_override_fields(ids["job"], ids["t1"], status=None)
+    assert _override(db, ids["job"], ids["t1"])["status"] is None
+    assert db.list_all_job_task_overrides() == []
 
 
 def test_partial_update_applies_milestone_consistency_like_the_job_tab(tmp_path):

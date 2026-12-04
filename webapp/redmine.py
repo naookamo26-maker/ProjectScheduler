@@ -28,6 +28,7 @@ from redmine_sync.probe import (
     probe,
     project_from_url,
 )
+from redmine_sync import pull as pull_plan
 from redmine_sync import push as push_plan
 from redmine_sync.dates import end_to_due
 from redmine_sync.secrets import SecretStoreError, get_api_key, set_api_key
@@ -362,7 +363,7 @@ _PLAN_ATTR = "_redmine_push_plan"
 
 def _ps_key(job, task_id=None):
     """PS キー（チケットのカスタムフィールド「PSキー」に書く、アプリ側の識別子）。"""
-    key = job["stable_key"] or f"JOB_{job['id']:03d}"
+    key = job["stable_key"]
     return key if task_id is None else f"{key}:T_{task_id}"
 
 
@@ -811,3 +812,146 @@ def redmine_create_targets(api, url, api_key, project_identifier, team_ids, mile
         "versions": [{"id": v["id"], "name": v["name"], "due_date": v.get("due_date"), "status": v.get("status")}
                      for v in versions],
     }
+
+
+# -- 取り込み（段階2。docs/redmine_integration_design.md §3・§5・§7-2） ---------------------------------
+#
+# 「取り込みの確認」: redmine_pull_plan で、結び付いたタスクのチケット（と、その下の分割）の状態・実績を
+# アプリの値・基準値と比べて計画を作り、画面に見せる。利用者が選んだものを redmine_pull_apply で取り込む
+# （Undo 1単位）。基準値は Undo の外で記録する（§5-3）。Redmine へは書き込まない。
+
+_PULL_ATTR = "_redmine_pull_plan"
+
+
+def _pull_tasks(db):
+    """結び付いたタスク（アプリが作ったタスクのチケットとの結び付きが有効なもの）と、今の状態・実績。"""
+    jobs = {j["id"]: j for j in db.list_jobs()}
+    facts = {(f["job_id"], f["workflow_task_id"]): f for f in db.list_task_facts()}
+    tasks_of = {}
+    result = []
+    for link in db.list_redmine_links():
+        if link["local_kind"] != "task" or link["role"] != "primary" or link["status"] != "active":
+            continue
+        job = jobs.get(link["job_id"])
+        if job is None or link["workflow_task_id"] is None:
+            continue
+        if job["id"] not in tasks_of:
+            tasks_of[job["id"]] = {t["workflow_task_id"]: t for t in db.list_job_tasks_with_overrides(job["id"])}
+        task = tasks_of[job["id"]].get(link["workflow_task_id"])
+        if task is None:
+            continue
+        fact = facts.get((job["id"], task["workflow_task_id"]))
+        result.append({
+            "key": _ps_key(job, task["workflow_task_id"]), "job_id": job["id"], "task_id": task["workflow_task_id"],
+            "link_id": link["id"], "issue_id": link["issue_id"], "subject": f"{job['name']} / {task['task_name']}",
+            "status": task["status"] or None,
+            "fact": {"start": fact["start_date"], "end": fact["end_date"]} if fact else None,
+        })
+    return result
+
+
+@handler("redmine_pull_plan")
+def redmine_pull_plan(api):
+    """取り込みの計画（Redmine へは書き込まない）。チケットを読む通信は裏で行う（redmine_task_status("pull")）。"""
+    db = _db(api)
+    config = db.get_redmine_config()
+    if config is None:
+        raise ApiError(tr("先に接続設定を保存してください。"), code="not_configured")
+    key = _stored_key(config["base_url"])
+    if not key:
+        raise ApiError(tr("APIアクセスキーを入力してください。"), code="key_required")
+    return _start_task(api, "pull", lambda task: _pull_plan(task, config, key))
+
+
+def _pull_plan(task, config, key):
+    db, api = task.db, task.api
+    tasks, base = task.on_db(lambda: (_pull_tasks(db), db.redmine_sync_base()))
+    status_map = (config.get("mapping") or {}).get("statuses") or {}
+    client = RedmineClient(config["base_url"], key)
+    try:
+        project_id = config["project_id"] or client.project(config["project_identifier"])["id"]
+        issues = {i["id"]: i for i in client.issues(project_id, progress=task.set_progress)}
+        # 実績を作るのに要るチケットだけ、変更履歴を1件ずつ読む
+        wanted = sorted({i for t in tasks for i in pull_plan.needs_history(t, issues, base, status_map)})
+        journals = {}
+        for n, issue_id in enumerate(wanted, 1):
+            journals[issue_id] = client.issue(issue_id, include="journals").get("journals") or []
+            task.set_progress(n, len(wanted))
+    finally:
+        client.close()
+    items = pull_plan.plan(tasks, issues, base, status_map, journals)
+    return task.on_db(lambda: _pull_plan_result(api, db, config, items))
+
+
+def _pull_item_json(item):
+    return {
+        "key": item.key, "action": item.action, "issue_id": item.issue_id, "subject": item.subject,
+        "splits": item.splits, "local_state": item.local_state, "remote_state": item.remote_state,
+        "local_fact": item.local_fact, "remote_fact": item.remote_fact,
+        "fact_pull": item.fact_action.value == "pull",
+        "done_candidate": item.done_candidate, "candidate_end": item.candidate_end,
+        "unmapped": item.unmapped, "selectable": item.selectable, "selected": item.default_selected,
+    }
+
+
+def _pull_plan_result(api, db, config, items):
+    setattr(api.session, _PULL_ATTR, {"plan": items, "db": id(db)})
+    counts = {}
+    for item in items:
+        counts[item.action] = counts.get(item.action, 0) + 1
+    return {
+        "base_url": config["base_url"], "total": len(items), "counts": counts,
+        "done_candidates": sum(1 for i in items if i.done_candidate),
+        "items": [_pull_item_json(i) for i in items],
+    }
+
+
+@handler("redmine_pull_apply")
+def redmine_pull_apply(api, keys, done_keys=()):
+    """選んだもの（PS キーの一覧）を、直前の計画のとおりに取り込む（Undo 1単位）。done_keys は「完了の候補」
+    を完了として取り込むもの。計画の後でアプリの状態が変わったタスクは取り込まない（取得し直してもらう）。
+    両方の値がそろっている項目の基準値も、ここで記録する。
+
+    Returns: {"applied": 取り込んだ数, "skipped": [{"key", "subject"}]（計画の後に変わったもの）}"""
+    db = _db(api)
+    stored = getattr(api.session, _PULL_ATTR, None)
+    if stored is None or stored["db"] != id(db):
+        raise ApiError(tr("先に取り込みの内容を確認してください。"), code="no_plan")
+    setattr(api.session, _PULL_ATTR, None)  # 同じ計画で二度取り込まない
+    keys, done_keys = set(keys), set(done_keys)
+    now_status = {(t["job_id"], t["task_id"]): t["status"] or pull_plan.NOT_STARTED for t in _pull_tasks(db)}
+    applied, skipped, base = 0, [], {}
+    with db.undo_group("Redmine から取り込む"):
+        for item in stored["plan"]:
+            current = now_status.get((item.job_id, item.task_id))
+            if current != item.local_state:
+                if item.key in keys or item.key in done_keys:
+                    skipped.append({"key": item.key, "subject": item.subject})
+                continue
+            as_done = item.key in done_keys and item.done_candidate
+            taken = as_done or (item.key in keys and item.selectable and item.action != pull_plan.LOCAL)
+            if taken:
+                _take(db, item, as_done)
+                applied += 1
+            values = item.base_updates(taken)
+            if values:
+                base[item.link_id] = values
+    db.store_redmine_sync_base(base, _now())
+    return {"applied": applied, "skipped": skipped}
+
+
+def _take(db, item, as_done):
+    """1件を取り込む: Redmine の状態にし、実績を Redmine の値にする。"""
+    target = pull_plan.DONE if as_done else item.remote_state
+    if target != item.local_state:
+        db.update_job_task_override_fields(item.job_id, item.task_id,
+                                           status=None if target == pull_plan.NOT_STARTED else target)
+    fact = item.remote_fact
+    if target not in pull_plan.STARTED or fact is None or not fact.get("start"):
+        return
+    end = fact.get("end") if target == pull_plan.DONE else None
+    if as_done and item.candidate_end:
+        end = max(item.candidate_end, end or item.candidate_end)
+    if end is not None and end <= fact["start"]:
+        end = None  # 開始日より前に閉じた（日付の付け違い）なら、終了日は開始日の翌日にする（update_task_fact）
+    db.update_task_fact(item.job_id, item.task_id, fact["start"], end)

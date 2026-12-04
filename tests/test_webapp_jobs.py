@@ -390,6 +390,12 @@ def test_template_pairs_are_automatic_and_cannot_be_deleted_one_by_one(jobs):
     assert pair["auto"] is True and pair["dep_task_name"] == "調整"
     refused = jobs.call("delete_task_pair", [pair["dep_id"]])
     assert refused["code"] == "auto_pair" and "自動生成された対応" in refused["error"]
+    # 自動の対応は、このジョブでだけ無効にできる（Undo で戻る）
+    ok(jobs.call("set_dependency_active", [pair["dep_id"], False]))
+    assert ok(jobs.call("job_dependencies", [j1]))["links"][0]["pairs"][0]["active"] is False
+    assert project(jobs.api)["undo_label"] == "個別のタスク依存を無効化"
+    ok(jobs.call("undo"))
+    assert ok(jobs.call("job_dependencies", [j1]))["links"][0]["pairs"][0]["active"] is True
     ok(jobs.call("delete_dependency_link", [ok(jobs.call("job_dependencies", [j1]))["links"][0]["link_id"]]))
     assert ok(jobs.call("job_dependencies", [j1]))["links"] == []  # リンクと一緒に自動の対応も消える
 

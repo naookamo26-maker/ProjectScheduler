@@ -42,7 +42,6 @@ from gui.db_schema import (  # noqa: F401
     SchemaError,
     _SCHEMA_SQL,
     check_openable,
-    migrate as _migrate_schema,
 )
 
 
@@ -103,6 +102,12 @@ def normalize_dependency_kind(dep_type, lag_days):
             tr("ラグ {lag_days} 日は範囲外です（±{MAX_LAG_DAYS}日まで）", lag_days=lag_days, MAX_LAG_DAYS=MAX_LAG_DAYS)
         )
     return dep_type, lag_days
+
+
+def _placeholder_stable_key():
+    """ジョブを挿入するときの仮の安定キー（挿入した直後に _assign_stable_key で本来の値にする。
+    stable_key は空を許さず一意なので、挿入の時点で一意な値が要る）。"""
+    return f"NEW_{uuid.uuid4().hex}"
 
 
 def _assign_stable_key(conn, job_id):
@@ -206,17 +211,14 @@ def parse_tags(tags):
     return [t.strip() for t in (tags or "").split(",") if t.strip()]
 
 
-#: job_task_overrides.status に許される値（NULL＝未着手は別途Noneで表す）。
+#: task_progress.status に許される値（未着手は行を持たず、APIでは None で表す）。
 TASK_STATUSES = ("in_progress", "done")
 
 
 def normalize_task_status(status):
     """タスクの進捗状態を検証し、None（未着手）/ "in_progress"（進行中）/
-    "done"（完了）のいずれかに正規化する。
-
-    ALTER TABLE で後から足した列にはCHECK制約を付けられないため、他の
-    後付け列（normalize_dependency_kind 等）と同様に書き込み経路で守る。
-    """
+    "done"（完了）のいずれかに正規化する（スキーマの CHECK でも守るが、利用者に
+    分かる言葉で断るため、書き込む前にも確かめる）。"""
     if status is None or status == "":
         return None
     status = str(status).strip()
@@ -234,7 +236,7 @@ def undoable(label):
     （呼び出し内容に応じたラベルにしたい場合、例:「マイルストーン「本番リリース」を追加」）。
 
     実体は self.undo_group(label) にメソッド本体を丸ごと委譲するだけ。ネストした
-    呼び出し（例: add_job_dependency_link 内から sync_dependency_templates を呼ぶ）は
+    呼び出し（例: undoable なメソッドの中から別の undoable なメソッドを呼ぶ）は
     undo_group 側のガードにより自動的に1つのUndo単位へまとめられる。
 
     新しく変更系メソッドを追加する際は必ずこのデコレータを付けること。付け忘れは
@@ -313,7 +315,7 @@ class ProjectDatabase:
         # GUI側から差し込む、表示中の日程を返す callable（またはNone）。
         # (job_id, workflow_task_id) の並びを受け取り、確定行と同じ形の辞書の並び
         # （gui/plan_actions.confirmed_rows_from_result）を返す。タスクを進行中・完了に
-        # したとき、その日程を実績として記録するのに使う（_record_status_fact）。
+        # したとき、その日程を実績として記録するのに使う（_set_status）。
         # None の間は記録しない。
         self.displayed_rows_provider = None
         # 1回の操作（Undoの1単位）の通し番号と、その中で取った表示中の日程
@@ -472,9 +474,7 @@ class ProjectDatabase:
 
         Undo/Redoの適用中（gui/undo_manager.py）に使う。適用処理は、スナップ
         ショットの復元に続けてGUI側の再読込（各タブの refresh_choices()）まで
-        行うが、この再読込がDBに書き込むことがある——現に
-        gui/tab_jobs.py の refresh_choices() は sync_dependency_templates() を
-        呼ぶ。抑止しないと、その書き込みが「ユーザーの新しい操作」として
+        行うが、この再読込がDBに書き込むと、抑止しない限り、その書き込みが「ユーザーの新しい操作」として
         Undoスタックに積まれ、同時にRedoスタックが破棄されてしまう
         （＝Undoした直後にRedoできなくなる）。
 
@@ -549,7 +549,6 @@ class ProjectDatabase:
         except SchemaError as e:
             db.close()
             raise ProjectDatabaseError(str(e)) from e
-        _migrate_schema(db._conn)
         db._dirty = False
         return db
 
@@ -1286,29 +1285,76 @@ class ProjectDatabase:
     # -- Redmine 連携の接続設定（docs/redmine_integration_design.md §9） -------------------------
 
     def get_redmine_config(self):
-        """接続設定（無ければ None）。mapping は辞書にして返す。"""
+        """接続設定（無ければ None）。mapping は辞書にして返す。
+
+        mapping["milestones"]（マイルストーン → バージョン）は、結び付き（redmine_links の
+        local_kind='version'）から組み立てる。チーム・マイルストーンの対応は、今あるものだけを返す
+        （消したチーム・マイルストーンの対応は残さない）。"""
         row = self._conn.execute("SELECT * FROM redmine_config WHERE id = 1").fetchone()
         if row is None:
             return None
         result = dict(row)
         try:
-            result["mapping"] = json.loads(result.pop("mapping_json") or "{}")
+            mapping = json.loads(result.pop("mapping_json") or "{}")
         except ValueError:
-            result["mapping"] = {}
+            mapping = {}
+        teams = {str(r["id"]) for r in self._conn.execute("SELECT id FROM teams").fetchall()}
+        mapping["teams"] = {k: v for k, v in (mapping.get("teams") or {}).items() if k in teams}
+        mapping["milestones"] = {
+            str(r["milestone_id"]): r["issue_id"]
+            for r in self._conn.execute(
+                "SELECT l.milestone_id, l.issue_id FROM redmine_links l "
+                "JOIN milestones m ON m.id = l.milestone_id "
+                "WHERE l.local_kind = 'version' AND l.status = 'active'"
+            ).fetchall()
+        }
+        result["mapping"] = mapping
         return result
 
     @undoable("Redmine の接続設定を変更")
     def set_redmine_config(self, base_url, project_identifier, project_id, mapping):
-        """接続設定を保存する。同期元 ID は初めて保存したときに決めて、以後変えない。"""
+        """接続設定を保存する。同期元 ID は初めて保存したときに決めて、以後変えない。
+
+        mapping["milestones"]（マイルストーン → バージョン）は、バージョンとの結び付きとして記録する
+        （_set_version_links）。結び付きは Undo の対象外なので、保存を Undo しても対応づけは戻らない。"""
+        mapping = dict(mapping or {})
+        milestones = mapping.pop("milestones", None)
         existing = self._conn.execute("SELECT sync_origin_id FROM redmine_config WHERE id = 1").fetchone()
         origin = existing["sync_origin_id"] if existing else str(uuid.uuid4())
         self._conn.execute(
             "INSERT OR REPLACE INTO redmine_config(id, base_url, project_identifier, project_id, "
             "sync_origin_id, mapping_json) VALUES (1, ?, ?, ?, ?, ?)",
             (base_url, project_identifier, project_id, origin,
-             json.dumps(mapping or {}, ensure_ascii=False, sort_keys=True)),
+             json.dumps(mapping, ensure_ascii=False, sort_keys=True)),
         )
+        if milestones is not None:
+            self._set_version_links(milestones)
         self._commit()
+
+    def _set_version_links(self, milestones):
+        """マイルストーン → バージョンの対応（{マイルストーンの id の文字列: バージョンの id か None}）を、
+        バージョンとの結び付きにする。対応先が変わった・外したマイルストーンは、前の結び付きと基準値を消す。
+        1つのバージョンに2つのマイルストーンは対応づけられない（期日を送る先が1つに決まらないため）。"""
+        wanted = {int(ms): int(v) for ms, v in milestones.items() if v not in (None, "")}
+        targets = list(wanted.values())
+        if len(targets) != len(set(targets)):
+            raise ProjectDatabaseError(tr("1つのバージョンに、2つ以上のマイルストーンを対応づけることはできません。"))
+        current = {
+            r["milestone_id"]: r for r in self._conn.execute(
+                "SELECT id, milestone_id, issue_id FROM redmine_links WHERE local_kind = 'version'"
+            ).fetchall()
+        }
+        for ms_id, link in current.items():
+            if wanted.get(ms_id) != link["issue_id"]:
+                self._conn.execute("DELETE FROM redmine_sync_base WHERE link_id = ?", (link["id"],))
+                self._conn.execute("DELETE FROM redmine_links WHERE id = ?", (link["id"],))
+        for ms_id, version_id in wanted.items():
+            if ms_id in current and current[ms_id]["issue_id"] == version_id:
+                continue
+            self._conn.execute(
+                "INSERT INTO redmine_links(milestone_id, local_kind, issue_id) VALUES (?, 'version', ?)",
+                (ms_id, version_id),
+            )
 
     @undoable("Redmine の接続設定を削除")
     def clear_redmine_config(self):
@@ -1368,6 +1414,19 @@ class ProjectDatabase:
             )
         self._commit_outside_undo(notify)
         return link_id
+
+    def store_redmine_sync_base(self, values_by_link, synced_at):
+        """結び付きごとの項目の基準値を書く（{link_id: {field: value}}。書いた項目だけを置き換える）。
+        Redmine から取り込んだ・値がそろっていると確かめた後に呼ぶ。Undo の対象外（§5-3）。"""
+        if not any(values_by_link.values()):
+            return
+        for link_id, values in values_by_link.items():
+            for field, value in values.items():
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO redmine_sync_base(link_id, field, value, synced_at) VALUES (?, ?, ?, ?)",
+                    (link_id, field, None if value is None else str(value), synced_at),
+                )
+        self._commit_outside_undo()
 
     def count_job_local_tasks(self):
         """{job_id: 固有タスクの数}（ジョブ一覧の「タスク」列のため）。"""
@@ -1468,9 +1527,10 @@ class ProjectDatabase:
         name = normalize_name(name)
         try:
             cur = self._conn.execute(
-                "INSERT INTO jobs(name, workflow_id, default_milestone_id, priority, tags) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (name, workflow_id, default_milestone_id, priority, normalize_tags(tags)),
+                "INSERT INTO jobs(name, workflow_id, default_milestone_id, priority, tags, stable_key) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (name, workflow_id, default_milestone_id, priority, normalize_tags(tags),
+                 _placeholder_stable_key()),
             )
         except sqlite3.IntegrityError as e:
             raise DuplicateNameError(tr("ジョブ名 '{name}' は既に使用されています", name=name)) from e
@@ -1496,25 +1556,27 @@ class ProjectDatabase:
         if workflow_changed:
             self._move_local_tasks_to_workflow(job_id, workflow_id)
         if workflow_changed:
-            # 手動で追加した個別のタスク依存のうち、旧ワークフローのタスクを指す
+            # 手動で足した個別のタスク依存のうち、旧ワークフローのタスクを指す
             # もの（このジョブ側・このジョブに依存する他ジョブ側の両方）は、もう
             # このジョブに存在しないタスクを指すため意味を失う。スケジューラは
             # 存在しない依存先を黙って無視するので、残すと「画面には出ているのに
-            # 効いていない依存」になる。テンプレート由来の分（source_link_id あり）は
-            # 下の sync_dependency_templates が新しい組み合わせに合わせ直す。
+            # 効いていない依存」になる。テンプレートから決まる対応は、ビュー
+            # job_task_dependencies が新しいワークフローの組で決め直す。前の組の
+            # 対応を無効にした記録は、もう当てはまらないので捨てる。
             self._conn.execute(
-                "DELETE FROM job_external_dependencies WHERE source_link_id IS NULL AND ("
+                "DELETE FROM job_external_dependencies WHERE "
                 " (job_id = ? AND workflow_task_id NOT IN"
                 "   (SELECT id FROM workflow_tasks WHERE workflow_id = ?))"
                 " OR (depends_on_job_id = ? AND depends_on_workflow_task_id NOT IN"
-                "   (SELECT id FROM workflow_tasks WHERE workflow_id = ?)))",
+                "   (SELECT id FROM workflow_tasks WHERE workflow_id = ?))",
                 (job_id, workflow_id, job_id, workflow_id),
             )
+            self._conn.execute(
+                "DELETE FROM job_dependency_exclusions WHERE link_id IN "
+                "(SELECT id FROM job_dependency_links WHERE job_id = ? OR depends_on_job_id = ?)",
+                (job_id, job_id),
+            )
         self._commit()
-        if workflow_changed:
-            # ワークフローの組み合わせが変わると、依存先ジョブのタスク対応が
-            # 参照すべきテンプレートも変わるため、最新の状態へ同期し直す。
-            self.sync_dependency_templates()
 
     def _move_local_tasks_to_workflow(self, job_id, workflow_id):
         """ジョブのワークフローを差し替えたとき、固有タスクを新しいワークフローへ移す。
@@ -1606,9 +1668,10 @@ class ProjectDatabase:
             n += 1
 
         cur = self._conn.execute(
-            "INSERT INTO jobs(name, workflow_id, default_milestone_id, priority, tags) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (new_name, row["workflow_id"], row["default_milestone_id"], row["priority"], row["tags"]),
+            "INSERT INTO jobs(name, workflow_id, default_milestone_id, priority, tags, stable_key) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (new_name, row["workflow_id"], row["default_milestone_id"], row["priority"], row["tags"],
+             _placeholder_stable_key()),
         )
         new_job_id = cur.lastrowid
         # 安定キーは複製元から引き継がない（別のジョブなので、配置のばらつきも別にする）
@@ -1629,11 +1692,8 @@ class ProjectDatabase:
                  o["milestone_id"], o["team_id"], o["start_pin_date"], o["tags"]),
             )
 
-        # 依存先ジョブ（このジョブ→他ジョブ）は、リンクIDを付け替えつつ複製する。
-        # workflow_task_id / depends_on_workflow_task_id は同じワークフロー・
-        # 同じ依存先ジョブを指したまま変わらないため、付け替えが要るのは
-        # source_link_id（複製前のリンクIDのまま残すと複製先ではなく元の
-        # ジョブのリンクを指してしまう）だけ。
+        # 依存先ジョブ（このジョブ→他ジョブ）は、リンクIDを付け替えつつ複製する
+        # （テンプレートから決まる対応を無効にした記録が、リンクを指しているため）。
         link_id_map = {}
         for link in self._conn.execute(
             "SELECT id, depends_on_job_id FROM job_dependency_links WHERE job_id = ?",
@@ -1644,22 +1704,26 @@ class ProjectDatabase:
                 (new_job_id, link["depends_on_job_id"]),
             )
             link_id_map[link["id"]] = cur.lastrowid
+        for x in self._conn.execute(
+            "SELECT link_id, template_id FROM job_dependency_exclusions WHERE link_id IN "
+            "(SELECT id FROM job_dependency_links WHERE job_id = ?)", (job_id,),
+        ).fetchall():
+            self._conn.execute(
+                "INSERT INTO job_dependency_exclusions(link_id, template_id) VALUES (?, ?)",
+                (link_id_map[x["link_id"]], x["template_id"]),
+            )
 
         for d in self._conn.execute(
             "SELECT workflow_task_id, depends_on_job_id, depends_on_workflow_task_id, "
-            "source_link_id, is_active FROM job_external_dependencies WHERE job_id = ?",
+            "is_active FROM job_external_dependencies WHERE job_id = ?",
             (job_id,),
         ).fetchall():
-            new_source_link_id = (
-                link_id_map.get(d["source_link_id"]) if d["source_link_id"] is not None else None
-            )
             self._conn.execute(
                 "INSERT INTO job_external_dependencies(job_id, workflow_task_id, "
-                "depends_on_job_id, depends_on_workflow_task_id, source_link_id, is_active) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "depends_on_job_id, depends_on_workflow_task_id, is_active) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (new_job_id, task_map.get(d["workflow_task_id"], d["workflow_task_id"]),
-                 d["depends_on_job_id"], d["depends_on_workflow_task_id"], new_source_link_id,
-                 d["is_active"]),
+                 d["depends_on_job_id"], d["depends_on_workflow_task_id"], d["is_active"]),
             )
 
         self._commit()
@@ -1729,12 +1793,13 @@ class ProjectDatabase:
             "o.milestone_id AS override_milestone_id, "
             "om.name AS override_milestone_name, "
             "o.team_id AS override_team_id, ot.name AS override_team_name, "
-            "o.start_pin_date, COALESCE(o.tags, '') AS tags, o.status, "
+            "o.start_pin_date, COALESCE(o.tags, '') AS tags, p.status, "
             "wt.owner_job_id IS NOT NULL AS is_local "
             "FROM jobs j "
             "JOIN workflow_tasks wt ON wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id) "
             "JOIN teams t ON t.id = wt.team_id "
             "LEFT JOIN job_task_overrides o ON o.job_id = j.id AND o.workflow_task_id = wt.id "
+            "LEFT JOIN task_progress p ON p.job_id = j.id AND p.workflow_task_id = wt.id "
             "LEFT JOIN milestones om ON om.id = o.milestone_id "
             "LEFT JOIN teams ot ON ot.id = o.team_id "
             "WHERE j.id = ?",
@@ -1751,15 +1816,21 @@ class ProjectDatabase:
         呼ぶと、ジョブが増えるほどクエリ数とソートが積み上がる。生成時に必要な
         のは「既定から外れている行」だけなので、上書きテーブル側から引く。
         ジョブのワークフローに属さない古い上書き行（ジョブのワークフローを
-        差し替えた場合などに残りうる）を拾わないよう、同じ結合条件で絞る。"""
+        差し替えた場合などに残りうる）を拾わないよう、同じ結合条件で絞る。
+
+        進み具合（task_progress）だけを持つタスクも、上書きの各列を既定値にした行として含める
+        （状態は status 列。呼び出し側は「既定から外れているタスク」を1回で受け取れる）。"""
         rows = self._conn.execute(
-            "SELECT o.job_id, o.workflow_task_id, o.is_active, o.override_days, "
+            "SELECT k.job_id, k.workflow_task_id, COALESCE(o.is_active, 1) AS is_active, o.override_days, "
             "o.milestone_id AS override_milestone_id, o.team_id AS override_team_id, "
-            "o.start_pin_date, o.tags, o.status "
-            "FROM job_task_overrides o "
-            "JOIN jobs j ON j.id = o.job_id "
-            "JOIN workflow_tasks wt ON wt.id = o.workflow_task_id "
-            "  AND wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id)"
+            "o.start_pin_date, COALESCE(o.tags, '') AS tags, p.status "
+            "FROM (SELECT job_id, workflow_task_id FROM job_task_overrides "
+            "      UNION SELECT job_id, workflow_task_id FROM task_progress) k "
+            "JOIN jobs j ON j.id = k.job_id "
+            "JOIN workflow_tasks wt ON wt.id = k.workflow_task_id "
+            "  AND wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id) "
+            "LEFT JOIN job_task_overrides o ON o.job_id = k.job_id AND o.workflow_task_id = k.workflow_task_id "
+            "LEFT JOIN task_progress p ON p.job_id = k.job_id AND p.workflow_task_id = k.workflow_task_id"
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -1767,47 +1838,55 @@ class ProjectDatabase:
     def upsert_job_task_override(self, job_id, workflow_task_id, is_active=True,
                                   override_days=None, milestone_id=None, team_id=None,
                                   start_pin_date=None, tags="", status=None):
+        """タスクの上書き（全列）と状態を書く。上書きの列がすべて既定値なら上書き行は持たない
+        （差分のみ保持）。状態は進み具合（task_progress）に書く。"""
         start_pin_date = _validate_start_pin_date(start_pin_date)
         tags = normalize_tags(tags)
         status = normalize_task_status(status)
         existing = self._conn.execute(
-            "SELECT id, status, start_pin_date FROM job_task_overrides "
+            "SELECT id, start_pin_date FROM job_task_overrides "
             "WHERE job_id = ? AND workflow_task_id = ?",
             (job_id, workflow_task_id),
         ).fetchone()
-        self._record_status_fact(job_id, workflow_task_id, existing["status"] if existing else None, status)
+        self._set_status(job_id, workflow_task_id, status)
         if start_pin_date != (existing["start_pin_date"] if existing else None):
             self._drop_draft_move(job_id, workflow_task_id)
-        if existing:
+        is_default = (bool(is_active) and override_days is None and milestone_id is None and team_id is None
+                      and start_pin_date is None and not tags)
+        if is_default:
+            self._conn.execute(
+                "DELETE FROM job_task_overrides WHERE job_id = ? AND workflow_task_id = ?",
+                (job_id, workflow_task_id),
+            )
+        elif existing:
             self._conn.execute(
                 "UPDATE job_task_overrides SET is_active = ?, override_days = ?, "
-                "milestone_id = ?, team_id = ?, start_pin_date = ?, tags = ?, status = ? "
+                "milestone_id = ?, team_id = ?, start_pin_date = ?, tags = ? "
                 "WHERE id = ?",
-                (int(is_active), override_days, milestone_id, team_id, start_pin_date,
-                 tags, status, existing["id"]),
+                (int(bool(is_active)), override_days, milestone_id, team_id, start_pin_date,
+                 tags, existing["id"]),
             )
         else:
             self._conn.execute(
                 "INSERT INTO job_task_overrides(job_id, workflow_task_id, is_active, "
-                "override_days, milestone_id, team_id, start_pin_date, tags, status) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (job_id, workflow_task_id, int(is_active), override_days, milestone_id,
-                 team_id, start_pin_date, tags, status),
+                "override_days, milestone_id, team_id, start_pin_date, tags) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (job_id, workflow_task_id, int(bool(is_active)), override_days, milestone_id,
+                 team_id, start_pin_date, tags),
             )
         self._commit()
 
     @undoable("タスク上書きを既定に戻す")
     def clear_job_task_override(self, job_id, workflow_task_id):
-        """タスクが既定値に戻った場合、上書き行自体を削除する（差分のみ保持）。"""
+        """タスクの上書きと状態を既定（上書きなし・未着手）に戻す。上書き行・進み具合の行を消す。"""
         existing = self._conn.execute(
-            "SELECT status, start_pin_date FROM job_task_overrides "
+            "SELECT start_pin_date FROM job_task_overrides "
             "WHERE job_id = ? AND workflow_task_id = ?",
             (job_id, workflow_task_id),
         ).fetchone()
-        if existing is not None:
-            self._record_status_fact(job_id, workflow_task_id, existing["status"], None)
-            if existing["start_pin_date"] is not None:
-                self._drop_draft_move(job_id, workflow_task_id)
+        self._set_status(job_id, workflow_task_id, None)
+        if existing is not None and existing["start_pin_date"] is not None:
+            self._drop_draft_move(job_id, workflow_task_id)
         self._conn.execute(
             "DELETE FROM job_task_overrides WHERE job_id = ? AND workflow_task_id = ?",
             (job_id, workflow_task_id),
@@ -1825,49 +1904,51 @@ class ProjectDatabase:
             (job_id, workflow_task_id),
         )
 
-    # 進行中・完了（実績として日程を固定する状態。gui/plan_confirmation._STARTED と同じ）
-    _STARTED_STATUSES = ("in_progress", "done")
-
-    def _record_status_fact(self, job_id, workflow_task_id, old_status, new_status):
-        """タスクの状態が変わったとき、今の日程を実績（task_facts）として記録する
-        （未着手に戻したら記録を消す）。
+    def _set_status(self, job_id, workflow_task_id, new_status):
+        """タスクの状態を変える（task_progress）。着手したときは今の日程を実績として記録し、
+        未着手に戻したら行ごと消す。
 
         進行中・完了のタスクは実績の日程に固定して計算する（gui/plan_confirmation.
         PlanState.facts）。状態を変えてもバーが動かないよう、状態を変える直前に表示
         していた日程（displayed_rows_provider が返す）を記録する。
 
         - 確定した計画（confirmed_schedule）とは別に持つ。確定していない計画・確定後に
-          足したタスクでも記録する（以前は確定行に書いていたので、確定行の無いタスクは
-          記録できず、後の編集で完了のタスクが動いていた）
+          足したタスクでも記録する
         - 進行中→完了では開始日を残し、終了日を今の表示（開始日＋今の日数）にする
         - 表示中の日程が得られない（検証エラーで計算できない、GUIを介さない利用）ときは
-          確定した日程を使い、それも無ければ記録しない"""
-        was_started = old_status in self._STARTED_STATUSES
-        now_started = new_status in self._STARTED_STATUSES
-        if old_status == new_status or not (was_started or now_started):
-            return
+          確定した日程を使い、それも無ければ日付を記録しない（状態だけを持つ）"""
         key = (job_id, workflow_task_id)
-        if not now_started:
-            self._conn.execute(
-                "DELETE FROM task_facts WHERE job_id = ? AND workflow_task_id = ?", key
-            )
+        existing = self._conn.execute(
+            "SELECT status, start_date FROM task_progress WHERE job_id = ? AND workflow_task_id = ?", key
+        ).fetchone()
+        if (existing["status"] if existing else None) == new_status:
+            return
+        if new_status is None:
+            self._conn.execute("DELETE FROM task_progress WHERE job_id = ? AND workflow_task_id = ?", key)
             return
         row = self._displayed_row(key)
         if row is None:
             row = self._conn.execute(
                 "SELECT * FROM confirmed_schedule WHERE job_id = ? AND workflow_task_id = ?", key
             ).fetchone()
-            if row is None:
-                return
-        existing = self._conn.execute(
-            "SELECT start_date FROM task_facts WHERE job_id = ? AND workflow_task_id = ?", key
-        ).fetchone()
-        start = existing["start_date"] if existing is not None and was_started else row["start_date"]
+        if row is None:
+            if existing is None:
+                self._conn.execute(
+                    "INSERT INTO task_progress(job_id, workflow_task_id, status) VALUES (?, ?, ?)",
+                    (*key, new_status),
+                )
+            else:
+                self._conn.execute(
+                    "UPDATE task_progress SET status = ? WHERE job_id = ? AND workflow_task_id = ?",
+                    (new_status, *key),
+                )
+            return
+        start = existing["start_date"] if existing is not None and existing["start_date"] else row["start_date"]
         end = max(row["end_date"], (date.fromisoformat(start) + timedelta(days=1)).isoformat())
         self._conn.execute(
-            "INSERT OR REPLACE INTO task_facts(job_id, workflow_task_id, start_date, end_date, days, team_id) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (job_id, workflow_task_id, start, end, int(row["days"]), row["team_id"]),
+            "INSERT OR REPLACE INTO task_progress(job_id, workflow_task_id, status, start_date, end_date, days, team_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (*key, new_status, start, end, max(1, int(row["days"])), row["team_id"]),
         )
 
     def _displayed_row(self, key):
@@ -1895,8 +1976,9 @@ class ProjectDatabase:
         のものだけ（ワークフローを差し替えたジョブの古い行は拾わない）。"""
         rows = self._conn.execute(
             "SELECT f.job_id, f.workflow_task_id, f.start_date, f.end_date, f.days, f.team_id "
-            "FROM task_facts f JOIN jobs j ON j.id = f.job_id "
-            "JOIN workflow_tasks wt ON wt.id = f.workflow_task_id AND wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id)"
+            "FROM task_progress f JOIN jobs j ON j.id = f.job_id "
+            "JOIN workflow_tasks wt ON wt.id = f.workflow_task_id AND wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id) "
+            "WHERE f.start_date IS NOT NULL"
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -1908,31 +1990,25 @@ class ProjectDatabase:
         の翌日）。進行中のタスクは開始日だけを使うので、end_date・days は省略してよい
         （記録済みの値を残し、開始日より前にならないようにだけ直す）。休業日でもその
         まま記録する（実際に作業した日なので）。"""
-        status = self._conn.execute(
-            "SELECT status FROM job_task_overrides WHERE job_id = ? AND workflow_task_id = ?",
+        existing = self._conn.execute(
+            "SELECT end_date, days, team_id FROM task_progress WHERE job_id = ? AND workflow_task_id = ?",
             (job_id, workflow_task_id),
         ).fetchone()
-        if status is None or status["status"] not in self._STARTED_STATUSES:
+        if existing is None:
             raise ProjectDatabaseError(tr("実績の日付は、進行中・完了のタスクだけに記録できます"))
         start = _parse_iso_date(start_date, tr("実績の開始日"))
-        existing = self._conn.execute(
-            "SELECT end_date, days, team_id FROM task_facts WHERE job_id = ? AND workflow_task_id = ?",
-            (job_id, workflow_task_id),
-        ).fetchone()
         if end_date is not None:
             end = _parse_iso_date(end_date, tr("実績の終了日"))
             if end <= start:
                 raise ProjectDatabaseError(tr("実績の終了日は、開始日以降にしてください"))
         else:
-            end = date.fromisoformat(existing["end_date"]) if existing is not None else start
+            end = date.fromisoformat(existing["end_date"]) if existing["end_date"] else start
             end = max(end, start + timedelta(days=1))
         if days is None:
-            days = existing["days"] if existing is not None else 1
-        team_id = existing["team_id"] if existing is not None else None
+            days = existing["days"] or 1
         self._conn.execute(
-            "INSERT OR REPLACE INTO task_facts(job_id, workflow_task_id, start_date, end_date, days, team_id) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (job_id, workflow_task_id, start.isoformat(), end.isoformat(), max(1, int(days)), team_id),
+            "UPDATE task_progress SET start_date = ?, end_date = ?, days = ? WHERE job_id = ? AND workflow_task_id = ?",
+            (start.isoformat(), end.isoformat(), max(1, int(days)), job_id, workflow_task_id),
         )
         self._commit()
 
@@ -1964,13 +2040,19 @@ class ProjectDatabase:
             raise ProjectDatabaseError(tr("タスク上書きに無い項目です: {value}", value=', '.join(sorted(unknown))))
         row = self._conn.execute(
             "SELECT is_active, override_days, milestone_id, team_id, start_pin_date, "
-            "COALESCE(tags, '') AS tags, status "
+            "COALESCE(tags, '') AS tags "
             "FROM job_task_overrides WHERE job_id = ? AND workflow_task_id = ?",
+            (job_id, workflow_task_id),
+        ).fetchone()
+        progress = self._conn.execute(
+            "SELECT status FROM task_progress WHERE job_id = ? AND workflow_task_id = ?",
             (job_id, workflow_task_id),
         ).fetchone()
         values = dict(self._OVERRIDE_DEFAULTS)
         if row is not None:
             values.update(dict(row))
+        if progress is not None:
+            values["status"] = progress["status"]
             values["is_active"] = bool(values["is_active"])
         values.update(fields)
         values["is_active"] = bool(values["is_active"])
@@ -1983,7 +2065,7 @@ class ProjectDatabase:
         values["status"] = normalize_task_status(values["status"])
 
         if values == self._OVERRIDE_DEFAULTS:
-            if row is not None:
+            if row is not None or progress is not None:
                 self.clear_job_task_override(job_id, workflow_task_id)
         else:
             self.upsert_job_task_override(job_id, workflow_task_id, **values)
@@ -2155,7 +2237,7 @@ class ProjectDatabase:
     def clear_confirmation(self):
         """プロジェクト全体を未確定に戻す（手動ピン・進捗は残す）。変更案の記録と基準日も消す。
 
-        進行中・完了のタスクの実績（task_facts）は確定とは別に持っているので残る。
+        進行中・完了のタスクの実績（task_progress）は確定とは別に持っているので残る。
         実施した事実なので、未確定に戻してもその日程で固定したまま計算する
         （gui/plan_confirmation.PlanState.facts）。"""
         self._conn.execute("DELETE FROM confirmed_schedule")
@@ -2233,17 +2315,16 @@ class ProjectDatabase:
         if row is None:
             raise ProjectDatabaseError(tr("破棄して戻す先（最後に確定した時点の状態）がありません"))
         snapshot = row["snapshot"]
-        kept = None if restore_statuses else self._statuses_and_facts(self._conn)
+        kept = None if restore_statuses else self._progress_rows(self._conn)
         kept_links = self._capture_undo_excluded(self._DISCARD_EXCLUDED_TABLES)
         before = self._conn.serialize()
         self._conn.deserialize(zlib.decompress(snapshot))
         self._conn.execute("PRAGMA foreign_keys = ON")
         try:
-            _upgrade_snapshot_schema(self._conn)
             self._restore_undo_excluded(kept_links)
             self._restore_kept_changes_after_discard(snapshot)
             if kept is not None:
-                self._reapply_statuses_and_facts(*kept)
+                self._reapply_progress(kept)
         except BaseException:
             # 途中で失敗したら、破棄する前の状態へ丸ごと戻す。deserialize() は
             # トランザクションの巻き戻しでは戻らないため、そのままだと半端な状態が残る。
@@ -2264,23 +2345,15 @@ class ProjectDatabase:
         )
 
     @staticmethod
-    def _statuses_and_facts(conn):
-        """({(job_id, workflow_task_id): 状態}（進行中・完了のもの）, {同: 実績の行})。"""
-        statuses = {
-            (r["job_id"], r["workflow_task_id"]): r["status"]
-            for r in conn.execute(
-                "SELECT job_id, workflow_task_id, status FROM job_task_overrides "
-                "WHERE status IN ('in_progress', 'done')"
-            ).fetchall()
-        }
-        facts = {
+    def _progress_rows(conn):
+        """{(job_id, workflow_task_id): 進み具合の行（状態と実績）}。"""
+        return {
             (r["job_id"], r["workflow_task_id"]): dict(r)
-            for r in conn.execute("SELECT * FROM task_facts").fetchall()
+            for r in conn.execute("SELECT * FROM task_progress").fetchall()
         }
-        return statuses, facts
 
-    def _reapply_statuses_and_facts(self, statuses, facts):
-        """discard_draft() で、破棄する前の状態と実績を戻したDBへ入れ直す（破棄で
+    def _reapply_progress(self, progress):
+        """discard_draft() で、破棄する前の進み具合（状態と実績）を、戻したDBへ入れ直す（破棄で
         消えたジョブ・タスクの分は捨てる）。"""
         tasks = {
             (r["job_id"], r["workflow_task_id"])
@@ -2290,34 +2363,14 @@ class ProjectDatabase:
             ).fetchall()
         }
         teams = {r["id"] for r in self._conn.execute("SELECT id FROM teams").fetchall()}
-        self._conn.execute("UPDATE job_task_overrides SET status = NULL WHERE status IS NOT NULL")
-        for key, status in statuses.items():
+        self._conn.execute("DELETE FROM task_progress")
+        for key, row in progress.items():
             if key not in tasks:
                 continue
-            updated = self._conn.execute(
-                "UPDATE job_task_overrides SET status = ? WHERE job_id = ? AND workflow_task_id = ?",
-                (status, *key),
-            ).rowcount
-            if not updated:
-                self._conn.execute(
-                    "INSERT INTO job_task_overrides(job_id, workflow_task_id, is_active, status) "
-                    "VALUES (?, ?, 1, ?)",
-                    (*key, status),
-                )
-        # 状態を消しただけで既定値に戻った上書き行は持たない（差分のみ保持）
-        self._conn.execute(
-            "DELETE FROM job_task_overrides WHERE is_active = 1 AND override_days IS NULL "
-            "AND milestone_id IS NULL AND team_id IS NULL AND start_pin_date IS NULL "
-            "AND COALESCE(tags, '') = '' AND status IS NULL"
-        )
-        self._conn.execute("DELETE FROM task_facts")
-        for key, fact in facts.items():
-            if key not in tasks or key not in statuses:
-                continue
-            fact = dict(fact)
-            if fact["team_id"] not in teams:
-                fact["team_id"] = None
-            _insert_row(self._conn, "task_facts", fact)
+            row = dict(row)
+            if row["team_id"] not in teams:
+                row["team_id"] = None
+            _insert_row(self._conn, "task_progress", row)
 
     def status_changes_since_base(self):
         """最後に確定した時点から、状態・実績が変わったタスクの数（破棄の確認画面で
@@ -2327,15 +2380,11 @@ class ProjectDatabase:
             return 0
         base = _open_snapshot(row["snapshot"])
         try:
-            was_statuses, was_facts = self._statuses_and_facts(base)
+            was = self._progress_rows(base)
         finally:
             base.close()
-        now_statuses, now_facts = self._statuses_and_facts(self._conn)
-        keys = set(was_statuses) | set(now_statuses) | set(was_facts) | set(now_facts)
-        return sum(
-            1 for k in keys
-            if was_statuses.get(k) != now_statuses.get(k) or was_facts.get(k) != now_facts.get(k)
-        )
+        now = self._progress_rows(self._conn)
+        return sum(1 for k in set(was) | set(now) if was.get(k) != now.get(k))
 
     def _set_override_milestone(self, job_id, workflow_task_id, milestone_id):
         """上書き行のマイルストーンだけを差し替える（他の列には触れない）。
@@ -2585,16 +2634,17 @@ class ProjectDatabase:
     # -- job_external_dependencies ----------------------------------------------
 
     def list_external_dependencies(self, job_id=None):
-        """job_id を指定すると、そのジョブが依存する側の行だけに絞り込む
-        （タブ3の「個別のタスク依存」セクション用）。省略時は全件。"""
+        """ジョブをまたぐタスク依存（ビュー job_task_dependencies）。テンプレートから決まる
+        対応は id が None で、link_id・template_id を持つ。手動で足した対応は id を持つ。
+        job_id を指定すると、そのジョブが依存する側の行だけに絞り込む。"""
         sql = (
             "SELECT d.id, "
             "d.job_id, j.name AS job_name, "
             "d.workflow_task_id, wt.name AS task_name, "
             "d.depends_on_job_id, dj.name AS depends_on_job_name, "
             "d.depends_on_workflow_task_id, dwt.name AS depends_on_task_name, "
-            "d.source_link_id, d.is_active "
-            "FROM job_external_dependencies d "
+            "d.link_id, d.template_id, d.is_active "
+            "FROM job_task_dependencies d "
             "JOIN jobs j ON j.id = d.job_id "
             "JOIN workflow_tasks wt ON wt.id = d.workflow_task_id "
             "JOIN jobs dj ON dj.id = d.depends_on_job_id "
@@ -2604,58 +2654,78 @@ class ProjectDatabase:
         if job_id is not None:
             sql += " WHERE d.job_id = ?"
             params = (job_id,)
+        sql += " ORDER BY d.template_id IS NULL, wt.name, dwt.name"
         rows = self._conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
+
+    def _check_external_dependency(self, job_id, workflow_task_id, depends_on_job_id,
+                                   depends_on_workflow_task_id, exclude_id=None):
+        if (job_id, workflow_task_id) == (depends_on_job_id, depends_on_workflow_task_id):
+            raise ProjectDatabaseError(tr("同じタスクへの自己依存は設定できません"))
+        exists = self._conn.execute(
+            "SELECT 1 FROM job_task_dependencies WHERE job_id = ? AND workflow_task_id = ? "
+            "AND depends_on_job_id = ? AND depends_on_workflow_task_id = ? AND (? IS NULL OR id IS NOT ?)",
+            (job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id, exclude_id, exclude_id),
+        ).fetchone()
+        if exists is not None:
+            raise ProjectDatabaseError(tr("この依存関係は既に登録されています"))
 
     @undoable("個別のタスク依存を追加")
     def add_external_dependency(self, job_id, workflow_task_id, depends_on_job_id,
                                  depends_on_workflow_task_id):
-        if (job_id, workflow_task_id) == (depends_on_job_id, depends_on_workflow_task_id):
-            raise ProjectDatabaseError(tr("同じタスクへの自己依存は設定できません"))
-        try:
-            cur = self._conn.execute(
-                "INSERT INTO job_external_dependencies(job_id, workflow_task_id, "
-                "depends_on_job_id, depends_on_workflow_task_id) VALUES (?, ?, ?, ?)",
-                (job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id),
-            )
-        except sqlite3.IntegrityError as e:
-            raise ProjectDatabaseError(tr("この依存関係は既に登録されています")) from e
+        """手動の対応を足す（テンプレートから決まる対応と同じものは足せない）。"""
+        self._check_external_dependency(job_id, workflow_task_id, depends_on_job_id,
+                                        depends_on_workflow_task_id)
+        cur = self._conn.execute(
+            "INSERT INTO job_external_dependencies(job_id, workflow_task_id, "
+            "depends_on_job_id, depends_on_workflow_task_id) VALUES (?, ?, ?, ?)",
+            (job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id),
+        )
         self._commit()
         return cur.lastrowid
 
     @undoable("個別のタスク依存を変更")
     def update_external_dependency(self, dependency_id, workflow_task_id, depends_on_job_id,
                                     depends_on_workflow_task_id):
-        """手動追加した個別のタスク依存の内容を選び直す（自動生成分＝
-        source_link_idがNULLでない行は呼び出し側で編集不可にガードする想定）。"""
+        """手動で足した対応の内容を選び直す。"""
         row = self._conn.execute(
             "SELECT job_id FROM job_external_dependencies WHERE id = ?", (dependency_id,)
         ).fetchone()
         if row is None:
             raise ProjectDatabaseError(tr("この依存関係は存在しません"))
-        job_id = row["job_id"]
-        if (job_id, workflow_task_id) == (depends_on_job_id, depends_on_workflow_task_id):
-            raise ProjectDatabaseError(tr("同じタスクへの自己依存は設定できません"))
-        try:
-            self._conn.execute(
-                "UPDATE job_external_dependencies SET workflow_task_id = ?, "
-                "depends_on_job_id = ?, depends_on_workflow_task_id = ? WHERE id = ?",
-                (workflow_task_id, depends_on_job_id, depends_on_workflow_task_id, dependency_id),
-            )
-        except sqlite3.IntegrityError as e:
-            raise ProjectDatabaseError(tr("この依存関係は既に登録されています")) from e
+        self._check_external_dependency(row["job_id"], workflow_task_id, depends_on_job_id,
+                                        depends_on_workflow_task_id, exclude_id=dependency_id)
+        self._conn.execute(
+            "UPDATE job_external_dependencies SET workflow_task_id = ?, "
+            "depends_on_job_id = ?, depends_on_workflow_task_id = ? WHERE id = ?",
+            (workflow_task_id, depends_on_job_id, depends_on_workflow_task_id, dependency_id),
+        )
         self._commit()
 
     @undoable(lambda self, dependency_id, is_active: tr("個別のタスク依存を有効化") if is_active else tr("個別のタスク依存を無効化"))
     def set_external_dependency_active(self, dependency_id, is_active):
-        """個別のタスク依存（自動生成分・手動追加分いずれも）を、削除せずに
-        有効/無効だけ切り替える。無効化した依存はスケジューリング時に無視される
-        （gui/gantt_generator.py参照）が、行自体はDBに残るため、自動生成分でも
-        後から元に戻せる。"""
+        """手動で足した対応を、削除せずに有効/無効だけ切り替える（無効にした依存は
+        スケジューリングで無視される）。"""
         self._conn.execute(
             "UPDATE job_external_dependencies SET is_active = ? WHERE id = ?",
             (int(is_active), dependency_id),
         )
+        self._commit()
+
+    @undoable(lambda self, link_id, template_id, is_active: tr("個別のタスク依存を有効化") if is_active else tr("個別のタスク依存を無効化"))
+    def set_template_dependency_active(self, link_id, template_id, is_active):
+        """テンプレートから決まる対応を、このリンク（ジョブの組）でだけ有効/無効にする
+        （無効にした対応を job_dependency_exclusions に持つ）。"""
+        if is_active:
+            self._conn.execute(
+                "DELETE FROM job_dependency_exclusions WHERE link_id = ? AND template_id = ?",
+                (link_id, template_id),
+            )
+        else:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO job_dependency_exclusions(link_id, template_id) VALUES (?, ?)",
+                (link_id, template_id),
+            )
         self._commit()
 
     @undoable("個別のタスク依存を削除")
@@ -2665,8 +2735,8 @@ class ProjectDatabase:
         )
         self._commit()
 
-    # -- job_dependency_links（ジョブ単位の依存リンク。追加時に依存テンプレートを -----
-    # -- 参照してタスク単位の job_external_dependencies を自動展開する） -----------
+    # -- job_dependency_links（ジョブ単位の依存リンク。タスク同士の対応は、依存テンプレート -----
+    # -- からビュー job_task_dependencies が組み立てる。保存はしない） -------------------------
 
     def list_job_dependency_links(self, job_id):
         rows = self._conn.execute(
@@ -2686,99 +2756,6 @@ class ProjectDatabase:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def _upsert_dependency_pair(self, job_id, workflow_task_id, depends_on_job_id,
-                                 depends_on_workflow_task_id, source_link_id):
-        """依存テンプレートから展開されるタスク対応を追加する。同じ組み合わせ
-        （job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id
-        ——job_external_dependenciesのUNIQUEキーそのもの）の行が既に存在する
-        場合は重複させず、source_link_idが未設定（＝手動追加分）であれば
-        テンプレート由来として更新する（手動→自動への昇格）。どのタスク同士を
-        対応させるかという内容自体は複合キーなので、この昇格で変わらない。"""
-        existing = self._conn.execute(
-            "SELECT id, source_link_id FROM job_external_dependencies WHERE "
-            "job_id = ? AND workflow_task_id = ? AND depends_on_job_id = ? "
-            "AND depends_on_workflow_task_id = ?",
-            (job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id),
-        ).fetchone()
-        if existing is None:
-            self._conn.execute(
-                "INSERT INTO job_external_dependencies (job_id, workflow_task_id, "
-                "depends_on_job_id, depends_on_workflow_task_id, source_link_id) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id, source_link_id),
-            )
-        elif existing["source_link_id"] is None:
-            self._conn.execute(
-                "UPDATE job_external_dependencies SET source_link_id = ? WHERE id = ?",
-                (source_link_id, existing["id"]),
-            )
-
-    @undoable("依存テンプレートの同期")
-    def sync_dependency_templates(self):
-        """既存の「依存先ジョブ」リンクすべてに対し、現在の依存テンプレートの
-        内容を改めて適用し直す（テンプレート由来のタスク対応を最新状態へ
-        揃える）。
-
-        テンプレートの新規追加時（add_dependency_template）・依存先ジョブの
-        新規追加時（add_job_dependency_link）は、追加されたその場でタスク
-        対応を展開しているが、それ以外の変更経路——テンプレートの編集
-        （update_dependency_template）・削除（delete_dependency_template）・
-        ジョブのワークフロー再割当て（update_job）——は、どのリンクに影響する
-        かをその場で正確に絞り込むより、影響しうる全リンクをこの関数で
-        一括して現在のテンプレート状態に合わせ直す方が単純で漏れがない。
-        そのため、これらの変更経路すべてからこの関数を呼び出す。
-
-        テンプレートに合致する対応は追加/自動生成扱いへ昇格（既存の
-        _upsert_dependency_pairと同じ「重複させない・手動を尊重」ルール）し、
-        このリンクから自動生成された対応（source_link_id一致）のうち、
-        現在どのテンプレートにも合致しなくなったもの（テンプレートの編集・
-        削除で古くなったもの）は削除する。手動追加分（source_link_idが
-        NULL）には一切触れない。
-
-        実際に何も変わらなかった場合はcommitしない（revisionを進めない）。
-        この関数は各タブのrefresh_choices()（gui/tab_jobs.py）からタブを
-        切り替えるたびに呼ばれる「保険」の同期であり、ほとんどの呼び出しは
-        何も変えずに終わる。無条件にcommitするとrevisionが毎回進み、
-        gui/tab_gantt.pyがrevisionの一致でスケジューリングの再実行を省く
-        判定をしているため、タブを切り替えるだけで毎回フルの再スケジュー
-        リングが走ってしまう（実際には何も変わっていないのに、である）。"""
-        changes_before = self._conn.total_changes
-        links = self._conn.execute(
-            "SELECT l.id AS link_id, l.job_id, l.depends_on_job_id, "
-            "j.workflow_id AS job_workflow_id, dj.workflow_id AS depends_on_workflow_id "
-            "FROM job_dependency_links l "
-            "JOIN jobs j ON j.id = l.job_id "
-            "JOIN jobs dj ON dj.id = l.depends_on_job_id"
-        ).fetchall()
-        for link in links:
-            templates = self._conn.execute(
-                "SELECT workflow_task_id, depends_on_workflow_task_id "
-                "FROM workflow_dependency_templates "
-                "WHERE workflow_id = ? AND depends_on_workflow_id = ?",
-                (link["job_workflow_id"], link["depends_on_workflow_id"]),
-            ).fetchall()
-            expected = {
-                (t["workflow_task_id"], t["depends_on_workflow_task_id"]) for t in templates
-            }
-            for workflow_task_id, depends_on_workflow_task_id in expected:
-                self._upsert_dependency_pair(
-                    link["job_id"], workflow_task_id, link["depends_on_job_id"],
-                    depends_on_workflow_task_id, link["link_id"],
-                )
-            auto_rows = self._conn.execute(
-                "SELECT id, workflow_task_id, depends_on_workflow_task_id "
-                "FROM job_external_dependencies WHERE source_link_id = ?",
-                (link["link_id"],),
-            ).fetchall()
-            for row in auto_rows:
-                if (row["workflow_task_id"], row["depends_on_workflow_task_id"]) not in expected:
-                    self._conn.execute(
-                        "DELETE FROM job_external_dependencies WHERE id = ?", (row["id"],)
-                    )
-        if self._conn.total_changes == changes_before:
-            return  # 実際には何も変わらなかった（revisionを進めない）
-        self._commit()
-
     @undoable("依存先ジョブを追加")
     def add_job_dependency_link(self, job_id, depends_on_job_id):
         if job_id == depends_on_job_id:
@@ -2790,30 +2767,21 @@ class ProjectDatabase:
             )
         except sqlite3.IntegrityError as e:
             raise ProjectDatabaseError(tr("このジョブへの依存は既に登録されています")) from e
-        link_id = cur.lastrowid
-        self.sync_dependency_templates()
-        # sync_dependency_templates は自分が何も変えなければコミットしない
-        # （このリンクに当てはまるテンプレートが無い場合）。リンクの追加自体は
-        # ここで確定させる——しないとトランザクションが開いたまま残り、直後の
-        # 保存が固まる（_rollback_uncommitted 参照）うえ、revision も進まない。
         self._commit()
-        return link_id
+        return cur.lastrowid
 
     @undoable("依存先ジョブを削除")
     def delete_job_dependency_link(self, link_id):
-        """CASCADEにより、このリンクから自動生成された job_external_dependencies
-        行（source_link_id が一致する行）も同時に削除される。個別のタスク対応は
-        「依存先ジョブ」のリンクに従属する設計（GUI上、依存先ジョブを選んだ後に
-        タスク対応を選ぶ導線しか持たない）のため、同じ (job_id, depends_on_job_id)
-        を指す手動追加行（source_link_id が NULL）も合わせて削除する。"""
+        """テンプレートから決まる対応はリンクと一緒に消える（無効にした記録は CASCADE で
+        消える）。手動で足した対応も「依存先ジョブ」のリンクに従属する（画面では依存先
+        ジョブを選んだ後にしか足せない）ので、同じ (job_id, depends_on_job_id) の分を消す。"""
         row = self._conn.execute(
             "SELECT job_id, depends_on_job_id FROM job_dependency_links WHERE id = ?",
             (link_id,),
         ).fetchone()
         if row is not None:
             self._conn.execute(
-                "DELETE FROM job_external_dependencies WHERE job_id = ? "
-                "AND depends_on_job_id = ? AND source_link_id IS NULL",
+                "DELETE FROM job_external_dependencies WHERE job_id = ? AND depends_on_job_id = ?",
                 (row["job_id"], row["depends_on_job_id"]),
             )
         self._conn.execute("DELETE FROM job_dependency_links WHERE id = ?", (link_id,))
@@ -2882,14 +2850,9 @@ class ProjectDatabase:
             )
         except sqlite3.IntegrityError as e:
             raise ProjectDatabaseError(tr("このテンプレートは既に登録されています")) from e
-        template_id = cur.lastrowid
-        # 既にこのワークフローペアで「依存先ジョブ」のリンクが張られている
-        # ジョブがあれば、新しいテンプレートのタスク対応をそのリンクにも展開
-        # する（依存先ジョブを先に追加し、後からテンプレートを設定した場合の
-        # 救済）。
-        self.sync_dependency_templates()
-        self._commit()  # 展開先が無くてもテンプレートの追加自体は確定させる（add_job_dependency_link 参照）
-        return template_id
+        # このワークフローの組のリンクには、ビュー job_task_dependencies が新しい対応を出す
+        self._commit()
+        return cur.lastrowid
 
     @undoable("依存テンプレートを変更")
     def update_dependency_template(self, template_id, workflow_task_id,
@@ -2917,36 +2880,20 @@ class ProjectDatabase:
             )
         except sqlite3.IntegrityError as e:
             raise ProjectDatabaseError(tr("このテンプレートは既に登録されています")) from e
-        # 変更前のタスク対応で自動生成されていた行は、もう現在のテンプレートに
-        # 合致しなくなるため sync_dependency_templates が削除し、変更後の
-        # タスク対応が新たに展開される。
-        self.sync_dependency_templates()
-        self._commit()  # 展開先が無くても変更自体は確定させる（add_job_dependency_link 参照）
+        # 対応が変わったので、前の対応を無効にした記録は捨てる（変更後の対応は有効から始める）
+        self._conn.execute("DELETE FROM job_dependency_exclusions WHERE template_id = ?", (template_id,))
+        self._commit()
 
     @undoable("依存テンプレートを削除")
     def delete_dependency_template(self, template_id):
         self._conn.execute(
             "DELETE FROM workflow_dependency_templates WHERE id = ?", (template_id,)
         )
-        # このテンプレートから自動生成されていたタスク対応は、もうどの
-        # テンプレートにも合致しなくなるため sync_dependency_templates が削除する。
-        self.sync_dependency_templates()
-        self._commit()  # 展開先が無くても削除自体は確定させる（add_job_dependency_link 参照）
+        # このテンプレートから決まっていた対応は消え、無効にした記録は CASCADE で消える
+        self._commit()
 
 
 # -- 破棄用のスナップショット（draft_base）の読み書き --------------------------------
-
-
-def _upgrade_snapshot_schema(conn):
-    """読み込んだスナップショット（conn）が古いスキーマなら今の形に移す。
-
-    draft_base には確定した時点のDB全体が入っているので、古いバージョンで確定した
-    ファイルでは、その時点のスキーマのまま残っている。そのまま戻すと、今のスキーマに
-    ある表（例: task_facts）が無くなってしまう。"""
-    conn.row_factory = sqlite3.Row
-    row = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
-    if row is None or row["value"] != SCHEMA_VERSION:
-        _migrate_schema(conn)
 
 
 def _snapshot_signatures(conn):
@@ -2964,7 +2911,6 @@ def _open_snapshot(blob):
     base = sqlite3.connect(":memory:")
     base.row_factory = sqlite3.Row
     base.deserialize(zlib.decompress(blob))
-    _upgrade_snapshot_schema(base)
     return base
 
 
@@ -3115,6 +3061,60 @@ class _DraftBaseMerger:
         return (row["override_days"] or row["default_days"],
                 row["override_team_id"] or row["default_team_id"])
 
+    def _merge_job_dependencies(self, key):
+        """このタスクのジョブ間の依存（ビュー job_task_dependencies）を、スナップショットでも
+        今と同じにする。テンプレートから決まる対応は、リンク・テンプレートが同じジョブ・
+        ワークフローの他のタスクにも効くので、それらは写さずに、このタスクの分だけを
+        「無効にした記録」（リンクとテンプレートの組＝このタスクの1つの対応）と手動の
+        対応で合わせる。"""
+        job_id, task_id = key
+        sql = ("SELECT depends_on_job_id, depends_on_workflow_task_id, link_id, template_id, is_active "
+               "FROM job_task_dependencies WHERE job_id = ? AND workflow_task_id = ?")
+        want = {(d["depends_on_job_id"], d["depends_on_workflow_task_id"]): d["is_active"]
+                for d in self._current(sql, key)}
+        self.base.execute("DELETE FROM job_external_dependencies WHERE job_id = ? AND workflow_task_id = ?", key)
+        self.base.execute(
+            "DELETE FROM job_dependency_exclusions WHERE "
+            "link_id IN (SELECT id FROM job_dependency_links WHERE job_id = ?) AND "
+            "template_id IN (SELECT id FROM workflow_dependency_templates WHERE workflow_task_id = ?)",
+            key,
+        )
+        # 確定した後に足したリンク: 写す。他のタスクに効く対応は無効にしておく（確定していない）
+        for dep_job in {d for d, _t in want}:
+            if not self._base_has("jobs", dep_job) or self.base.execute(
+                "SELECT 1 FROM job_dependency_links WHERE job_id = ? AND depends_on_job_id = ?",
+                (job_id, dep_job),
+            ).fetchone() is not None:
+                continue
+            cur = self.base.execute(
+                "INSERT INTO job_dependency_links(job_id, depends_on_job_id) VALUES (?, ?)", (job_id, dep_job)
+            )
+            for d in self.base.execute(
+                "SELECT template_id FROM job_task_dependencies WHERE link_id = ? AND workflow_task_id <> ?",
+                (cur.lastrowid, task_id),
+            ).fetchall():
+                self.base.execute(
+                    "INSERT INTO job_dependency_exclusions(link_id, template_id) VALUES (?, ?)",
+                    (cur.lastrowid, d["template_id"]),
+                )
+        covered = set()
+        for d in self.base.execute(sql + " AND template_id IS NOT NULL", key).fetchall():
+            pair = (d["depends_on_job_id"], d["depends_on_workflow_task_id"])
+            covered.add(pair)
+            if not want.get(pair):
+                self.base.execute(
+                    "INSERT INTO job_dependency_exclusions(link_id, template_id) VALUES (?, ?)",
+                    (d["link_id"], d["template_id"]),
+                )
+        for (dep_job, dep_task), is_active in want.items():
+            if (dep_job, dep_task) in covered or not (
+                    self._base_has("jobs", dep_job) and self._base_has("workflow_tasks", dep_task)):
+                continue
+            _insert_row(self.base, "job_external_dependencies", {
+                "job_id": job_id, "workflow_task_id": task_id, "depends_on_job_id": dep_job,
+                "depends_on_workflow_task_id": dep_task, "is_active": is_active,
+            })
+
     def merge_task(self, key):
         job_id, task_id = key
         if not self.ensure_job(job_id):
@@ -3160,24 +3160,7 @@ class _DraftBaseMerger:
             self.base.execute(f"DELETE FROM job_task_overrides WHERE {where}", key)
 
         # ジョブ間の依存（このタスクが後続の側）
-        self.base.execute(f"DELETE FROM job_external_dependencies WHERE {where}", key)
-        for e in self._current(f"SELECT * FROM job_external_dependencies WHERE {where}", key):
-            if not (self._base_has("jobs", e["depends_on_job_id"])
-                    and self._base_has("workflow_tasks", e["depends_on_workflow_task_id"])):
-                continue
-            values = _row_values(e, drop=("id",))
-            link = e["source_link_id"]
-            if link is not None and not self._base_has("job_dependency_links", link):
-                row = self.conn.execute("SELECT * FROM job_dependency_links WHERE id = ?", (link,)).fetchone()
-                if row is not None and self._base_has("jobs", row["depends_on_job_id"]):
-                    self.base.execute(
-                        "DELETE FROM job_dependency_links WHERE job_id = ? AND depends_on_job_id = ?",
-                        (row["job_id"], row["depends_on_job_id"]),
-                    )
-                    _insert_row(self.base, "job_dependency_links", _row_values(row))
-                else:
-                    values["source_link_id"] = None
-            _insert_row(self.base, "job_external_dependencies", values)
+        self._merge_job_dependencies(key)
 
         # ジョブの優先度・ワークフロー内の依存（ジョブ単位・ワークフロー単位の入力）
         priority = self.conn.execute("SELECT priority FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -3218,8 +3201,8 @@ class _DraftBaseMerger:
                 )
                 _insert_row(self.base, "task_dependencies", _row_values(d, drop=("id",)))
 
-        # 実績
-        self.base.execute(f"DELETE FROM task_facts WHERE {where}", key)
-        for f in self._current(f"SELECT * FROM task_facts WHERE {where}", key):
+        # 進み具合（状態と実績）
+        self.base.execute(f"DELETE FROM task_progress WHERE {where}", key)
+        for f in self._current(f"SELECT * FROM task_progress WHERE {where}", key):
             self.ensure_team(f["team_id"])
-            _insert_row(self.base, "task_facts", _row_values(f))
+            _insert_row(self.base, "task_progress", _row_values(f))
