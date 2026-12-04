@@ -252,7 +252,7 @@ def test_duplicate_job_copies_task_overrides_and_outgoing_dependencies(tmp_path)
     db.upsert_job_task_override(job_id, task_a, is_active=False, override_days=3,
                                  tags=" 緊急タスク ,確認")
 
-    db.add_job_dependency_link(job_id, other_job)  # テンプレート由来のタスク対応が自動生成される
+    db.add_job_dependency_link(job_id, other_job)  # テンプレートからタスク対応が決まる
     db.add_external_dependency(job_id, task_b, other_job, task_y)  # 手動追加分
     db.add_job_dependency_link(third_job, job_id)  # J3がJ1に依存する側（複製で引き継がれてはいけない）
 
@@ -284,8 +284,8 @@ def test_duplicate_job_copies_task_overrides_and_outgoing_dependencies(tmp_path)
         for d in db.list_external_dependencies(job_id=new_job_id)
     }
     assert set(new_ext_deps) == {(task_a, task_x), (task_b, task_y)}
-    assert new_ext_deps[(task_a, task_x)]["source_link_id"] == new_link_id  # 付け替え済み
-    assert new_ext_deps[(task_b, task_y)]["source_link_id"] is None  # 手動追加分はNoneのまま
+    assert new_ext_deps[(task_a, task_x)]["link_id"] == new_link_id  # テンプレートから（複製先のリンク）
+    assert new_ext_deps[(task_b, task_y)]["template_id"] is None  # 手動追加分
 
     # このジョブに依存している側（J3→J1）は複製先には引き継がれない。
     assert [l["depends_on_job_id"] for l in db.list_job_dependency_links(third_job)] == [job_id]
@@ -340,9 +340,9 @@ def test_team_lines_can_be_null_meaning_unspecified(tmp_path):
     db.close()
 
 
-def test_nested_calls_collapse_into_one_undo_entry(tmp_path):
-    """add_job_dependency_link は内部で sync_dependency_templates を呼ぶが、
-    Undoスタックには1エントリだけ積まれ、Undo1回で両方まとめて元に戻ること。"""
+def test_link_and_its_template_pairs_undo_together(tmp_path):
+    """依存先ジョブを足すと、テンプレートから決まるタスク対応も一緒に現れ（保存はしない）、
+    Undoスタックには1エントリだけ積まれ、Undo1回で両方まとめて消えること。"""
     db = ProjectDatabase.create_new(str(tmp_path / "p.pschedule"))
     manager, _ = _attach_dummy_undo_manager(db)
 
@@ -357,12 +357,12 @@ def test_nested_calls_collapse_into_one_undo_entry(tmp_path):
 
     stack_size_before = len(manager._undo_stack)
     db.add_job_dependency_link(j1, j2)
-    assert len(db.list_external_dependencies(job_id=j1)) == 1  # 自動展開済み
+    assert len(db.list_external_dependencies(job_id=j1)) == 1  # テンプレートから決まる
     assert len(manager._undo_stack) == stack_size_before + 1  # 1エントリだけ
 
     manager.undo()
     assert db.list_job_dependency_links(j1) == []
-    assert db.list_external_dependencies(job_id=j1) == []  # 自動展開分も一緒に戻る
+    assert db.list_external_dependencies(job_id=j1) == []  # タスク対応も一緒に消える
     db.close()
 
 
@@ -466,11 +466,8 @@ def test_undo_restores_before_state_and_redo_restores_after_state(tmp_path):
 
 def test_redo_survives_db_writes_during_undo_application(tmp_path):
     """回帰テスト: Undo/Redoの適用中にGUI側の再読込がDBへ書き込んでも、
-    それが新しい操作として記録されずRedoが可能なままであること。
-
-    現に gui/tab_jobs.py の refresh_choices() は sync_dependency_templates()
-    （@undoable）を呼ぶため、抑止が無いとUndo直後にRedoできなくなる。
-    今後追加するタブが同様の実装をしても壊れないことを担保する。"""
+    それが新しい操作として記録されずRedoが可能なままであること（抑止が無いと
+    Undo直後にRedoできなくなる）。"""
     db = ProjectDatabase.create_new(str(tmp_path / "p.pschedule"))
     writes = {"enabled": False}
 

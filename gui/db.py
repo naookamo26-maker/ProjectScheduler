@@ -236,7 +236,7 @@ def undoable(label):
     （呼び出し内容に応じたラベルにしたい場合、例:「マイルストーン「本番リリース」を追加」）。
 
     実体は self.undo_group(label) にメソッド本体を丸ごと委譲するだけ。ネストした
-    呼び出し（例: add_job_dependency_link 内から sync_dependency_templates を呼ぶ）は
+    呼び出し（例: undoable なメソッドの中から別の undoable なメソッドを呼ぶ）は
     undo_group 側のガードにより自動的に1つのUndo単位へまとめられる。
 
     新しく変更系メソッドを追加する際は必ずこのデコレータを付けること。付け忘れは
@@ -474,9 +474,7 @@ class ProjectDatabase:
 
         Undo/Redoの適用中（gui/undo_manager.py）に使う。適用処理は、スナップ
         ショットの復元に続けてGUI側の再読込（各タブの refresh_choices()）まで
-        行うが、この再読込がDBに書き込むことがある——現に
-        gui/tab_jobs.py の refresh_choices() は sync_dependency_templates() を
-        呼ぶ。抑止しないと、その書き込みが「ユーザーの新しい操作」として
+        行うが、この再読込がDBに書き込むと、抑止しない限り、その書き込みが「ユーザーの新しい操作」として
         Undoスタックに積まれ、同時にRedoスタックが破棄されてしまう
         （＝Undoした直後にRedoできなくなる）。
 
@@ -1558,25 +1556,27 @@ class ProjectDatabase:
         if workflow_changed:
             self._move_local_tasks_to_workflow(job_id, workflow_id)
         if workflow_changed:
-            # 手動で追加した個別のタスク依存のうち、旧ワークフローのタスクを指す
+            # 手動で足した個別のタスク依存のうち、旧ワークフローのタスクを指す
             # もの（このジョブ側・このジョブに依存する他ジョブ側の両方）は、もう
             # このジョブに存在しないタスクを指すため意味を失う。スケジューラは
             # 存在しない依存先を黙って無視するので、残すと「画面には出ているのに
-            # 効いていない依存」になる。テンプレート由来の分（source_link_id あり）は
-            # 下の sync_dependency_templates が新しい組み合わせに合わせ直す。
+            # 効いていない依存」になる。テンプレートから決まる対応は、ビュー
+            # job_task_dependencies が新しいワークフローの組で決め直す。前の組の
+            # 対応を無効にした記録は、もう当てはまらないので捨てる。
             self._conn.execute(
-                "DELETE FROM job_external_dependencies WHERE source_link_id IS NULL AND ("
+                "DELETE FROM job_external_dependencies WHERE "
                 " (job_id = ? AND workflow_task_id NOT IN"
                 "   (SELECT id FROM workflow_tasks WHERE workflow_id = ?))"
                 " OR (depends_on_job_id = ? AND depends_on_workflow_task_id NOT IN"
-                "   (SELECT id FROM workflow_tasks WHERE workflow_id = ?)))",
+                "   (SELECT id FROM workflow_tasks WHERE workflow_id = ?))",
                 (job_id, workflow_id, job_id, workflow_id),
             )
+            self._conn.execute(
+                "DELETE FROM job_dependency_exclusions WHERE link_id IN "
+                "(SELECT id FROM job_dependency_links WHERE job_id = ? OR depends_on_job_id = ?)",
+                (job_id, job_id),
+            )
         self._commit()
-        if workflow_changed:
-            # ワークフローの組み合わせが変わると、依存先ジョブのタスク対応が
-            # 参照すべきテンプレートも変わるため、最新の状態へ同期し直す。
-            self.sync_dependency_templates()
 
     def _move_local_tasks_to_workflow(self, job_id, workflow_id):
         """ジョブのワークフローを差し替えたとき、固有タスクを新しいワークフローへ移す。
@@ -1692,11 +1692,8 @@ class ProjectDatabase:
                  o["milestone_id"], o["team_id"], o["start_pin_date"], o["tags"]),
             )
 
-        # 依存先ジョブ（このジョブ→他ジョブ）は、リンクIDを付け替えつつ複製する。
-        # workflow_task_id / depends_on_workflow_task_id は同じワークフロー・
-        # 同じ依存先ジョブを指したまま変わらないため、付け替えが要るのは
-        # source_link_id（複製前のリンクIDのまま残すと複製先ではなく元の
-        # ジョブのリンクを指してしまう）だけ。
+        # 依存先ジョブ（このジョブ→他ジョブ）は、リンクIDを付け替えつつ複製する
+        # （テンプレートから決まる対応を無効にした記録が、リンクを指しているため）。
         link_id_map = {}
         for link in self._conn.execute(
             "SELECT id, depends_on_job_id FROM job_dependency_links WHERE job_id = ?",
@@ -1707,22 +1704,26 @@ class ProjectDatabase:
                 (new_job_id, link["depends_on_job_id"]),
             )
             link_id_map[link["id"]] = cur.lastrowid
+        for x in self._conn.execute(
+            "SELECT link_id, template_id FROM job_dependency_exclusions WHERE link_id IN "
+            "(SELECT id FROM job_dependency_links WHERE job_id = ?)", (job_id,),
+        ).fetchall():
+            self._conn.execute(
+                "INSERT INTO job_dependency_exclusions(link_id, template_id) VALUES (?, ?)",
+                (link_id_map[x["link_id"]], x["template_id"]),
+            )
 
         for d in self._conn.execute(
             "SELECT workflow_task_id, depends_on_job_id, depends_on_workflow_task_id, "
-            "source_link_id, is_active FROM job_external_dependencies WHERE job_id = ?",
+            "is_active FROM job_external_dependencies WHERE job_id = ?",
             (job_id,),
         ).fetchall():
-            new_source_link_id = (
-                link_id_map.get(d["source_link_id"]) if d["source_link_id"] is not None else None
-            )
             self._conn.execute(
                 "INSERT INTO job_external_dependencies(job_id, workflow_task_id, "
-                "depends_on_job_id, depends_on_workflow_task_id, source_link_id, is_active) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "depends_on_job_id, depends_on_workflow_task_id, is_active) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (new_job_id, task_map.get(d["workflow_task_id"], d["workflow_task_id"]),
-                 d["depends_on_job_id"], d["depends_on_workflow_task_id"], new_source_link_id,
-                 d["is_active"]),
+                 d["depends_on_job_id"], d["depends_on_workflow_task_id"], d["is_active"]),
             )
 
         self._commit()
@@ -2633,16 +2634,17 @@ class ProjectDatabase:
     # -- job_external_dependencies ----------------------------------------------
 
     def list_external_dependencies(self, job_id=None):
-        """job_id を指定すると、そのジョブが依存する側の行だけに絞り込む
-        （タブ3の「個別のタスク依存」セクション用）。省略時は全件。"""
+        """ジョブをまたぐタスク依存（ビュー job_task_dependencies）。テンプレートから決まる
+        対応は id が None で、link_id・template_id を持つ。手動で足した対応は id を持つ。
+        job_id を指定すると、そのジョブが依存する側の行だけに絞り込む。"""
         sql = (
             "SELECT d.id, "
             "d.job_id, j.name AS job_name, "
             "d.workflow_task_id, wt.name AS task_name, "
             "d.depends_on_job_id, dj.name AS depends_on_job_name, "
             "d.depends_on_workflow_task_id, dwt.name AS depends_on_task_name, "
-            "d.source_link_id, d.is_active "
-            "FROM job_external_dependencies d "
+            "d.link_id, d.template_id, d.is_active "
+            "FROM job_task_dependencies d "
             "JOIN jobs j ON j.id = d.job_id "
             "JOIN workflow_tasks wt ON wt.id = d.workflow_task_id "
             "JOIN jobs dj ON dj.id = d.depends_on_job_id "
@@ -2652,58 +2654,78 @@ class ProjectDatabase:
         if job_id is not None:
             sql += " WHERE d.job_id = ?"
             params = (job_id,)
+        sql += " ORDER BY d.template_id IS NULL, wt.name, dwt.name"
         rows = self._conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]
+
+    def _check_external_dependency(self, job_id, workflow_task_id, depends_on_job_id,
+                                   depends_on_workflow_task_id, exclude_id=None):
+        if (job_id, workflow_task_id) == (depends_on_job_id, depends_on_workflow_task_id):
+            raise ProjectDatabaseError(tr("同じタスクへの自己依存は設定できません"))
+        exists = self._conn.execute(
+            "SELECT 1 FROM job_task_dependencies WHERE job_id = ? AND workflow_task_id = ? "
+            "AND depends_on_job_id = ? AND depends_on_workflow_task_id = ? AND (? IS NULL OR id IS NOT ?)",
+            (job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id, exclude_id, exclude_id),
+        ).fetchone()
+        if exists is not None:
+            raise ProjectDatabaseError(tr("この依存関係は既に登録されています"))
 
     @undoable("個別のタスク依存を追加")
     def add_external_dependency(self, job_id, workflow_task_id, depends_on_job_id,
                                  depends_on_workflow_task_id):
-        if (job_id, workflow_task_id) == (depends_on_job_id, depends_on_workflow_task_id):
-            raise ProjectDatabaseError(tr("同じタスクへの自己依存は設定できません"))
-        try:
-            cur = self._conn.execute(
-                "INSERT INTO job_external_dependencies(job_id, workflow_task_id, "
-                "depends_on_job_id, depends_on_workflow_task_id) VALUES (?, ?, ?, ?)",
-                (job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id),
-            )
-        except sqlite3.IntegrityError as e:
-            raise ProjectDatabaseError(tr("この依存関係は既に登録されています")) from e
+        """手動の対応を足す（テンプレートから決まる対応と同じものは足せない）。"""
+        self._check_external_dependency(job_id, workflow_task_id, depends_on_job_id,
+                                        depends_on_workflow_task_id)
+        cur = self._conn.execute(
+            "INSERT INTO job_external_dependencies(job_id, workflow_task_id, "
+            "depends_on_job_id, depends_on_workflow_task_id) VALUES (?, ?, ?, ?)",
+            (job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id),
+        )
         self._commit()
         return cur.lastrowid
 
     @undoable("個別のタスク依存を変更")
     def update_external_dependency(self, dependency_id, workflow_task_id, depends_on_job_id,
                                     depends_on_workflow_task_id):
-        """手動追加した個別のタスク依存の内容を選び直す（自動生成分＝
-        source_link_idがNULLでない行は呼び出し側で編集不可にガードする想定）。"""
+        """手動で足した対応の内容を選び直す。"""
         row = self._conn.execute(
             "SELECT job_id FROM job_external_dependencies WHERE id = ?", (dependency_id,)
         ).fetchone()
         if row is None:
             raise ProjectDatabaseError(tr("この依存関係は存在しません"))
-        job_id = row["job_id"]
-        if (job_id, workflow_task_id) == (depends_on_job_id, depends_on_workflow_task_id):
-            raise ProjectDatabaseError(tr("同じタスクへの自己依存は設定できません"))
-        try:
-            self._conn.execute(
-                "UPDATE job_external_dependencies SET workflow_task_id = ?, "
-                "depends_on_job_id = ?, depends_on_workflow_task_id = ? WHERE id = ?",
-                (workflow_task_id, depends_on_job_id, depends_on_workflow_task_id, dependency_id),
-            )
-        except sqlite3.IntegrityError as e:
-            raise ProjectDatabaseError(tr("この依存関係は既に登録されています")) from e
+        self._check_external_dependency(row["job_id"], workflow_task_id, depends_on_job_id,
+                                        depends_on_workflow_task_id, exclude_id=dependency_id)
+        self._conn.execute(
+            "UPDATE job_external_dependencies SET workflow_task_id = ?, "
+            "depends_on_job_id = ?, depends_on_workflow_task_id = ? WHERE id = ?",
+            (workflow_task_id, depends_on_job_id, depends_on_workflow_task_id, dependency_id),
+        )
         self._commit()
 
     @undoable(lambda self, dependency_id, is_active: tr("個別のタスク依存を有効化") if is_active else tr("個別のタスク依存を無効化"))
     def set_external_dependency_active(self, dependency_id, is_active):
-        """個別のタスク依存（自動生成分・手動追加分いずれも）を、削除せずに
-        有効/無効だけ切り替える。無効化した依存はスケジューリング時に無視される
-        （gui/gantt_generator.py参照）が、行自体はDBに残るため、自動生成分でも
-        後から元に戻せる。"""
+        """手動で足した対応を、削除せずに有効/無効だけ切り替える（無効にした依存は
+        スケジューリングで無視される）。"""
         self._conn.execute(
             "UPDATE job_external_dependencies SET is_active = ? WHERE id = ?",
             (int(is_active), dependency_id),
         )
+        self._commit()
+
+    @undoable(lambda self, link_id, template_id, is_active: tr("個別のタスク依存を有効化") if is_active else tr("個別のタスク依存を無効化"))
+    def set_template_dependency_active(self, link_id, template_id, is_active):
+        """テンプレートから決まる対応を、このリンク（ジョブの組）でだけ有効/無効にする
+        （無効にした対応を job_dependency_exclusions に持つ）。"""
+        if is_active:
+            self._conn.execute(
+                "DELETE FROM job_dependency_exclusions WHERE link_id = ? AND template_id = ?",
+                (link_id, template_id),
+            )
+        else:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO job_dependency_exclusions(link_id, template_id) VALUES (?, ?)",
+                (link_id, template_id),
+            )
         self._commit()
 
     @undoable("個別のタスク依存を削除")
@@ -2713,8 +2735,8 @@ class ProjectDatabase:
         )
         self._commit()
 
-    # -- job_dependency_links（ジョブ単位の依存リンク。追加時に依存テンプレートを -----
-    # -- 参照してタスク単位の job_external_dependencies を自動展開する） -----------
+    # -- job_dependency_links（ジョブ単位の依存リンク。タスク同士の対応は、依存テンプレート -----
+    # -- からビュー job_task_dependencies が組み立てる。保存はしない） -------------------------
 
     def list_job_dependency_links(self, job_id):
         rows = self._conn.execute(
@@ -2734,99 +2756,6 @@ class ProjectDatabase:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def _upsert_dependency_pair(self, job_id, workflow_task_id, depends_on_job_id,
-                                 depends_on_workflow_task_id, source_link_id):
-        """依存テンプレートから展開されるタスク対応を追加する。同じ組み合わせ
-        （job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id
-        ——job_external_dependenciesのUNIQUEキーそのもの）の行が既に存在する
-        場合は重複させず、source_link_idが未設定（＝手動追加分）であれば
-        テンプレート由来として更新する（手動→自動への昇格）。どのタスク同士を
-        対応させるかという内容自体は複合キーなので、この昇格で変わらない。"""
-        existing = self._conn.execute(
-            "SELECT id, source_link_id FROM job_external_dependencies WHERE "
-            "job_id = ? AND workflow_task_id = ? AND depends_on_job_id = ? "
-            "AND depends_on_workflow_task_id = ?",
-            (job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id),
-        ).fetchone()
-        if existing is None:
-            self._conn.execute(
-                "INSERT INTO job_external_dependencies (job_id, workflow_task_id, "
-                "depends_on_job_id, depends_on_workflow_task_id, source_link_id) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id, source_link_id),
-            )
-        elif existing["source_link_id"] is None:
-            self._conn.execute(
-                "UPDATE job_external_dependencies SET source_link_id = ? WHERE id = ?",
-                (source_link_id, existing["id"]),
-            )
-
-    @undoable("依存テンプレートの同期")
-    def sync_dependency_templates(self):
-        """既存の「依存先ジョブ」リンクすべてに対し、現在の依存テンプレートの
-        内容を改めて適用し直す（テンプレート由来のタスク対応を最新状態へ
-        揃える）。
-
-        テンプレートの新規追加時（add_dependency_template）・依存先ジョブの
-        新規追加時（add_job_dependency_link）は、追加されたその場でタスク
-        対応を展開しているが、それ以外の変更経路——テンプレートの編集
-        （update_dependency_template）・削除（delete_dependency_template）・
-        ジョブのワークフロー再割当て（update_job）——は、どのリンクに影響する
-        かをその場で正確に絞り込むより、影響しうる全リンクをこの関数で
-        一括して現在のテンプレート状態に合わせ直す方が単純で漏れがない。
-        そのため、これらの変更経路すべてからこの関数を呼び出す。
-
-        テンプレートに合致する対応は追加/自動生成扱いへ昇格（既存の
-        _upsert_dependency_pairと同じ「重複させない・手動を尊重」ルール）し、
-        このリンクから自動生成された対応（source_link_id一致）のうち、
-        現在どのテンプレートにも合致しなくなったもの（テンプレートの編集・
-        削除で古くなったもの）は削除する。手動追加分（source_link_idが
-        NULL）には一切触れない。
-
-        実際に何も変わらなかった場合はcommitしない（revisionを進めない）。
-        この関数は各タブのrefresh_choices()（gui/tab_jobs.py）からタブを
-        切り替えるたびに呼ばれる「保険」の同期であり、ほとんどの呼び出しは
-        何も変えずに終わる。無条件にcommitするとrevisionが毎回進み、
-        gui/tab_gantt.pyがrevisionの一致でスケジューリングの再実行を省く
-        判定をしているため、タブを切り替えるだけで毎回フルの再スケジュー
-        リングが走ってしまう（実際には何も変わっていないのに、である）。"""
-        changes_before = self._conn.total_changes
-        links = self._conn.execute(
-            "SELECT l.id AS link_id, l.job_id, l.depends_on_job_id, "
-            "j.workflow_id AS job_workflow_id, dj.workflow_id AS depends_on_workflow_id "
-            "FROM job_dependency_links l "
-            "JOIN jobs j ON j.id = l.job_id "
-            "JOIN jobs dj ON dj.id = l.depends_on_job_id"
-        ).fetchall()
-        for link in links:
-            templates = self._conn.execute(
-                "SELECT workflow_task_id, depends_on_workflow_task_id "
-                "FROM workflow_dependency_templates "
-                "WHERE workflow_id = ? AND depends_on_workflow_id = ?",
-                (link["job_workflow_id"], link["depends_on_workflow_id"]),
-            ).fetchall()
-            expected = {
-                (t["workflow_task_id"], t["depends_on_workflow_task_id"]) for t in templates
-            }
-            for workflow_task_id, depends_on_workflow_task_id in expected:
-                self._upsert_dependency_pair(
-                    link["job_id"], workflow_task_id, link["depends_on_job_id"],
-                    depends_on_workflow_task_id, link["link_id"],
-                )
-            auto_rows = self._conn.execute(
-                "SELECT id, workflow_task_id, depends_on_workflow_task_id "
-                "FROM job_external_dependencies WHERE source_link_id = ?",
-                (link["link_id"],),
-            ).fetchall()
-            for row in auto_rows:
-                if (row["workflow_task_id"], row["depends_on_workflow_task_id"]) not in expected:
-                    self._conn.execute(
-                        "DELETE FROM job_external_dependencies WHERE id = ?", (row["id"],)
-                    )
-        if self._conn.total_changes == changes_before:
-            return  # 実際には何も変わらなかった（revisionを進めない）
-        self._commit()
-
     @undoable("依存先ジョブを追加")
     def add_job_dependency_link(self, job_id, depends_on_job_id):
         if job_id == depends_on_job_id:
@@ -2838,30 +2767,21 @@ class ProjectDatabase:
             )
         except sqlite3.IntegrityError as e:
             raise ProjectDatabaseError(tr("このジョブへの依存は既に登録されています")) from e
-        link_id = cur.lastrowid
-        self.sync_dependency_templates()
-        # sync_dependency_templates は自分が何も変えなければコミットしない
-        # （このリンクに当てはまるテンプレートが無い場合）。リンクの追加自体は
-        # ここで確定させる——しないとトランザクションが開いたまま残り、直後の
-        # 保存が固まる（_rollback_uncommitted 参照）うえ、revision も進まない。
         self._commit()
-        return link_id
+        return cur.lastrowid
 
     @undoable("依存先ジョブを削除")
     def delete_job_dependency_link(self, link_id):
-        """CASCADEにより、このリンクから自動生成された job_external_dependencies
-        行（source_link_id が一致する行）も同時に削除される。個別のタスク対応は
-        「依存先ジョブ」のリンクに従属する設計（GUI上、依存先ジョブを選んだ後に
-        タスク対応を選ぶ導線しか持たない）のため、同じ (job_id, depends_on_job_id)
-        を指す手動追加行（source_link_id が NULL）も合わせて削除する。"""
+        """テンプレートから決まる対応はリンクと一緒に消える（無効にした記録は CASCADE で
+        消える）。手動で足した対応も「依存先ジョブ」のリンクに従属する（画面では依存先
+        ジョブを選んだ後にしか足せない）ので、同じ (job_id, depends_on_job_id) の分を消す。"""
         row = self._conn.execute(
             "SELECT job_id, depends_on_job_id FROM job_dependency_links WHERE id = ?",
             (link_id,),
         ).fetchone()
         if row is not None:
             self._conn.execute(
-                "DELETE FROM job_external_dependencies WHERE job_id = ? "
-                "AND depends_on_job_id = ? AND source_link_id IS NULL",
+                "DELETE FROM job_external_dependencies WHERE job_id = ? AND depends_on_job_id = ?",
                 (row["job_id"], row["depends_on_job_id"]),
             )
         self._conn.execute("DELETE FROM job_dependency_links WHERE id = ?", (link_id,))
@@ -2930,14 +2850,9 @@ class ProjectDatabase:
             )
         except sqlite3.IntegrityError as e:
             raise ProjectDatabaseError(tr("このテンプレートは既に登録されています")) from e
-        template_id = cur.lastrowid
-        # 既にこのワークフローペアで「依存先ジョブ」のリンクが張られている
-        # ジョブがあれば、新しいテンプレートのタスク対応をそのリンクにも展開
-        # する（依存先ジョブを先に追加し、後からテンプレートを設定した場合の
-        # 救済）。
-        self.sync_dependency_templates()
-        self._commit()  # 展開先が無くてもテンプレートの追加自体は確定させる（add_job_dependency_link 参照）
-        return template_id
+        # このワークフローの組のリンクには、ビュー job_task_dependencies が新しい対応を出す
+        self._commit()
+        return cur.lastrowid
 
     @undoable("依存テンプレートを変更")
     def update_dependency_template(self, template_id, workflow_task_id,
@@ -2965,21 +2880,17 @@ class ProjectDatabase:
             )
         except sqlite3.IntegrityError as e:
             raise ProjectDatabaseError(tr("このテンプレートは既に登録されています")) from e
-        # 変更前のタスク対応で自動生成されていた行は、もう現在のテンプレートに
-        # 合致しなくなるため sync_dependency_templates が削除し、変更後の
-        # タスク対応が新たに展開される。
-        self.sync_dependency_templates()
-        self._commit()  # 展開先が無くても変更自体は確定させる（add_job_dependency_link 参照）
+        # 対応が変わったので、前の対応を無効にした記録は捨てる（変更後の対応は有効から始める）
+        self._conn.execute("DELETE FROM job_dependency_exclusions WHERE template_id = ?", (template_id,))
+        self._commit()
 
     @undoable("依存テンプレートを削除")
     def delete_dependency_template(self, template_id):
         self._conn.execute(
             "DELETE FROM workflow_dependency_templates WHERE id = ?", (template_id,)
         )
-        # このテンプレートから自動生成されていたタスク対応は、もうどの
-        # テンプレートにも合致しなくなるため sync_dependency_templates が削除する。
-        self.sync_dependency_templates()
-        self._commit()  # 展開先が無くても削除自体は確定させる（add_job_dependency_link 参照）
+        # このテンプレートから決まっていた対応は消え、無効にした記録は CASCADE で消える
+        self._commit()
 
 
 # -- 破棄用のスナップショット（draft_base）の読み書き --------------------------------
@@ -3150,6 +3061,60 @@ class _DraftBaseMerger:
         return (row["override_days"] or row["default_days"],
                 row["override_team_id"] or row["default_team_id"])
 
+    def _merge_job_dependencies(self, key):
+        """このタスクのジョブ間の依存（ビュー job_task_dependencies）を、スナップショットでも
+        今と同じにする。テンプレートから決まる対応は、リンク・テンプレートが同じジョブ・
+        ワークフローの他のタスクにも効くので、それらは写さずに、このタスクの分だけを
+        「無効にした記録」（リンクとテンプレートの組＝このタスクの1つの対応）と手動の
+        対応で合わせる。"""
+        job_id, task_id = key
+        sql = ("SELECT depends_on_job_id, depends_on_workflow_task_id, link_id, template_id, is_active "
+               "FROM job_task_dependencies WHERE job_id = ? AND workflow_task_id = ?")
+        want = {(d["depends_on_job_id"], d["depends_on_workflow_task_id"]): d["is_active"]
+                for d in self._current(sql, key)}
+        self.base.execute("DELETE FROM job_external_dependencies WHERE job_id = ? AND workflow_task_id = ?", key)
+        self.base.execute(
+            "DELETE FROM job_dependency_exclusions WHERE "
+            "link_id IN (SELECT id FROM job_dependency_links WHERE job_id = ?) AND "
+            "template_id IN (SELECT id FROM workflow_dependency_templates WHERE workflow_task_id = ?)",
+            key,
+        )
+        # 確定した後に足したリンク: 写す。他のタスクに効く対応は無効にしておく（確定していない）
+        for dep_job in {d for d, _t in want}:
+            if not self._base_has("jobs", dep_job) or self.base.execute(
+                "SELECT 1 FROM job_dependency_links WHERE job_id = ? AND depends_on_job_id = ?",
+                (job_id, dep_job),
+            ).fetchone() is not None:
+                continue
+            cur = self.base.execute(
+                "INSERT INTO job_dependency_links(job_id, depends_on_job_id) VALUES (?, ?)", (job_id, dep_job)
+            )
+            for d in self.base.execute(
+                "SELECT template_id FROM job_task_dependencies WHERE link_id = ? AND workflow_task_id <> ?",
+                (cur.lastrowid, task_id),
+            ).fetchall():
+                self.base.execute(
+                    "INSERT INTO job_dependency_exclusions(link_id, template_id) VALUES (?, ?)",
+                    (cur.lastrowid, d["template_id"]),
+                )
+        covered = set()
+        for d in self.base.execute(sql + " AND template_id IS NOT NULL", key).fetchall():
+            pair = (d["depends_on_job_id"], d["depends_on_workflow_task_id"])
+            covered.add(pair)
+            if not want.get(pair):
+                self.base.execute(
+                    "INSERT INTO job_dependency_exclusions(link_id, template_id) VALUES (?, ?)",
+                    (d["link_id"], d["template_id"]),
+                )
+        for (dep_job, dep_task), is_active in want.items():
+            if (dep_job, dep_task) in covered or not (
+                    self._base_has("jobs", dep_job) and self._base_has("workflow_tasks", dep_task)):
+                continue
+            _insert_row(self.base, "job_external_dependencies", {
+                "job_id": job_id, "workflow_task_id": task_id, "depends_on_job_id": dep_job,
+                "depends_on_workflow_task_id": dep_task, "is_active": is_active,
+            })
+
     def merge_task(self, key):
         job_id, task_id = key
         if not self.ensure_job(job_id):
@@ -3195,24 +3160,7 @@ class _DraftBaseMerger:
             self.base.execute(f"DELETE FROM job_task_overrides WHERE {where}", key)
 
         # ジョブ間の依存（このタスクが後続の側）
-        self.base.execute(f"DELETE FROM job_external_dependencies WHERE {where}", key)
-        for e in self._current(f"SELECT * FROM job_external_dependencies WHERE {where}", key):
-            if not (self._base_has("jobs", e["depends_on_job_id"])
-                    and self._base_has("workflow_tasks", e["depends_on_workflow_task_id"])):
-                continue
-            values = _row_values(e, drop=("id",))
-            link = e["source_link_id"]
-            if link is not None and not self._base_has("job_dependency_links", link):
-                row = self.conn.execute("SELECT * FROM job_dependency_links WHERE id = ?", (link,)).fetchone()
-                if row is not None and self._base_has("jobs", row["depends_on_job_id"]):
-                    self.base.execute(
-                        "DELETE FROM job_dependency_links WHERE job_id = ? AND depends_on_job_id = ?",
-                        (row["job_id"], row["depends_on_job_id"]),
-                    )
-                    _insert_row(self.base, "job_dependency_links", _row_values(row))
-                else:
-                    values["source_link_id"] = None
-            _insert_row(self.base, "job_external_dependencies", values)
+        self._merge_job_dependencies(key)
 
         # ジョブの優先度・ワークフロー内の依存（ジョブ単位・ワークフロー単位の入力）
         priority = self.conn.execute("SELECT priority FROM jobs WHERE id = ?", (job_id,)).fetchone()

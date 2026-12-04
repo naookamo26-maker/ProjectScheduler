@@ -584,16 +584,14 @@ def _add_job_dependency_links(db, jobs_by_workflow, rnd):
     for prop, ms_index in jobs_by_workflow["プロップ・武具"][:60]:
         link(prop, ms_index, characters[:12])
 
-    # 1件ずつ add_job_dependency_link を呼ぶと、その都度すべてのリンクに対して
-    # テンプレートを適用し直す（sync_dependency_templates）ため、件数の2乗に
-    # 比例して遅くなる。生成時は行を先に入れてから、最後に1回だけ同期する。
+    # 同じ組を2回足すことがあるので、重複は黙って捨てる（INSERT OR IGNORE）
     with db.undo_group("ジョブ間の依存を一括登録"):
         for job_id, depends_on_job_id in links:
             db._conn.execute(
                 "INSERT OR IGNORE INTO job_dependency_links(job_id, depends_on_job_id) "
                 "VALUES (?, ?)", (job_id, depends_on_job_id),
             )
-        db.sync_dependency_templates()
+        db._commit()
     print(f"  依存リンク: {len(links)}件")
 
 

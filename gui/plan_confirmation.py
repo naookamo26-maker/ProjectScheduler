@@ -62,7 +62,7 @@ def _task_inputs(db):
     ext = defaultdict(list)
     for e in conn.execute(
         "SELECT job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id "
-        "FROM job_external_dependencies WHERE is_active = 1"
+        "FROM job_task_dependencies WHERE is_active = 1"
     ).fetchall():
         ext[(e["job_id"], e["workflow_task_id"])].append(
             ("job", e["depends_on_job_id"], e["depends_on_workflow_task_id"])
@@ -253,7 +253,7 @@ def successor_map(db):
                 succ[(job_id, task_id)].append((job_id, s))
     for e in conn.execute(
         "SELECT job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id "
-        "FROM job_external_dependencies WHERE is_active = 1"
+        "FROM job_task_dependencies WHERE is_active = 1"
     ).fetchall():
         succ[(e["depends_on_job_id"], e["depends_on_workflow_task_id"])].append(
             (e["job_id"], e["workflow_task_id"])

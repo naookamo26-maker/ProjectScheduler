@@ -21,8 +21,14 @@ v23 以前のファイルは開けない（`check_openable` が「古い形式�
 - マイルストーン → Redmine のバージョンの対応を、`redmine_config.mapping_json` から外し、
   `redmine_links`（`local_kind='version'`）だけに持たせた
 - 制約を足した: `task_progress` の状態と日付の組、`job_task_overrides.is_active`・`override_days`、
-  `jobs.stable_key`（空を許さず一意）、全チーム共通の休業日の一意性、`redmine_links` の取りうる値いずれのモジュールも
-PySide6（Qt）に一切依存しないため、GUIを起動せずに単体でテストできる
+  `jobs.stable_key`（空を許さず一意）、全チーム共通の休業日の一意性、`redmine_links` の取りうる値
+
+**v25 で、依存テンプレートから展開したジョブ間の依存を保存するのをやめた（アプリ v2.4.0）。**
+ビュー `job_task_dependencies` が、リンクとテンプレートからその場で組み立てる（下記
+「依存テンプレートとジョブ依存リンク」）。開いたとき・テンプレートを変えたときに展開し直して
+書き込む処理（`sync_dependency_templates`）が要らなくなった。
+
+いずれのモジュールも PySide6（Qt）に一切依存しないため、GUIを起動せずに単体でテストできる
 （`tests/test_gui_gantt_smoke.py` 等）。
 
 接続のたびに `PRAGMA foreign_keys = ON` を明示的に設定する（SQLiteは
@@ -43,8 +49,10 @@ PySide6（Qt）に一切依存しないため、GUIを起動せずに単体で�
 | `task_dependencies` | ワークフロー内のタスク依存（Internal_Depends相当、predecessor→successor）。`dep_type`が種別（`FS`=完了→開始 / `SS`=開始→開始）、`lag_days`が間に空ける営業日数（負ならリード＝先行の完了前に着手可）。既定は`FS`・`0` |
 | `jobs` | ジョブ（ワークフローの実体化。名前・使用ワークフロー・既定マイルストーン・優先度・タグ）。`priority`はNULL可（未指定）——未指定は`project_scheduler.py`側で自動的に最低優先として扱う。`tags`はカンマ区切りの1文字列（例:「緊急, 顧客A」）で、書き込み経路（`gui/db.py`の`normalize_tags`）で正規化する。`stable_key`は作成時に決めて変えない安定キー（`JOB_012` の形。空を許さず一意）で、スケジューラの配置のばらつきの種と、Redmine の PS キーにする（内部IDを種にすると、ジョブを作り直すだけで無関係なジョブまで動くため） |
 | `job_task_overrides` | ジョブ単位でのタスク上書き（有効/無効・日数・マイルストーン・チームの差分のみ保持）。`start_pin_date`が開始固定日（実績確定・外部都合のピン留め）。**日付を「入力」として持つ唯一の場所**。`tags`がタスク タグ（`jobs.tags`＝ジョブ タグと同じ仕様のカンマ区切り文字列）。状態は持たない（`task_progress`） |
-| `job_dependency_links` | ジョブ単位の依存リンク（「このジョブは、あのジョブに依存する」）。追加時に`workflow_dependency_templates`を参照し、タスク単位の依存を自動展開する |
-| `job_external_dependencies` | ジョブをまたぐタスク依存（External_Dependencies相当）。`source_link_id`で`job_dependency_links`からの自動生成分か手動追加分かを区別する。`is_active`で（自動生成分も含め）削除せず一時的に無効化できる |
+| `job_dependency_links` | ジョブ単位の依存リンク（「このジョブは、あのジョブに依存する」）。タスク同士の対応は、2つのジョブのワークフローの組の`workflow_dependency_templates`から決まる（保存しない） |
+| `job_external_dependencies` | ジョブをまたぐタスク依存のうち、**手動で足したもの**だけ。`is_active`で削除せず一時的に無効化できる |
+| `job_dependency_exclusions` | テンプレートから決まる対応のうち、そのリンクでは無効にしたもの（`link_id`・`template_id`。リンクがジョブを、テンプレートがタスクを決めるので、1行が1つのタスクの1つの対応にあたる） |
+| ビュー `job_task_dependencies` | ジョブをまたぐタスク依存の全体。リンク×テンプレート（`id` は NULL、`link_id`・`template_id` あり。無効にしたものは `is_active = 0`）と手動の対応（`id` あり）。手動の対応がテンプレートから決まる対応と同じなら、テンプレートの側だけを出す。依存を読むところ（スケジューラ・確定の判定・画面）は、すべてこのビューを読む |
 | `confirmed_schedule` | 合意した日程（v17、`docs/roadmap.md` §8-2）。確定したときの計算結果をタスクごとに持つ（開始・終了（exclusive）・日数・チーム・確定時の入力の指紋）。確定していないファイルでは空 |
 | `redmine_config` | Redmine 連携の接続設定（`docs/redmine_integration_design.md` §9）。1行だけ。URL・プロジェクトの識別子と id（識別子から引いた控え）・同期元 ID（ファイルごとの UUID。初めて保存したときに決めて変えない）・対応づけ（`mapping_json`: Redmine のステータス → 状態、チーム → カテゴリ。消したチームの対応は読むときに捨てる。マイルストーン → バージョンは `redmine_links` に持つ）。編集は Undo で戻せる。**API キーは持たない**（利用者ごとに OS の資格情報へ keyring で置く。`redmine_sync/secrets.py`） |
 | `redmine_links` / `redmine_sync_base` | Redmine のチケットとの結び付き（ジョブ・タスク ↔ チケット番号。1:N 可。マイルストーン ↔ バージョンも `local_kind='version'`・`milestone_id` で持ち、接続設定の対応づけはここから組み立てる。1つのマイルストーンに1つのバージョン）と、項目ごとの同期の基準値（`docs/redmine_integration_design.md` §5・§7・§10）。**Undo・「変更を破棄」の対象外**（`ProjectDatabase._UNDO_EXCLUDED_TABLES`。DB を丸ごと戻すときに今の内容を入れ直す）。送信は取り消せないので、基準値まで戻すと次の同期で誤って「Redmine で変わった」と判定するため。外部キーは持たない（Undo でジョブが消えても行は残り、やり直しで同じ id が戻れば結び付き直る）。「変更を破棄」では `redmine_config` も今のまま残す。接続設定の保存は Undo で戻せるが、その中のバージョンの対応（結び付き）は戻らない |
@@ -159,34 +167,33 @@ AUTOINCREMENT` を持ち、GUIのあらゆる参照（コンボボックス等�
 | ジョブ | 他ジョブからの外部依存があれば警告（削除は許可、依存も連鎖削除） |
 | ワークフロー内タスク | Job側の上書き/外部依存/内部依存があれば件数を警告 |
 
-### 依存テンプレートとジョブ依存リンクの自動展開（`source_link_id`）
+### 依存テンプレートとジョブ依存リンク（ビュー `job_task_dependencies`）
 
-タブ4「依存関係」を廃止し、タブ3「ジョブ」に統合した際、ジョブをまたぐ
-依存の入力をタスク単位からジョブ単位に簡素化する仕組みを追加した。
+ジョブをまたぐ依存は、ジョブ単位で入力し、タスク同士の対応はテンプレートで決める。
 
-1. `workflow_dependency_templates` に、ワークフローペア単位で「Aワークフロー
-   のこのタスクは、Bワークフローのこのタスクの完了を待つ」という既定ルールを
-   タブ2「ワークフロー設計」で登録しておく。
-2. タブ3「ジョブ」で、あるジョブが別のジョブに依存することを
-   `job_dependency_links` に1行追加すると（`ProjectDatabase.
-   add_job_dependency_link`）、2ジョブそれぞれのワークフローの組み合わせに
-   該当する `workflow_dependency_templates` の行を検索し、対応する
-   `job_external_dependencies` 行を自動生成する。生成された行には、元になった
-   リンクの `id` を `source_link_id` として記録する。
-3. `job_dependency_links` の行を削除すると、`source_link_id` がそれを指す
-   `job_external_dependencies` 行は `ON DELETE CASCADE` により連動して削除
-   される。ユーザーが個別に手動追加した依存（`source_link_id IS NULL`）は
-   影響を受けない。
-4. ジョブのワークフローを変えると（`update_job`）、自動生成分は新しい組み合わせの
-   テンプレートで作り直し、手動追加分のうち旧ワークフローのタスクを指すもの
-   （このジョブ側・このジョブに依存する他ジョブ側）は削除する（もう存在しない
-   タスクを指し、スケジューラに黙って無視されるだけになるため）。
+1. `workflow_dependency_templates` に、ワークフローの組ごとに「Aワークフローのこのタスクは、
+   Bワークフローのこのタスクの完了を待つ」という既定の対応を登録しておく。
+2. 「このジョブは、あのジョブに依存する」を `job_dependency_links` に1行足すと、2つのジョブの
+   ワークフローの組のテンプレートが、そのままタスク同士の対応になる。**展開した結果は保存しない。**
+   ビュー `job_task_dependencies` が読むたびに組み立てるので、テンプレートの追加・変更・削除、
+   ジョブのワークフローの差し替えは、何も書き直さずにすべてのリンクへ効く。
+3. テンプレートから決まる対応をあるジョブでだけ外したいときは、削除ではなく無効にする
+   （`job_dependency_exclusions` に `(link_id, template_id)` を持つ。`set_template_dependency_active`）。
+   リンク・テンプレートを消すと、この記録も CASCADE で消える。テンプレートの対応を変えたとき・
+   ジョブのワークフローを差し替えたときは、もう当てはまらないので捨てる。
+4. テンプレートに無い対応は、手動で足す（`job_external_dependencies`）。手動の対応も「依存先
+   ジョブ」のリンクに従属し、リンクを消すと同じジョブの組の分も消す。ジョブのワークフローを
+   差し替えると、旧ワークフローのタスクを指す手動の対応は消す（もう存在しないタスクを指し、
+   スケジューラに黙って無視されるだけになるため）。
 
-`source_link_id IS NULL` ＝ユーザーが個別に追加した例外的な依存、
-`source_link_id`が非NULL＝テンプレートから自動生成された依存、という区別が
-常に成り立つ。ガントチャート生成（`gui/gantt_generator.py`）は
-`job_external_dependencies` テーブルをそのまま読むため、自動生成行・手動行の
-区別なくスケジューリングに反映される。
+以前（v24 まで）は展開した結果を `job_external_dependencies` に保存し、`source_link_id` で
+展開した分と手動の分を分けていた。テンプレートを変えたときに展開し直す処理を、ファイルを開くたびに
+「保険」として流していた（開いただけで内容が書き換わる）が、保存しないのでその処理ごと無くした。
+
+「選択した変更を確定」（`_DraftBaseMerger`）は、確定したタスクの対応だけを破棄用のスナップショットに
+写す。リンク・テンプレートは同じジョブ・ワークフローの他のタスクにも効くので、スナップショットに
+無いリンクを写したときは、他のタスクに効く対応を無効にしておき、確定したタスクの分は無効にした記録と
+手動の対応で合わせる。
 
 ### 休業日の一意性
 

@@ -41,6 +41,15 @@ def _links(db):
     return df.attrs["job_links"]
 
 
+def _sole_predecessor(db):
+    """後続のタスクにとって、ジョブをまたぐ先行がこれ1つだけの対応（の最初のもの）。"""
+    deps = [e for e in db.list_external_dependencies() if e["is_active"]]
+    count = {}
+    for e in deps:
+        count[(e["job_id"], e["workflow_task_id"])] = count.get((e["job_id"], e["workflow_task_id"]), 0) + 1
+    return next(e for e in deps if count[(e["job_id"], e["workflow_task_id"])] == 1)
+
+
 def test_links_are_the_cross_job_dependencies_the_scheduler_used(sample_db):
     expected = {
         ((f"JOB_{e['depends_on_job_id']:03d}", f"T_{e['depends_on_workflow_task_id']:03d}"),
@@ -53,7 +62,7 @@ def test_links_are_the_cross_job_dependencies_the_scheduler_used(sample_db):
 
 
 def test_a_pin_before_the_predecessor_ends_marks_the_link_as_broken(sample_db):
-    e = sample_db.list_external_dependencies()[0]
+    e = _sole_predecessor(sample_db)
     sample_db.update_job_task_override_fields(e["job_id"], e["workflow_task_id"], start_pin_date="2026-09-10")
     broken = [(p, s) for p, s, b in _links(sample_db) if b]
     assert broken == [((f"JOB_{e['depends_on_job_id']:03d}", f"T_{e['depends_on_workflow_task_id']:03d}"),
@@ -62,7 +71,7 @@ def test_a_pin_before_the_predecessor_ends_marks_the_link_as_broken(sample_db):
 
 def test_a_dependency_on_a_disabled_task_follows_the_rewired_predecessor(sample_db):
     """無効にしたタスクへの依存は、スケジューラが手前のタスクへ繋ぎ替えたものを返す。"""
-    e = sample_db.list_external_dependencies()[0]
+    e = _sole_predecessor(sample_db)
     pred_job, pred_task = e["depends_on_job_id"], e["depends_on_workflow_task_id"]
     sample_db.update_job_task_override_fields(pred_job, pred_task, is_active=False)
     links = _links(sample_db)

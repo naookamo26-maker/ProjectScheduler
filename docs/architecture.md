@@ -478,9 +478,8 @@ GUIのガントチャートタブは件数と最大超過日数を画面上部�
   下回るように増減点を置く。そのうえで全体を約1.4倍にすると、締切超過が
   2.5%程度（＝計画としては概ね成立するが一部が間に合っていない）に落ち着く。
   この「わずかに過密」な状態が、超過タスクの表示を確認するのに都合がよい。
-- 依存リンクは `add_job_dependency_link` を1件ずつ呼ばず、行を挿入してから
-  最後に `sync_dependency_templates()` を1回だけ呼ぶ。前者はリンク1件ごとに
-  全リンクへテンプレートを適用し直すため、件数の2乗に比例して遅くなる。
+- 依存リンクは、同じ組を2回足すことがあるので `INSERT OR IGNORE` で行を入れ、
+  最後に1回だけコミットする（タスク同士の対応はテンプレートから決まり、保存しない）。
 
 ## ジョブ一覧のセルウィジェット遅延生成（`gui/tab_jobs.py`）
 
@@ -588,25 +587,14 @@ GUIのガントチャートタブは件数と最大超過日数を画面上部�
 要求時点の値を刻めば、計算中の編集で`db.revision`との食い違いが必ず残るため、
 次の`ensure_fresh()`が正しく再計算を走らせる。
 
-### `sync_dependency_templates()`が無変更でrevisionを進めないこと
+### 読むだけの処理はDBに書き込まない
 
-タブ2・タブ3への切り替えは、それぞれの`refresh_choices()`から
-`sync_dependency_templates()`（`gui/db.py`）を「保険」として毎回呼ぶ。
-この関数は、実際にDBの内容が変わった場合にだけ`_commit()`する（＝実際には
-何も変わらなかった呼び出しでは`db.revision`を進めない）。無条件に
-`_commit()`していた頃は、ジョブタブへ寄り道するだけで`db.revision`が
-必ず進み、上記のキャッシュ判定が「内容が変わった」と誤認して、タブを
-行き来するたびに毎回フルの再スケジューリングが走っていた（詳細は
-`gui/db.py`の`sync_dependency_templates()`のdocstring参照）。
-
-裏返すと、**自分で書き込んでから`sync_dependency_templates()`を呼ぶメソッドは、
-自分の変更を自分でコミットしなければならない**。依存先ジョブの追加
-（`add_job_dependency_link`）・依存テンプレートの追加・変更・削除は、展開する
-タスク対応が無い（当てはまるテンプレート／リンクが無い）と同期処理がコミット
-せずに戻るため、以前は自分の変更までコミットされずにトランザクションが開いた
-まま残っていた（直後の保存が固まる。revisionも進まず再計算・未保存マークが
-漏れる。「失敗した操作・書きかけの変更を残さない」参照）。いまはこれらの
-メソッドが同期の後に`_commit()`する。
+以前は、依存テンプレートから展開したジョブ間の依存を保存していたため、タブの切り替え・ファイルを
+開いたときに展開し直す処理（`sync_dependency_templates()`）を「保険」として流していた。何も
+変わらないときにコミットすると`db.revision`が進み、上記のキャッシュ判定が「内容が変わった」と
+誤認して、タブを行き来するたびにフルの再スケジューリングが走るため、変わったときだけコミットする
+工夫が要った。スキーマ v25 で展開を保存しないようにした（ビュー`job_task_dependencies`。
+`docs/db_design.md`）ので、この処理ごと無くした。画面の再読込はDBに書き込まない。
 
 ### 複数のワーカースレッドをまとめて追跡する
 
@@ -787,22 +775,20 @@ Bの処理でA→Cが繋がり、続くDの処理はその時点の後続関係�
 （`job_external_dependencies`）やジョブ側のタスク上書きは橋渡しの対象外
 （ワークフロー内の前後関係のみを保つ機能のため）。
 
-ジョブをまたぐ外部依存（`job_external_dependencies`）については、キャンバスの
+ジョブをまたぐ外部依存（ビュー`job_task_dependencies`）については、キャンバスの
 ような事前チェックは行わず、ガントチャート生成時に
 `_build_scheduling_order()`が検出する`CircularDependencyError`をそのまま
 GUI側でダイアログ表示する（プロジェクト全体の依存グラフを都度読み直す
-コストが見合わないため）。この方針は、依存テンプレートから自動生成された
-行（`source_link_id`が非NULL）にも、手動で追加した行にも等しく適用される
-——`gantt_generator.py`は`job_external_dependencies`テーブルを区別なく読む
-ため、生成元による特別扱いは発生しない。
+コストが見合わないため）。この方針は、依存テンプレートから決まる対応にも、
+手動で追加した対応にも等しく適用される——`gantt_generator.py`はビューを区別なく
+読むため、生成元による特別扱いは発生しない。
 
-## 依存テンプレートの自動展開
+## 依存テンプレートからのタスク対応
 
-`gui/tab_jobs.py`でジョブ単位の依存リンク（`job_dependency_links`）を
-追加する際、`ProjectDatabase.add_job_dependency_link`が2ジョブそれぞれの
-`workflow_id`を引き、`workflow_dependency_templates`から該当するペアの
-テンプレート行を検索して`job_external_dependencies`へ`source_link_id`付きで
-一括挿入する。
+ジョブ単位の依存リンク（`job_dependency_links`）を足すと、2ジョブそれぞれの
+`workflow_id`の組の`workflow_dependency_templates`が、そのままタスク同士の対応に
+なる。展開した結果は保存せず、ビュー`job_task_dependencies`が読むたびに組み立てる
+（v25。それまでは`job_external_dependencies`へ`source_link_id`付きで挿入していた）。
 
 テンプレート自体（`workflow_dependency_templates`）は、ワークフロー間で
 循環（WF1→WF2→WF3→WF1のような間接的なものも含む）にならないよう
@@ -810,14 +796,14 @@ GUI側でダイアログ表示する（プロジェクト全体の依存グラ�
 `_would_create_workflow_template_cycle`で事前にチェックし拒否する
 （キャンバス側の`_would_create_cycle`＝ワークフロー内タスクの循環検出とは
 別軸・別グラフのチェック）。ただし、ジョブ単位の依存リンクそのもの
-（`job_dependency_links`/`job_external_dependencies`）についてはこの
+（`job_dependency_links`/ビュー`job_task_dependencies`）についてはこの
 事前チェックの対象外で、他の外部依存と同様にガントチャート生成時の
-`CircularDependencyError`検出に委ねる。詳細な自動展開のルールは
+`CircularDependencyError`検出に委ねる。詳細なルールは
 `docs/db_design.md`を参照。
 
-ジョブのワークフローを変えると（`update_job`）、テンプレート由来の対応は
-`sync_dependency_templates()`が新しい組み合わせで展開し直す。手動で追加した対応
-（`source_link_id`がNULL）のうち、旧ワークフローのタスクを指すもの（このジョブ側・
+ジョブのワークフローを変えると（`update_job`）、テンプレートから決まる対応は
+ビューが新しい組み合わせで決め直す。手動で追加した対応
+（`job_external_dependencies`）のうち、旧ワークフローのタスクを指すもの（このジョブ側・
 このジョブに依存する他ジョブ側の両方）は削除する。以前は残っており、スケジューラは
 存在しない依存先を警告して黙って無視するため、画面には出ているのに効いていない
 依存になっていた。タスク上書きのほうは従来どおり残す（生成時は
@@ -866,7 +852,7 @@ Ctrl+Sを押すだけで起き、強制終了で未保存の作業がすべて�
   巻き戻す（`_rollback_uncommitted`）。Undo単位を閉じる前に戻すので、失敗した
   操作はUndoにも積まれない。先にコミット済みの変更（同じ`undo_group`の中で
   先に成功した操作）はそのまま残る。
-- 成功した操作は必ず`_commit()`する（上記の`sync_dependency_templates()`の節）。
+- 成功した操作は必ず`_commit()`する。
 - 最後の砦として、`_write_to()`は開いたままのトランザクションがあれば先に
   コミットする（捨てずに確定させるのは、メモリ上の内容＝画面に見えていて
   Undoのスナップショットにも写っている内容を、そのまま保存するのが正しいため）。
@@ -1067,14 +1053,14 @@ GUI側は`confirm_and_repair_milestone_consistency()`（`gui/widgets_common.py`�
 GUIで編集できる項目はすべてUndo/Redoで元に戻せる。個々の操作ごとに「逆操作」を
 書く方式（コマンドパターン）は採らず、**操作の前後でDB全体のバイト列
 スナップショット（`sqlite3.Connection.serialize()`）を取り、1エントリとして
-積む**方式にしている。`sync_dependency_templates`やマイルストーンの前後整合
+積む**方式にしている。マイルストーンの前後整合
 （`cascade_milestone_to_successors`/`enforce_milestone_floor`）のように連鎖的な
 副作用を持つ操作が多く、逆操作を個別に書くと書き漏れの温床になるためで、
 この方式なら連鎖もまとめて1回で正しく戻る。
 
 - **記録の単位**: `ProjectDatabase`の変更系メソッドはすべて`@undoable("ラベル")`
-  で包まれ、内部は`undo_group()`に委譲される。ネストした呼び出し（例:
-  `add_job_dependency_link`→`sync_dependency_templates`）は外側のスナップショットに
+  で包まれ、内部は`undo_group()`に委譲される。ネストした呼び出し（`@undoable`の
+  メソッドの中から別の`@undoable`のメソッドを呼ぶ）は外側のスナップショットに
   合流し、1エントリにまとまる。GUI側で複数のDB呼び出しにまたがる1操作
   （例: タスク追加→自動レイアウト）は、呼び出し側が`with db.undo_group(...)`で
   明示的にまとめる。**複数選択に対する一括操作（キャンバスでの複数ノード削除等）も
@@ -1142,8 +1128,7 @@ GUIで編集できる項目はすべてUndo/Redoで元に戻せる。個々の�
   共通で使うことで、どちらの経路でも選択を保つ。
 - **適用中の書き込みの抑止**: Undo/Redoの適用は、スナップショットの復元に続けて
   アクティブなタブの`refresh_choices()`まで行う。この再読込がDBに書き込むことが
-  あるため（`gui/tab_jobs.py`の`refresh_choices()`は`sync_dependency_templates()`を
-  呼ぶ）、`db.suspend_undo_recording()`で囲み、ユーザーの新しい操作と誤認して
+  ありうるため、`db.suspend_undo_recording()`で囲み、ユーザーの新しい操作と誤認して
   Redoスタックを破棄してしまうことを防いでいる。
 - **タブへの依存を持たない**: `MainWindow`は特定のタブ名を知らず、
   `refresh_choices()`と同じ規約で`capture_ui_state()`/`restore_ui_state(state)`を

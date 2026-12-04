@@ -888,3 +888,33 @@ def test_discarding_after_confirming_part_of_a_priority_change_returns_to_confir
     df, state, _info = _compute(db)
     assert state.status == CONFIRMED
     assert state.changed == set()
+
+
+def test_confirming_one_task_of_a_new_job_link_keeps_only_that_task_after_discarding(tmp_path):
+    """依存先ジョブを足すと、テンプレートから決まる対応が同じワークフローのジョブすべてに
+    現れうる（保存はせず、リンクとテンプレートから決まる）。そのうち1つのタスクだけを
+    「選択した変更を確定」してから「変更を破棄」すると、確定したタスクの対応だけが残り、
+    確定していないタスク（別のリンク）は確定した時点に戻る。"""
+    from gui.plan_actions import confirm_all, confirm_selected
+    from gui.plan_confirmation import CONFIRMED, successor_map
+
+    db, ids = _plan_project(tmp_path, jobs=2)
+    j0, j1 = ids["jobs"]
+    wf = db.list_jobs()[0]["workflow_id"]
+    wf2 = db.add_workflow("素材")
+    tx = db.add_workflow_task(wf2, "素材作成", ids["team"], 3)
+    x = db.add_job("素材ジョブ", wf2, None, 9)
+    db.add_dependency_template(wf, ids["t1"], wf2, tx)
+    confirm_all(db, _compute(db)[0])
+
+    db.add_job_dependency_link(j0, x)
+    db.add_job_dependency_link(j1, x)
+    df, state, _info = _compute(db)
+    assert {(j0, ids["t1"]), (j1, ids["t1"])} <= state.changed
+    confirm_selected(db, df, {(j0, ids["t1"])}, successor_map(db))
+
+    db.discard_draft()
+    active = {(d["job_id"], d["workflow_task_id"]) for d in db.list_external_dependencies() if d["is_active"]}
+    assert active == {(j0, ids["t1"])}
+    assert [l["depends_on_job_id"] for l in db.list_job_dependency_links(j1)] == []
+    assert _compute(db)[1].status == CONFIRMED

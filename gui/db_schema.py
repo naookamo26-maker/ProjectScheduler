@@ -3,7 +3,8 @@
 
 古い形式のファイルを今の形へ移す処理（マイグレーション）は持たない。実運用の前に、スキーマ v23 までの
 移行の積み重ね（列の後付けで CHECK 制約を付けられない等の歪み）を捨てて、今の形を作り直した（v24）。
-v23 以前のファイルは開けない（check_openable が理由を伝えて断る）。
+v25 では、依存テンプレートから展開したジョブ間の依存を保存するのをやめた（ビュー job_task_dependencies）。
+v24 以前のファイルは開けない（check_openable が理由を伝えて断る）。
 
 実運用を始めた後にスキーマを変えるときは、移行の仕組みを改めて設ける:
 
@@ -16,7 +17,7 @@ v23 以前のファイルは開けない（check_openable が理由を伝えて�
 
 from i18n import tr
 
-SCHEMA_VERSION = "24"
+SCHEMA_VERSION = "25"
 
 
 class SchemaError(Exception):
@@ -203,6 +204,8 @@ CREATE TABLE job_task_overrides (
     UNIQUE(job_id, workflow_task_id)
 );
 
+-- ジョブ単位の依存（このジョブは depends_on_job_id を待つ）。タスク同士の対応は、両方の
+-- ジョブのワークフローの組の依存テンプレート（workflow_dependency_templates）から決まる。
 CREATE TABLE job_dependency_links (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
@@ -211,15 +214,16 @@ CREATE TABLE job_dependency_links (
     CHECK (job_id != depends_on_job_id)
 );
 
+-- ジョブをまたぐタスク依存のうち、手動で足したもの（テンプレートから決まる対応は保存しない）。
 CREATE TABLE job_external_dependencies (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
     workflow_task_id INTEGER NOT NULL REFERENCES workflow_tasks(id) ON DELETE CASCADE,
     depends_on_job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
     depends_on_workflow_task_id INTEGER NOT NULL REFERENCES workflow_tasks(id) ON DELETE CASCADE,
-    source_link_id INTEGER REFERENCES job_dependency_links(id) ON DELETE CASCADE,
-    is_active INTEGER NOT NULL DEFAULT 1,
-    UNIQUE(job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id)
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    UNIQUE(job_id, workflow_task_id, depends_on_job_id, depends_on_workflow_task_id),
+    CHECK (job_id != depends_on_job_id OR workflow_task_id != depends_on_workflow_task_id)
 );
 
 CREATE TABLE workflow_dependency_templates (
@@ -230,6 +234,41 @@ CREATE TABLE workflow_dependency_templates (
     depends_on_workflow_task_id INTEGER NOT NULL REFERENCES workflow_tasks(id) ON DELETE CASCADE,
     UNIQUE(workflow_id, workflow_task_id, depends_on_workflow_id, depends_on_workflow_task_id),
     CHECK (workflow_id != depends_on_workflow_id)
+);
+
+-- テンプレートから決まる対応のうち、このリンクでは無効にしたもの。リンクはジョブを、
+-- テンプレートはタスクを決めるので、1行が1つのタスクの1つの対応にあたる。
+CREATE TABLE job_dependency_exclusions (
+    link_id INTEGER NOT NULL REFERENCES job_dependency_links(id) ON DELETE CASCADE,
+    template_id INTEGER NOT NULL REFERENCES workflow_dependency_templates(id) ON DELETE CASCADE,
+    PRIMARY KEY (link_id, template_id)
+);
+
+-- ジョブをまたぐタスク依存の全体（読むのはこのビューだけ）。テンプレートから決まる対応
+-- （id は NULL、link_id・template_id あり）と、手動で足した対応（id あり）。手動の対応が
+-- テンプレートから決まる対応と同じなら、テンプレートの側だけを出す。
+CREATE VIEW job_task_dependencies AS
+SELECT NULL AS id, l.job_id, t.workflow_task_id, l.depends_on_job_id, t.depends_on_workflow_task_id,
+       l.id AS link_id, t.id AS template_id, CASE WHEN x.link_id IS NULL THEN 1 ELSE 0 END AS is_active
+FROM job_dependency_links l
+JOIN jobs j ON j.id = l.job_id
+JOIN jobs dj ON dj.id = l.depends_on_job_id
+JOIN workflow_dependency_templates t
+  ON t.workflow_id = j.workflow_id AND t.depends_on_workflow_id = dj.workflow_id
+LEFT JOIN job_dependency_exclusions x ON x.link_id = l.id AND x.template_id = t.id
+UNION ALL
+SELECT d.id, d.job_id, d.workflow_task_id, d.depends_on_job_id, d.depends_on_workflow_task_id,
+       NULL, NULL, d.is_active
+FROM job_external_dependencies d
+WHERE NOT EXISTS (
+    SELECT 1 FROM job_dependency_links l
+    JOIN jobs j ON j.id = l.job_id
+    JOIN jobs dj ON dj.id = l.depends_on_job_id
+    JOIN workflow_dependency_templates t
+      ON t.workflow_id = j.workflow_id AND t.depends_on_workflow_id = dj.workflow_id
+    WHERE l.job_id = d.job_id AND l.depends_on_job_id = d.depends_on_job_id
+      AND t.workflow_task_id = d.workflow_task_id
+      AND t.depends_on_workflow_task_id = d.depends_on_workflow_task_id
 );
 
 -- 合意した日程（docs/roadmap.md §8-2）。確定したときの計算結果をタスクごとに持つ。

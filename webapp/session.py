@@ -114,9 +114,6 @@ class Session:
         # UndoManager を繋ぐ前に確認しておく（繋いだ後の is_dirty() は Undo 履歴上の位置で
         # 判定される）。既存ファイルを開いた直後は保存済み、新規は未保存。
         opened_clean = not db.is_dirty()
-        # 依存テンプレートから導かれる内容を、開いた時点で揃える（Undo 履歴・未保存の印には
-        # 含めない。理由は 旧デスクトップ版の main.py の _open_database）。
-        db.sync_dependency_templates()
         self.db = db
         db.on_change = self._db_changed
         db.displayed_rows_provider = self.displayed_rows_provider
