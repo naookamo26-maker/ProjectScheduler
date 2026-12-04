@@ -1048,6 +1048,12 @@ td .datefield > input[type="text"] { min-width: 8.4em; }
 .rm-send-table td.act-missing, .rm-send-table td.act-foreign, .chg-ask, .chg-propose { color: var(--warn); }
 .rm-send-table td.res-ok { color: var(--ok); }
 .rm-send-table td.res-ng { color: var(--danger); white-space: normal; }
+.rm-pull-table td.changes { white-space: normal; min-width: 22em; }
+.rm-pull-table td.act-pull, .chip-s.act-pull, .rm-pull-table b.st-in_progress { color: var(--accent); }
+.rm-pull-table td.act-conflict, .rm-pull-table td.act-keep, .rm-pull-table td.act-missing,
+.rm-pull-table td.act-unmapped { color: var(--warn); }
+.rm-pull-table b.st-done { color: var(--ok); }
+.rm-pull-table .rm-as-done { display: block; margin-top: 2px; color: var(--text); }
 .redmine-review .hint { font-size: 12px; margin: 2px 0; color: var(--text-muted); }
 .dialog .body.redmine-dialog { flex: 1; min-height: 0; white-space: normal; }
 /* 接続設定は中身の高さに合わせる（.wide の高さの固定を外す） */

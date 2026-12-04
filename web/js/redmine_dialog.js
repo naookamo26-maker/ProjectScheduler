@@ -2,7 +2,7 @@
 // - 「Redmine 接続設定…」: 接続・点検・対応づけ（RedmineDialog）
 // - 「Redmine のチケットを確認…」: 窓いっぱいの画面でチケットを取得して確認（RedmineReview）。設定と分けたのは、
 //   チケットが数百件になると設定のダイアログの中では見られないため。後の段階の取り込み・送信の確認もここに足す
-// どちらも Redmine へは書き込まない（段階1）。
+// 確認の画面は「チケットの一覧」「取り込みの確認」（段階2。Redmine へは書き込まない）「送信の確認」（段階3）を切り替える。
 //
 // Remi（同じ作者の Redmine クライアント）で試した作りに合わせている:
 // - プロジェクトの画面の URL を入れても、接続テストが Redmine のトップのアドレスとプロジェクトに分けて欄を直す
@@ -318,6 +318,113 @@ function SendView() {
     </div>`;
 }
 
+function PULL_LABELS() {
+  return { pull: tr("取り込む"), conflict: tr("衝突"), local: tr("アプリで変更"), keep: tr("実績の手直しあり"),
+    unchanged: tr("変更なし"), missing: tr("見つからない"), unmapped: tr("対応なし") };
+}
+
+// 実績の期間（終了日は exclusive なので、画面では最終日を出す）
+function prevDay(iso) {
+  const d = new Date(iso + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+function factText(f, done) {
+  if (!f || !f.start) return "—";
+  return done && f.end ? `${f.start} 〜 ${prevDay(f.end)}` : tr("{start} 〜（進行中）", { start: f.start });
+}
+
+// 取り込みの確認（段階2）。結び付いたタスクのチケット（と分割）の状態・実績を取り込む。Redmine へは書き込まない
+function PullView() {
+  const [plan, setPlan] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [picked, setPicked] = useState(new Set());
+  const [asDone, setAsDone] = useState(new Set());
+  const [onlyNotable, setOnlyNotable] = useState(true);
+  const [summary, setSummary] = useState(null);
+  const [limit, setLimit] = useState(PAGE);
+  const [progress, setProgress] = useState(null);
+  const states = STATE_LABELS();
+  const actions = PULL_LABELS();
+  const load = async (keepSummary) => {
+    setLoading(true); setError(null); setProgress(null);
+    if (!keepSummary) setSummary(null);
+    try {
+      const p = await runTask("redmine_pull_plan", [], "pull", setProgress);
+      setPlan(p);
+      setPicked(new Set(p.items.filter((i) => i.selected).map((i) => i.key)));
+      setAsDone(new Set());
+    } catch (e) { setPlan(null); setError(e.message); }
+    setLoading(false);
+  };
+  useEffect(() => { load(); }, []);
+  const apply = async () => {
+    setLoading(true);
+    try {
+      const r = await call("redmine_pull_apply", [[...picked], [...asDone]]);
+      setSummary(r);
+    } catch (e) { setError(e.message); setLoading(false); return; }
+    await load(true);
+  };
+  const flip = (set, setter, key) => { const n = new Set(set); if (n.has(key)) n.delete(key); else n.add(key); setter(n); };
+  const notable = (i) => i.action !== "unchanged" || i.done_candidate;
+  const rows = plan ? plan.items.filter((i) => !onlyNotable || notable(i)) : [];
+  const count = picked.size + [...asDone].filter((k) => !picked.has(k)).length;
+  const counts = plan ? plan.counts : {};
+  const st = (s) => (s ? states[s] : "—");
+  return html`<div class="rm-pane">
+      <div class="rm-toolbar">
+        <button class="btn rm-pull-plan" disabled=${loading} onClick=${() => load(false)}>
+          ${loading ? html`<i class="spinner"></i> ${progressText(progress)}` : tr("確認し直す")}</button>
+        <span class="hint">${tr("Redmine には書き込みません。取り込んだ内容は Undo で戻せます。")}</span>
+        <span class="grow"></span>
+        <label><input type="checkbox" class="rm-only-notable" checked=${onlyNotable} onChange=${(e) => setOnlyNotable(e.target.checked)} />
+          ${tr("取り込むもの・注意のあるものだけ表示")}</label>
+        <button class="btn primary rm-pull" disabled=${loading || count === 0} onClick=${apply}>
+          ${tr("選んだ {n}件を取り込む", { n: count })}</button>
+      </div>
+      ${error && html`<div class="rm-result error"><div><div>${tr("確認できませんでした。")}</div><div class="detail">${error}</div></div></div>`}
+      ${summary && html`<div class=${"rm-result " + (summary.skipped.length ? "error" : "ok")}><div>
+        <div>${tr("{n}件を取り込みました。", { n: summary.applied })}</div>
+        ${summary.skipped.length > 0 && html`<div class="detail">${tr("確認の後にアプリで変わったため、取り込まなかったもの: {names}", { names: summary.skipped.map((s) => s.subject).join(", ") })}</div>`}
+      </div></div>`}
+      ${plan && html`<div class="rm-summary">
+        <span class="chip-s">${tr("結び付いたタスク {n}件", { n: plan.total })}</span>
+        ${Object.entries(actions).map(([k, label]) => (counts[k] && k !== "unchanged" ? html`<span class=${"chip-s act-" + k + (k === "pull" ? "" : " warn")} key=${k}>${label} ${counts[k]}</span>` : ""))}
+        ${plan.done_candidates > 0 && html`<span class="chip-s warn">${tr("完了の候補 {n}", { n: plan.done_candidates })}</span>`}
+      </div>`}
+      ${plan && plan.total === 0 && html`<p class="hint">${tr("Redmine のチケットと結び付いたタスクがありません。先に「送信の確認」で、確定したタスクのチケットを作ってください。")}</p>`}
+      ${plan && plan.total > 0 && html`<div class="table-scroll rm-issues rm-pull-table"><table class="grid">
+        <thead><tr><th></th><th>${tr("扱い")}</th><th>#</th><th>${tr("題名")}</th><th>${tr("状態")}</th><th>${tr("実績")}</th><th>${tr("内容")}</th></tr></thead>
+        <tbody>${rows.slice(0, limit).map((i) => html`<tr key=${i.key}>
+          <td><input type="checkbox" class="rm-pull-pick" disabled=${!["pull", "conflict", "keep"].includes(i.action)}
+            checked=${picked.has(i.key)} onChange=${() => flip(picked, setPicked, i.key)} /></td>
+          <td class=${"act act-" + i.action}>${actions[i.action]}</td>
+          <td class="num">${i.issue_id}</td>
+          <td class="subject">${i.subject}${i.splits > 0 ? html` <span class="chip-s">${tr("分割 {n}件", { n: i.splits })}</span>` : ""}</td>
+          <td>${i.local_state === i.remote_state || !i.remote_state || i.action === "local" ? st(i.local_state)
+            : html`${st(i.local_state)} → <b class=${"st-" + i.remote_state}>${st(i.remote_state)}</b>`}</td>
+          <td>${i.remote_fact && (i.fact_pull || i.action === "keep")
+            ? html`${factText(i.local_fact, i.local_state === "done")} → <b>${factText(i.remote_fact, i.remote_state === "done")}</b>`
+            : factText(i.local_fact, i.local_state === "done")}</td>
+          <td class="changes">
+            ${i.action === "conflict" ? html`<div class="chg-ask">${tr("両方で状態が変わっています（アプリ {app}・Redmine {remote}）。選ぶと Redmine の状態にします", { app: st(i.local_state), remote: st(i.remote_state) })}</div>` : ""}
+            ${i.action === "local" ? html`<div>${tr("アプリで状態を変えています（Redmine は {remote}）。Redmine へは送りません", { remote: st(i.remote_state) })}</div>` : ""}
+            ${i.action === "keep" ? html`<div class="chg-ask">${tr("アプリで実績を手直ししています。選ぶと Redmine の実績で上書きします")}</div>` : ""}
+            ${i.action === "missing" ? html`<div class="chg-ask">${tr("結び付いたチケットが Redmine で見つかりません")}</div>` : ""}
+            ${i.action === "unmapped" ? html`<div class="chg-ask">${tr("対応づけていないステータス: {names}", { names: i.unmapped.join(", ") })}</div>` : ""}
+            ${i.done_candidate ? html`<div class="chg-ask">${tr("分割はすべて完了しましたが、タスクのチケットが開いたままです。")}
+              <label class="rm-as-done"><input type="checkbox" checked=${asDone.has(i.key)} onChange=${() => flip(asDone, setAsDone, i.key)} />
+                ${tr("完了として取り込む（終了 {date}）", { date: i.candidate_end ? prevDay(i.candidate_end) : "—" })}</label></div>` : ""}
+          </td>
+        </tr>`)}
+        ${rows.length === 0 && html`<tr class="empty-row"><td colspan="7">${tr("取り込むものはありません")}</td></tr>`}
+        </tbody></table>
+        <${MoreRows} shown=${Math.min(limit, rows.length)} total=${rows.length} onMore=${() => setLimit(limit + PAGE)} /></div>`}
+    </div>`;
+}
+
 // 窓いっぱいの、Redmine のチケットの確認の画面（一覧と送信を切り替える）
 function RedmineReview({ options, close }) {
   const [view, setView] = useState(options.view || "issues");
@@ -325,10 +432,12 @@ function RedmineReview({ options, close }) {
       <div class="rm-views" role="tablist">
         <button role="tab" class=${"rm-view" + (view === "issues" ? " active" : "")} aria-selected=${view === "issues"}
           onClick=${() => setView("issues")}>${tr("チケットの一覧")}</button>
+        <button role="tab" class=${"rm-view rm-view-pull" + (view === "pull" ? " active" : "")} aria-selected=${view === "pull"}
+          onClick=${() => setView("pull")}>${tr("取り込みの確認")}</button>
         <button role="tab" class=${"rm-view rm-view-send" + (view === "send" ? " active" : "")} aria-selected=${view === "send"}
           onClick=${() => setView("send")}>${tr("送信の確認")}</button>
       </div>
-      ${view === "issues" ? html`<${IssuesView} />` : html`<${SendView} />`}
+      ${view === "issues" ? html`<${IssuesView} />` : view === "pull" ? html`<${PullView} />` : html`<${SendView} />`}
     </div>
     <div class="buttons"><button class="btn rm-close" onClick=${() => close(null)}>${tr("閉じる")}</button></div>`;
 }

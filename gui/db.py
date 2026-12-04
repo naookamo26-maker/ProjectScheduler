@@ -1369,6 +1369,19 @@ class ProjectDatabase:
         self._commit_outside_undo(notify)
         return link_id
 
+    def store_redmine_sync_base(self, values_by_link, synced_at):
+        """結び付きごとの項目の基準値を書く（{link_id: {field: value}}。書いた項目だけを置き換える）。
+        Redmine から取り込んだ・値がそろっていると確かめた後に呼ぶ。Undo の対象外（§5-3）。"""
+        if not any(values_by_link.values()):
+            return
+        for link_id, values in values_by_link.items():
+            for field, value in values.items():
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO redmine_sync_base(link_id, field, value, synced_at) VALUES (?, ?, ?, ?)",
+                    (link_id, field, None if value is None else str(value), synced_at),
+                )
+        self._commit_outside_undo()
+
     def count_job_local_tasks(self):
         """{job_id: 固有タスクの数}（ジョブ一覧の「タスク」列のため）。"""
         return {

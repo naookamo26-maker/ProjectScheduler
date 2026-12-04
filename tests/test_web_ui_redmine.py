@@ -173,3 +173,48 @@ def test_a_missing_category_is_created_from_the_mapping(app, page, fake, opened)
     created = next(c for c in fake.categories[1] if c["name"] == "試験チーム")
     assert row.locator("select").input_value() == str(created["id"])
     assert page.locator(".rm-create-all").count() == 0
+
+
+def test_pull_status_from_redmine(app, page, fake, opened):
+    """Redmine で担当者が進めたタスクを取り込む: 取り込みの確認で一覧を見て、選んだものを取り込む（Undo 1回で戻る）。"""
+    import contextlib
+    import io
+    from unittest.mock import patch
+
+    from gui.gantt_generator import build_frames, compute_schedule_from_frames
+    from gui.plan_actions import confirm_all
+    from redmine_helpers import push, run_task
+
+    def prepare(db):
+        team = db.list_teams()[0]["id"]
+        wf = db.add_workflow("WF")
+        a = db.add_workflow_task(wf, "設計", team, 3)
+        b = db.add_workflow_task(wf, "レビュー", team, 2)
+        db.add_task_dependency(wf, a, b)
+        job = db.add_job("ジョブX", wf, db.list_milestones()[0]["id"], 1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            df = compute_schedule_from_frames(build_frames(db), verbose=False, distribution_ratio=0.7)
+        with patch("gui.plan_actions._now", return_value="2026-10-01T09:00:00"):
+            confirm_all(db, df)
+        return job, a, b
+    job, a, b = on_db(app, prepare)
+    r = app.api.call("redmine_test", [fake.base_url, API_KEY, "p1"])["result"]
+    app.api.call("redmine_save", [r["url"], API_KEY, "p1", r["project"]["id"], r["mapping"]])
+    plan = run_task(app.api, "redmine_push_plan")["result"]
+    sent = push(app.api, [i["key"] for i in plan["items"] if i["sendable"]])["result"]["results"]
+    issue_a = next(x["issue_id"] for x in sent if x["key"].endswith(f":T_{a}"))
+    fake.set_status(issue_a, 2)  # 担当者が着手した
+
+    menu(page, "ファイル", "Redmine から取り込む")
+    page.wait_for_selector(".rm-pull-table tbody tr")
+    assert page.locator(".rm-view-pull.active").count() == 1
+    assert page.locator(".rm-pull-table td.act-pull").count() == 1
+    page.click(".rm-pull")
+    page.wait_for_selector(".rm-result.ok:has-text('1件を取り込みました')")
+    status = lambda: on_db(app, lambda db: next(  # noqa: E731
+        t["status"] for t in db.list_job_tasks_with_overrides(job) if t["workflow_task_id"] == a))
+    assert status() == "in_progress"
+    # 取り込んだ後は、もう一度確認して「取り込むものはありません」
+    page.wait_for_selector(".rm-pull-table .empty-row")
+    app.api.call("undo")
+    assert status() is None

@@ -129,3 +129,7 @@ Redmine の画面で使われている言葉に合わせる（英語は Redmine 
 | 担当者 | assignee | người được giao | 指派给 |
 | 題名（チケットの題名） | subject | chủ đề | 主题 |
 | 期日 | due date | ngày hết hạn | 计划完成日期 |
+| 取り込む（Redmine の状態・実績をアプリへ） | import | nhập | 导入 |
+| 送信（アプリの日程を Redmine へ） | send | gửi | 发送 |
+| 衝突（両方で違う値に変わった項目） | conflict | xung đột | 冲突 |
+| 結び付き（タスクとチケットの対応） | link | liên kết | 关联 |
