@@ -908,5 +908,7 @@
  "確認の後にアプリで変わったため、取り込まなかったもの: {names}": "Not imported because they changed in the app after the review: {names}",
  "結び付いたタスク {n}件": "Linked tasks: {n}",
  "衝突": "Conflict",
- "選んだ {n}件を取り込む": "Import {n} selected"
+ "選んだ {n}件を取り込む": "Import {n} selected",
+ "1つのバージョンに、2つ以上のマイルストーンを対応づけることはできません。": "A version cannot be mapped to two or more milestones.",
+ "このファイルは古い形式です（ファイルのバージョン: {version}、このアプリが対応するバージョン: {supported}）。このバージョンのProjectSchedulerでは開けません。": "This file uses an old format (file version: {version}, supported by this app: {supported}). It cannot be opened with this version of ProjectScheduler."
 }

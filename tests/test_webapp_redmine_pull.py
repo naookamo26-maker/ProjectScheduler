@@ -38,6 +38,7 @@ def _set_status(fake, iid, status, at):
     """担当者がステータスを変えた（変更履歴の時刻を at にする）。"""
     fake.set_status(iid, status)
     fake.journals[iid][-1]["created_on"] = at
+    fake.issues[iid]["updated_on"] = at  # 更新日時は秒単位なので、変更履歴と同じ時刻にして確実に変える
     if fake.issues[iid]["closed_on"]:
         fake.issues[iid]["closed_on"] = at
 

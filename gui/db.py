@@ -42,7 +42,6 @@ from gui.db_schema import (  # noqa: F401
     SchemaError,
     _SCHEMA_SQL,
     check_openable,
-    migrate as _migrate_schema,
 )
 
 
@@ -103,6 +102,12 @@ def normalize_dependency_kind(dep_type, lag_days):
             tr("ラグ {lag_days} 日は範囲外です（±{MAX_LAG_DAYS}日まで）", lag_days=lag_days, MAX_LAG_DAYS=MAX_LAG_DAYS)
         )
     return dep_type, lag_days
+
+
+def _placeholder_stable_key():
+    """ジョブを挿入するときの仮の安定キー（挿入した直後に _assign_stable_key で本来の値にする。
+    stable_key は空を許さず一意なので、挿入の時点で一意な値が要る）。"""
+    return f"NEW_{uuid.uuid4().hex}"
 
 
 def _assign_stable_key(conn, job_id):
@@ -206,17 +211,14 @@ def parse_tags(tags):
     return [t.strip() for t in (tags or "").split(",") if t.strip()]
 
 
-#: job_task_overrides.status に許される値（NULL＝未着手は別途Noneで表す）。
+#: task_progress.status に許される値（未着手は行を持たず、APIでは None で表す）。
 TASK_STATUSES = ("in_progress", "done")
 
 
 def normalize_task_status(status):
     """タスクの進捗状態を検証し、None（未着手）/ "in_progress"（進行中）/
-    "done"（完了）のいずれかに正規化する。
-
-    ALTER TABLE で後から足した列にはCHECK制約を付けられないため、他の
-    後付け列（normalize_dependency_kind 等）と同様に書き込み経路で守る。
-    """
+    "done"（完了）のいずれかに正規化する（スキーマの CHECK でも守るが、利用者に
+    分かる言葉で断るため、書き込む前にも確かめる）。"""
     if status is None or status == "":
         return None
     status = str(status).strip()
@@ -313,7 +315,7 @@ class ProjectDatabase:
         # GUI側から差し込む、表示中の日程を返す callable（またはNone）。
         # (job_id, workflow_task_id) の並びを受け取り、確定行と同じ形の辞書の並び
         # （gui/plan_actions.confirmed_rows_from_result）を返す。タスクを進行中・完了に
-        # したとき、その日程を実績として記録するのに使う（_record_status_fact）。
+        # したとき、その日程を実績として記録するのに使う（_set_status）。
         # None の間は記録しない。
         self.displayed_rows_provider = None
         # 1回の操作（Undoの1単位）の通し番号と、その中で取った表示中の日程
@@ -549,7 +551,6 @@ class ProjectDatabase:
         except SchemaError as e:
             db.close()
             raise ProjectDatabaseError(str(e)) from e
-        _migrate_schema(db._conn)
         db._dirty = False
         return db
 
@@ -1286,29 +1287,76 @@ class ProjectDatabase:
     # -- Redmine 連携の接続設定（docs/redmine_integration_design.md §9） -------------------------
 
     def get_redmine_config(self):
-        """接続設定（無ければ None）。mapping は辞書にして返す。"""
+        """接続設定（無ければ None）。mapping は辞書にして返す。
+
+        mapping["milestones"]（マイルストーン → バージョン）は、結び付き（redmine_links の
+        local_kind='version'）から組み立てる。チーム・マイルストーンの対応は、今あるものだけを返す
+        （消したチーム・マイルストーンの対応は残さない）。"""
         row = self._conn.execute("SELECT * FROM redmine_config WHERE id = 1").fetchone()
         if row is None:
             return None
         result = dict(row)
         try:
-            result["mapping"] = json.loads(result.pop("mapping_json") or "{}")
+            mapping = json.loads(result.pop("mapping_json") or "{}")
         except ValueError:
-            result["mapping"] = {}
+            mapping = {}
+        teams = {str(r["id"]) for r in self._conn.execute("SELECT id FROM teams").fetchall()}
+        mapping["teams"] = {k: v for k, v in (mapping.get("teams") or {}).items() if k in teams}
+        mapping["milestones"] = {
+            str(r["milestone_id"]): r["issue_id"]
+            for r in self._conn.execute(
+                "SELECT l.milestone_id, l.issue_id FROM redmine_links l "
+                "JOIN milestones m ON m.id = l.milestone_id "
+                "WHERE l.local_kind = 'version' AND l.status = 'active'"
+            ).fetchall()
+        }
+        result["mapping"] = mapping
         return result
 
     @undoable("Redmine の接続設定を変更")
     def set_redmine_config(self, base_url, project_identifier, project_id, mapping):
-        """接続設定を保存する。同期元 ID は初めて保存したときに決めて、以後変えない。"""
+        """接続設定を保存する。同期元 ID は初めて保存したときに決めて、以後変えない。
+
+        mapping["milestones"]（マイルストーン → バージョン）は、バージョンとの結び付きとして記録する
+        （_set_version_links）。結び付きは Undo の対象外なので、保存を Undo しても対応づけは戻らない。"""
+        mapping = dict(mapping or {})
+        milestones = mapping.pop("milestones", None)
         existing = self._conn.execute("SELECT sync_origin_id FROM redmine_config WHERE id = 1").fetchone()
         origin = existing["sync_origin_id"] if existing else str(uuid.uuid4())
         self._conn.execute(
             "INSERT OR REPLACE INTO redmine_config(id, base_url, project_identifier, project_id, "
             "sync_origin_id, mapping_json) VALUES (1, ?, ?, ?, ?, ?)",
             (base_url, project_identifier, project_id, origin,
-             json.dumps(mapping or {}, ensure_ascii=False, sort_keys=True)),
+             json.dumps(mapping, ensure_ascii=False, sort_keys=True)),
         )
+        if milestones is not None:
+            self._set_version_links(milestones)
         self._commit()
+
+    def _set_version_links(self, milestones):
+        """マイルストーン → バージョンの対応（{マイルストーンの id の文字列: バージョンの id か None}）を、
+        バージョンとの結び付きにする。対応先が変わった・外したマイルストーンは、前の結び付きと基準値を消す。
+        1つのバージョンに2つのマイルストーンは対応づけられない（期日を送る先が1つに決まらないため）。"""
+        wanted = {int(ms): int(v) for ms, v in milestones.items() if v not in (None, "")}
+        targets = list(wanted.values())
+        if len(targets) != len(set(targets)):
+            raise ProjectDatabaseError(tr("1つのバージョンに、2つ以上のマイルストーンを対応づけることはできません。"))
+        current = {
+            r["milestone_id"]: r for r in self._conn.execute(
+                "SELECT id, milestone_id, issue_id FROM redmine_links WHERE local_kind = 'version'"
+            ).fetchall()
+        }
+        for ms_id, link in current.items():
+            if wanted.get(ms_id) != link["issue_id"]:
+                self._conn.execute("DELETE FROM redmine_sync_base WHERE link_id = ?", (link["id"],))
+                self._conn.execute("DELETE FROM redmine_links WHERE id = ?", (link["id"],))
+        for ms_id, version_id in wanted.items():
+            if ms_id in current and current[ms_id]["issue_id"] == version_id:
+                continue
+            self._conn.execute(
+                "INSERT INTO redmine_links(milestone_id, local_kind, issue_id) VALUES (?, 'version', ?)",
+                (ms_id, version_id),
+            )
 
     @undoable("Redmine の接続設定を削除")
     def clear_redmine_config(self):
@@ -1481,9 +1529,10 @@ class ProjectDatabase:
         name = normalize_name(name)
         try:
             cur = self._conn.execute(
-                "INSERT INTO jobs(name, workflow_id, default_milestone_id, priority, tags) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (name, workflow_id, default_milestone_id, priority, normalize_tags(tags)),
+                "INSERT INTO jobs(name, workflow_id, default_milestone_id, priority, tags, stable_key) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (name, workflow_id, default_milestone_id, priority, normalize_tags(tags),
+                 _placeholder_stable_key()),
             )
         except sqlite3.IntegrityError as e:
             raise DuplicateNameError(tr("ジョブ名 '{name}' は既に使用されています", name=name)) from e
@@ -1619,9 +1668,10 @@ class ProjectDatabase:
             n += 1
 
         cur = self._conn.execute(
-            "INSERT INTO jobs(name, workflow_id, default_milestone_id, priority, tags) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (new_name, row["workflow_id"], row["default_milestone_id"], row["priority"], row["tags"]),
+            "INSERT INTO jobs(name, workflow_id, default_milestone_id, priority, tags, stable_key) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (new_name, row["workflow_id"], row["default_milestone_id"], row["priority"], row["tags"],
+             _placeholder_stable_key()),
         )
         new_job_id = cur.lastrowid
         # 安定キーは複製元から引き継がない（別のジョブなので、配置のばらつきも別にする）
@@ -1742,12 +1792,13 @@ class ProjectDatabase:
             "o.milestone_id AS override_milestone_id, "
             "om.name AS override_milestone_name, "
             "o.team_id AS override_team_id, ot.name AS override_team_name, "
-            "o.start_pin_date, COALESCE(o.tags, '') AS tags, o.status, "
+            "o.start_pin_date, COALESCE(o.tags, '') AS tags, p.status, "
             "wt.owner_job_id IS NOT NULL AS is_local "
             "FROM jobs j "
             "JOIN workflow_tasks wt ON wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id) "
             "JOIN teams t ON t.id = wt.team_id "
             "LEFT JOIN job_task_overrides o ON o.job_id = j.id AND o.workflow_task_id = wt.id "
+            "LEFT JOIN task_progress p ON p.job_id = j.id AND p.workflow_task_id = wt.id "
             "LEFT JOIN milestones om ON om.id = o.milestone_id "
             "LEFT JOIN teams ot ON ot.id = o.team_id "
             "WHERE j.id = ?",
@@ -1764,15 +1815,21 @@ class ProjectDatabase:
         呼ぶと、ジョブが増えるほどクエリ数とソートが積み上がる。生成時に必要な
         のは「既定から外れている行」だけなので、上書きテーブル側から引く。
         ジョブのワークフローに属さない古い上書き行（ジョブのワークフローを
-        差し替えた場合などに残りうる）を拾わないよう、同じ結合条件で絞る。"""
+        差し替えた場合などに残りうる）を拾わないよう、同じ結合条件で絞る。
+
+        進み具合（task_progress）だけを持つタスクも、上書きの各列を既定値にした行として含める
+        （状態は status 列。呼び出し側は「既定から外れているタスク」を1回で受け取れる）。"""
         rows = self._conn.execute(
-            "SELECT o.job_id, o.workflow_task_id, o.is_active, o.override_days, "
+            "SELECT k.job_id, k.workflow_task_id, COALESCE(o.is_active, 1) AS is_active, o.override_days, "
             "o.milestone_id AS override_milestone_id, o.team_id AS override_team_id, "
-            "o.start_pin_date, o.tags, o.status "
-            "FROM job_task_overrides o "
-            "JOIN jobs j ON j.id = o.job_id "
-            "JOIN workflow_tasks wt ON wt.id = o.workflow_task_id "
-            "  AND wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id)"
+            "o.start_pin_date, COALESCE(o.tags, '') AS tags, p.status "
+            "FROM (SELECT job_id, workflow_task_id FROM job_task_overrides "
+            "      UNION SELECT job_id, workflow_task_id FROM task_progress) k "
+            "JOIN jobs j ON j.id = k.job_id "
+            "JOIN workflow_tasks wt ON wt.id = k.workflow_task_id "
+            "  AND wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id) "
+            "LEFT JOIN job_task_overrides o ON o.job_id = k.job_id AND o.workflow_task_id = k.workflow_task_id "
+            "LEFT JOIN task_progress p ON p.job_id = k.job_id AND p.workflow_task_id = k.workflow_task_id"
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -1780,47 +1837,55 @@ class ProjectDatabase:
     def upsert_job_task_override(self, job_id, workflow_task_id, is_active=True,
                                   override_days=None, milestone_id=None, team_id=None,
                                   start_pin_date=None, tags="", status=None):
+        """タスクの上書き（全列）と状態を書く。上書きの列がすべて既定値なら上書き行は持たない
+        （差分のみ保持）。状態は進み具合（task_progress）に書く。"""
         start_pin_date = _validate_start_pin_date(start_pin_date)
         tags = normalize_tags(tags)
         status = normalize_task_status(status)
         existing = self._conn.execute(
-            "SELECT id, status, start_pin_date FROM job_task_overrides "
+            "SELECT id, start_pin_date FROM job_task_overrides "
             "WHERE job_id = ? AND workflow_task_id = ?",
             (job_id, workflow_task_id),
         ).fetchone()
-        self._record_status_fact(job_id, workflow_task_id, existing["status"] if existing else None, status)
+        self._set_status(job_id, workflow_task_id, status)
         if start_pin_date != (existing["start_pin_date"] if existing else None):
             self._drop_draft_move(job_id, workflow_task_id)
-        if existing:
+        is_default = (bool(is_active) and override_days is None and milestone_id is None and team_id is None
+                      and start_pin_date is None and not tags)
+        if is_default:
+            self._conn.execute(
+                "DELETE FROM job_task_overrides WHERE job_id = ? AND workflow_task_id = ?",
+                (job_id, workflow_task_id),
+            )
+        elif existing:
             self._conn.execute(
                 "UPDATE job_task_overrides SET is_active = ?, override_days = ?, "
-                "milestone_id = ?, team_id = ?, start_pin_date = ?, tags = ?, status = ? "
+                "milestone_id = ?, team_id = ?, start_pin_date = ?, tags = ? "
                 "WHERE id = ?",
-                (int(is_active), override_days, milestone_id, team_id, start_pin_date,
-                 tags, status, existing["id"]),
+                (int(bool(is_active)), override_days, milestone_id, team_id, start_pin_date,
+                 tags, existing["id"]),
             )
         else:
             self._conn.execute(
                 "INSERT INTO job_task_overrides(job_id, workflow_task_id, is_active, "
-                "override_days, milestone_id, team_id, start_pin_date, tags, status) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (job_id, workflow_task_id, int(is_active), override_days, milestone_id,
-                 team_id, start_pin_date, tags, status),
+                "override_days, milestone_id, team_id, start_pin_date, tags) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (job_id, workflow_task_id, int(bool(is_active)), override_days, milestone_id,
+                 team_id, start_pin_date, tags),
             )
         self._commit()
 
     @undoable("タスク上書きを既定に戻す")
     def clear_job_task_override(self, job_id, workflow_task_id):
-        """タスクが既定値に戻った場合、上書き行自体を削除する（差分のみ保持）。"""
+        """タスクの上書きと状態を既定（上書きなし・未着手）に戻す。上書き行・進み具合の行を消す。"""
         existing = self._conn.execute(
-            "SELECT status, start_pin_date FROM job_task_overrides "
+            "SELECT start_pin_date FROM job_task_overrides "
             "WHERE job_id = ? AND workflow_task_id = ?",
             (job_id, workflow_task_id),
         ).fetchone()
-        if existing is not None:
-            self._record_status_fact(job_id, workflow_task_id, existing["status"], None)
-            if existing["start_pin_date"] is not None:
-                self._drop_draft_move(job_id, workflow_task_id)
+        self._set_status(job_id, workflow_task_id, None)
+        if existing is not None and existing["start_pin_date"] is not None:
+            self._drop_draft_move(job_id, workflow_task_id)
         self._conn.execute(
             "DELETE FROM job_task_overrides WHERE job_id = ? AND workflow_task_id = ?",
             (job_id, workflow_task_id),
@@ -1838,49 +1903,51 @@ class ProjectDatabase:
             (job_id, workflow_task_id),
         )
 
-    # 進行中・完了（実績として日程を固定する状態。gui/plan_confirmation._STARTED と同じ）
-    _STARTED_STATUSES = ("in_progress", "done")
-
-    def _record_status_fact(self, job_id, workflow_task_id, old_status, new_status):
-        """タスクの状態が変わったとき、今の日程を実績（task_facts）として記録する
-        （未着手に戻したら記録を消す）。
+    def _set_status(self, job_id, workflow_task_id, new_status):
+        """タスクの状態を変える（task_progress）。着手したときは今の日程を実績として記録し、
+        未着手に戻したら行ごと消す。
 
         進行中・完了のタスクは実績の日程に固定して計算する（gui/plan_confirmation.
         PlanState.facts）。状態を変えてもバーが動かないよう、状態を変える直前に表示
         していた日程（displayed_rows_provider が返す）を記録する。
 
         - 確定した計画（confirmed_schedule）とは別に持つ。確定していない計画・確定後に
-          足したタスクでも記録する（以前は確定行に書いていたので、確定行の無いタスクは
-          記録できず、後の編集で完了のタスクが動いていた）
+          足したタスクでも記録する
         - 進行中→完了では開始日を残し、終了日を今の表示（開始日＋今の日数）にする
         - 表示中の日程が得られない（検証エラーで計算できない、GUIを介さない利用）ときは
-          確定した日程を使い、それも無ければ記録しない"""
-        was_started = old_status in self._STARTED_STATUSES
-        now_started = new_status in self._STARTED_STATUSES
-        if old_status == new_status or not (was_started or now_started):
-            return
+          確定した日程を使い、それも無ければ日付を記録しない（状態だけを持つ）"""
         key = (job_id, workflow_task_id)
-        if not now_started:
-            self._conn.execute(
-                "DELETE FROM task_facts WHERE job_id = ? AND workflow_task_id = ?", key
-            )
+        existing = self._conn.execute(
+            "SELECT status, start_date FROM task_progress WHERE job_id = ? AND workflow_task_id = ?", key
+        ).fetchone()
+        if (existing["status"] if existing else None) == new_status:
+            return
+        if new_status is None:
+            self._conn.execute("DELETE FROM task_progress WHERE job_id = ? AND workflow_task_id = ?", key)
             return
         row = self._displayed_row(key)
         if row is None:
             row = self._conn.execute(
                 "SELECT * FROM confirmed_schedule WHERE job_id = ? AND workflow_task_id = ?", key
             ).fetchone()
-            if row is None:
-                return
-        existing = self._conn.execute(
-            "SELECT start_date FROM task_facts WHERE job_id = ? AND workflow_task_id = ?", key
-        ).fetchone()
-        start = existing["start_date"] if existing is not None and was_started else row["start_date"]
+        if row is None:
+            if existing is None:
+                self._conn.execute(
+                    "INSERT INTO task_progress(job_id, workflow_task_id, status) VALUES (?, ?, ?)",
+                    (*key, new_status),
+                )
+            else:
+                self._conn.execute(
+                    "UPDATE task_progress SET status = ? WHERE job_id = ? AND workflow_task_id = ?",
+                    (new_status, *key),
+                )
+            return
+        start = existing["start_date"] if existing is not None and existing["start_date"] else row["start_date"]
         end = max(row["end_date"], (date.fromisoformat(start) + timedelta(days=1)).isoformat())
         self._conn.execute(
-            "INSERT OR REPLACE INTO task_facts(job_id, workflow_task_id, start_date, end_date, days, team_id) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (job_id, workflow_task_id, start, end, int(row["days"]), row["team_id"]),
+            "INSERT OR REPLACE INTO task_progress(job_id, workflow_task_id, status, start_date, end_date, days, team_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (*key, new_status, start, end, max(1, int(row["days"])), row["team_id"]),
         )
 
     def _displayed_row(self, key):
@@ -1908,8 +1975,9 @@ class ProjectDatabase:
         のものだけ（ワークフローを差し替えたジョブの古い行は拾わない）。"""
         rows = self._conn.execute(
             "SELECT f.job_id, f.workflow_task_id, f.start_date, f.end_date, f.days, f.team_id "
-            "FROM task_facts f JOIN jobs j ON j.id = f.job_id "
-            "JOIN workflow_tasks wt ON wt.id = f.workflow_task_id AND wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id)"
+            "FROM task_progress f JOIN jobs j ON j.id = f.job_id "
+            "JOIN workflow_tasks wt ON wt.id = f.workflow_task_id AND wt.workflow_id = j.workflow_id AND (wt.owner_job_id IS NULL OR wt.owner_job_id = j.id) "
+            "WHERE f.start_date IS NOT NULL"
         ).fetchall()
         return [dict(r) for r in rows]
 
@@ -1921,31 +1989,25 @@ class ProjectDatabase:
         の翌日）。進行中のタスクは開始日だけを使うので、end_date・days は省略してよい
         （記録済みの値を残し、開始日より前にならないようにだけ直す）。休業日でもその
         まま記録する（実際に作業した日なので）。"""
-        status = self._conn.execute(
-            "SELECT status FROM job_task_overrides WHERE job_id = ? AND workflow_task_id = ?",
+        existing = self._conn.execute(
+            "SELECT end_date, days, team_id FROM task_progress WHERE job_id = ? AND workflow_task_id = ?",
             (job_id, workflow_task_id),
         ).fetchone()
-        if status is None or status["status"] not in self._STARTED_STATUSES:
+        if existing is None:
             raise ProjectDatabaseError(tr("実績の日付は、進行中・完了のタスクだけに記録できます"))
         start = _parse_iso_date(start_date, tr("実績の開始日"))
-        existing = self._conn.execute(
-            "SELECT end_date, days, team_id FROM task_facts WHERE job_id = ? AND workflow_task_id = ?",
-            (job_id, workflow_task_id),
-        ).fetchone()
         if end_date is not None:
             end = _parse_iso_date(end_date, tr("実績の終了日"))
             if end <= start:
                 raise ProjectDatabaseError(tr("実績の終了日は、開始日以降にしてください"))
         else:
-            end = date.fromisoformat(existing["end_date"]) if existing is not None else start
+            end = date.fromisoformat(existing["end_date"]) if existing["end_date"] else start
             end = max(end, start + timedelta(days=1))
         if days is None:
-            days = existing["days"] if existing is not None else 1
-        team_id = existing["team_id"] if existing is not None else None
+            days = existing["days"] or 1
         self._conn.execute(
-            "INSERT OR REPLACE INTO task_facts(job_id, workflow_task_id, start_date, end_date, days, team_id) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (job_id, workflow_task_id, start.isoformat(), end.isoformat(), max(1, int(days)), team_id),
+            "UPDATE task_progress SET start_date = ?, end_date = ?, days = ? WHERE job_id = ? AND workflow_task_id = ?",
+            (start.isoformat(), end.isoformat(), max(1, int(days)), job_id, workflow_task_id),
         )
         self._commit()
 
@@ -1977,13 +2039,19 @@ class ProjectDatabase:
             raise ProjectDatabaseError(tr("タスク上書きに無い項目です: {value}", value=', '.join(sorted(unknown))))
         row = self._conn.execute(
             "SELECT is_active, override_days, milestone_id, team_id, start_pin_date, "
-            "COALESCE(tags, '') AS tags, status "
+            "COALESCE(tags, '') AS tags "
             "FROM job_task_overrides WHERE job_id = ? AND workflow_task_id = ?",
+            (job_id, workflow_task_id),
+        ).fetchone()
+        progress = self._conn.execute(
+            "SELECT status FROM task_progress WHERE job_id = ? AND workflow_task_id = ?",
             (job_id, workflow_task_id),
         ).fetchone()
         values = dict(self._OVERRIDE_DEFAULTS)
         if row is not None:
             values.update(dict(row))
+        if progress is not None:
+            values["status"] = progress["status"]
             values["is_active"] = bool(values["is_active"])
         values.update(fields)
         values["is_active"] = bool(values["is_active"])
@@ -1996,7 +2064,7 @@ class ProjectDatabase:
         values["status"] = normalize_task_status(values["status"])
 
         if values == self._OVERRIDE_DEFAULTS:
-            if row is not None:
+            if row is not None or progress is not None:
                 self.clear_job_task_override(job_id, workflow_task_id)
         else:
             self.upsert_job_task_override(job_id, workflow_task_id, **values)
@@ -2168,7 +2236,7 @@ class ProjectDatabase:
     def clear_confirmation(self):
         """プロジェクト全体を未確定に戻す（手動ピン・進捗は残す）。変更案の記録と基準日も消す。
 
-        進行中・完了のタスクの実績（task_facts）は確定とは別に持っているので残る。
+        進行中・完了のタスクの実績（task_progress）は確定とは別に持っているので残る。
         実施した事実なので、未確定に戻してもその日程で固定したまま計算する
         （gui/plan_confirmation.PlanState.facts）。"""
         self._conn.execute("DELETE FROM confirmed_schedule")
@@ -2246,17 +2314,16 @@ class ProjectDatabase:
         if row is None:
             raise ProjectDatabaseError(tr("破棄して戻す先（最後に確定した時点の状態）がありません"))
         snapshot = row["snapshot"]
-        kept = None if restore_statuses else self._statuses_and_facts(self._conn)
+        kept = None if restore_statuses else self._progress_rows(self._conn)
         kept_links = self._capture_undo_excluded(self._DISCARD_EXCLUDED_TABLES)
         before = self._conn.serialize()
         self._conn.deserialize(zlib.decompress(snapshot))
         self._conn.execute("PRAGMA foreign_keys = ON")
         try:
-            _upgrade_snapshot_schema(self._conn)
             self._restore_undo_excluded(kept_links)
             self._restore_kept_changes_after_discard(snapshot)
             if kept is not None:
-                self._reapply_statuses_and_facts(*kept)
+                self._reapply_progress(kept)
         except BaseException:
             # 途中で失敗したら、破棄する前の状態へ丸ごと戻す。deserialize() は
             # トランザクションの巻き戻しでは戻らないため、そのままだと半端な状態が残る。
@@ -2277,23 +2344,15 @@ class ProjectDatabase:
         )
 
     @staticmethod
-    def _statuses_and_facts(conn):
-        """({(job_id, workflow_task_id): 状態}（進行中・完了のもの）, {同: 実績の行})。"""
-        statuses = {
-            (r["job_id"], r["workflow_task_id"]): r["status"]
-            for r in conn.execute(
-                "SELECT job_id, workflow_task_id, status FROM job_task_overrides "
-                "WHERE status IN ('in_progress', 'done')"
-            ).fetchall()
-        }
-        facts = {
+    def _progress_rows(conn):
+        """{(job_id, workflow_task_id): 進み具合の行（状態と実績）}。"""
+        return {
             (r["job_id"], r["workflow_task_id"]): dict(r)
-            for r in conn.execute("SELECT * FROM task_facts").fetchall()
+            for r in conn.execute("SELECT * FROM task_progress").fetchall()
         }
-        return statuses, facts
 
-    def _reapply_statuses_and_facts(self, statuses, facts):
-        """discard_draft() で、破棄する前の状態と実績を戻したDBへ入れ直す（破棄で
+    def _reapply_progress(self, progress):
+        """discard_draft() で、破棄する前の進み具合（状態と実績）を、戻したDBへ入れ直す（破棄で
         消えたジョブ・タスクの分は捨てる）。"""
         tasks = {
             (r["job_id"], r["workflow_task_id"])
@@ -2303,34 +2362,14 @@ class ProjectDatabase:
             ).fetchall()
         }
         teams = {r["id"] for r in self._conn.execute("SELECT id FROM teams").fetchall()}
-        self._conn.execute("UPDATE job_task_overrides SET status = NULL WHERE status IS NOT NULL")
-        for key, status in statuses.items():
+        self._conn.execute("DELETE FROM task_progress")
+        for key, row in progress.items():
             if key not in tasks:
                 continue
-            updated = self._conn.execute(
-                "UPDATE job_task_overrides SET status = ? WHERE job_id = ? AND workflow_task_id = ?",
-                (status, *key),
-            ).rowcount
-            if not updated:
-                self._conn.execute(
-                    "INSERT INTO job_task_overrides(job_id, workflow_task_id, is_active, status) "
-                    "VALUES (?, ?, 1, ?)",
-                    (*key, status),
-                )
-        # 状態を消しただけで既定値に戻った上書き行は持たない（差分のみ保持）
-        self._conn.execute(
-            "DELETE FROM job_task_overrides WHERE is_active = 1 AND override_days IS NULL "
-            "AND milestone_id IS NULL AND team_id IS NULL AND start_pin_date IS NULL "
-            "AND COALESCE(tags, '') = '' AND status IS NULL"
-        )
-        self._conn.execute("DELETE FROM task_facts")
-        for key, fact in facts.items():
-            if key not in tasks or key not in statuses:
-                continue
-            fact = dict(fact)
-            if fact["team_id"] not in teams:
-                fact["team_id"] = None
-            _insert_row(self._conn, "task_facts", fact)
+            row = dict(row)
+            if row["team_id"] not in teams:
+                row["team_id"] = None
+            _insert_row(self._conn, "task_progress", row)
 
     def status_changes_since_base(self):
         """最後に確定した時点から、状態・実績が変わったタスクの数（破棄の確認画面で
@@ -2340,15 +2379,11 @@ class ProjectDatabase:
             return 0
         base = _open_snapshot(row["snapshot"])
         try:
-            was_statuses, was_facts = self._statuses_and_facts(base)
+            was = self._progress_rows(base)
         finally:
             base.close()
-        now_statuses, now_facts = self._statuses_and_facts(self._conn)
-        keys = set(was_statuses) | set(now_statuses) | set(was_facts) | set(now_facts)
-        return sum(
-            1 for k in keys
-            if was_statuses.get(k) != now_statuses.get(k) or was_facts.get(k) != now_facts.get(k)
-        )
+        now = self._progress_rows(self._conn)
+        return sum(1 for k in set(was) | set(now) if was.get(k) != now.get(k))
 
     def _set_override_milestone(self, job_id, workflow_task_id, milestone_id):
         """上書き行のマイルストーンだけを差し替える（他の列には触れない）。
@@ -2950,18 +2985,6 @@ class ProjectDatabase:
 # -- 破棄用のスナップショット（draft_base）の読み書き --------------------------------
 
 
-def _upgrade_snapshot_schema(conn):
-    """読み込んだスナップショット（conn）が古いスキーマなら今の形に移す。
-
-    draft_base には確定した時点のDB全体が入っているので、古いバージョンで確定した
-    ファイルでは、その時点のスキーマのまま残っている。そのまま戻すと、今のスキーマに
-    ある表（例: task_facts）が無くなってしまう。"""
-    conn.row_factory = sqlite3.Row
-    row = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_version'").fetchone()
-    if row is None or row["value"] != SCHEMA_VERSION:
-        _migrate_schema(conn)
-
-
 def _snapshot_signatures(conn):
     """接続 conn（破棄用のスナップショット等）の、全タスクの入力の指紋
     （gui/plan_confirmation.task_signatures と同じもの）。"""
@@ -2977,7 +3000,6 @@ def _open_snapshot(blob):
     base = sqlite3.connect(":memory:")
     base.row_factory = sqlite3.Row
     base.deserialize(zlib.decompress(blob))
-    _upgrade_snapshot_schema(base)
     return base
 
 
@@ -3231,8 +3253,8 @@ class _DraftBaseMerger:
                 )
                 _insert_row(self.base, "task_dependencies", _row_values(d, drop=("id",)))
 
-        # 実績
-        self.base.execute(f"DELETE FROM task_facts WHERE {where}", key)
-        for f in self._current(f"SELECT * FROM task_facts WHERE {where}", key):
+        # 進み具合（状態と実績）
+        self.base.execute(f"DELETE FROM task_progress WHERE {where}", key)
+        for f in self._current(f"SELECT * FROM task_progress WHERE {where}", key):
             self.ensure_team(f["team_id"])
-            _insert_row(self.base, "task_facts", _row_values(f))
+            _insert_row(self.base, "task_progress", _row_values(f))

@@ -311,23 +311,3 @@ def test_a_pin_set_after_moving_a_task_in_a_draft_takes_effect(tmp_path):
     assert _pos(db)[key][0] == "2027-02-02"
 
 
-def test_migrating_a_v18_file_moves_the_recorded_dates_into_task_facts(tmp_path):
-    """v18 までは進行中・完了のタスクの日程を確定行に書いていた。開くと実績へ写し、
-    確定していないファイルに残っていた確定行（実績だけ）は消す。"""
-    from gui.db_schema import migrate
-
-    db, ids = _project(tmp_path)
-    key = (ids["jobs"][0], ids["t"][0])
-    db.update_job_task_override_fields(*key, status="done")
-    conn = db._conn
-    conn.execute("DROP TABLE task_facts")
-    conn.execute(
-        "INSERT INTO confirmed_schedule(job_id, workflow_task_id, start_date, end_date, days, team_id, "
-        "input_signature) VALUES (?, ?, '2026-10-05', '2026-10-08', 3, ?, 'x')", (*key, ids["team"]),
-    )
-    conn.execute("UPDATE schema_meta SET value = '18' WHERE key = 'schema_version'")
-    conn.commit()
-    migrate(conn)
-    assert [(f["job_id"], f["workflow_task_id"], f["start_date"], f["end_date"]) for f in db.list_task_facts()] \
-        == [(*key, "2026-10-05", "2026-10-08")]
-    assert db.list_confirmed_schedule() == []

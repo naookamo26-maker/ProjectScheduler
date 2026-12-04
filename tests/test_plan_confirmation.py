@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 pd = pytest.importorskip("pandas")
 
 from gui.db import ProjectDatabase  # noqa: E402
-from gui.db_schema import SCHEMA_VERSION  # noqa: E402
 
 # 分類: scheduler（スケジューリング結果の比較に pandas が要る）
 pytestmark = pytest.mark.scheduler
@@ -34,33 +33,6 @@ def _schedule(frames, **kwargs):
     with contextlib.redirect_stdout(io.StringIO()):
         df = compute_schedule_from_frames(frames, verbose=False, **kwargs)
     return df.sort_values(["Job_ID", "Task_ID"]).reset_index(drop=True)
-
-
-def test_migrating_to_v17_keeps_every_scheduled_date(tmp_path):
-    """旧形式（v16）のファイルを開くと v17 に移行され、既存ジョブの安定キーには
-    今の内部IDの文字列が入る。スケジューラはこれまで Job_ID をばらつきの種に
-    していたので、移行しただけでは1件も日程が動かない。"""
-    from gui.gantt_generator import build_frames
-
-    path = tmp_path / "sample.pschedule"
-    shutil.copy(SAMPLE, path)
-    db = ProjectDatabase.open_existing(str(path))
-    try:
-        assert SCHEMA_VERSION == "23"
-        jobs = db.list_jobs()
-        assert all(j["stable_key"] == f"JOB_{j['id']:03d}" for j in jobs)
-
-        frames = build_frames(db)
-        migrated = _schedule(frames)
-        # 移行前と同じ条件（安定キー無し＝Job_ID を種にする）で計算した結果と一致する
-        legacy_frames = dict(frames, jobs=frames["jobs"].drop(columns=["Jitter_Key"]))
-        legacy = _schedule(legacy_frames)
-        pd.testing.assert_frame_equal(
-            migrated[["Job_ID", "Task_ID", "Start_Date", "End_Date"]],
-            legacy[["Job_ID", "Task_ID", "Start_Date", "End_Date"]],
-        )
-    finally:
-        db.close()
 
 
 def test_new_and_duplicated_jobs_get_their_own_stable_keys(tmp_path):

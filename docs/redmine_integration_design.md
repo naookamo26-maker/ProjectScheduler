@@ -3,7 +3,7 @@
 > 状態: **設計案（未着手）**。2026-12-02 に利用者の回答を反映（§12）。`docs/roadmap.md` §5（進捗の外部連携）を Redmine について具体化したもの。
 > §5 の「片方向 push（計画）＋片方向 pull（実績）に割り切る」を、**双方で編集されることを前提に**
 > 「項目ごとに正を決め、計画に関わる外部の編集は変更案として受け止める」形へ改める。
-> §8（確定と変更案）・v19 の実績（`task_facts`）が入ったことで、それが可能になった。
+> §8（確定と変更案）・実績（`task_progress`。v19 で入り、v24 で状態と1つにした）が入ったことで、それが可能になった。
 
 ---
 
@@ -42,7 +42,7 @@
 | 所要日数（営業日） | カスタムフィールド「計画日数」 | `estimated_hours` は使わない（下記） |
 | 確定した日程 `confirmed_schedule` | `start_date` / `due_date` | 終了日の変換は §6 |
 | 状態 `job_task_overrides.status`（未着手／進行中／完了） | ステータス（`is_closed` を持つ） | 対応表を設定で持つ |
-| 実績 `task_facts` | ステータスの変更履歴（journals）・`closed_on` | |
+| 実績 `task_progress` | ステータスの変更履歴（journals）・`closed_on` | |
 | タスク間・ジョブ間の依存 | **書き出さない**（または `relates`） | `precedes` は Redmine が後続を自動でずらし、計画と喧嘩する |
 | （無い） | 担当者・作業時間・コメント・添付 | Redmine 側の自由。取り込まない（担当者は表示だけ） |
 
@@ -96,7 +96,7 @@ Redmine 側の見積との差は、必要になれば比較表示する。
 | バージョン（マイルストーン） | A | 送る | 差分を見せるだけ |
 | チーム（カテゴリ等） | A | 送る | 差分を見せるだけ |
 | ステータス（状態） | **S** | アプリで状態を変えたら送る | 3者比較で取り込む |
-| 実績の開始日・終了日 | R（S に近い） | アプリで直した実績は送らない（Redmine に実績の欄が無いため） | ステータス変更の履歴・`closed_on` から `task_facts` を作る。アプリで手直しした実績は上書きしない（§5-2） |
+| 実績の開始日・終了日 | R（S に近い） | アプリで直した実績は送らない（Redmine に実績の欄が無いため） | ステータス変更の履歴・`closed_on` から `task_progress` の実績を作る。アプリで手直しした実績は上書きしない（§5-2） |
 | 進捗率 `done_ratio` | R | 書かない | 表示だけ（将来、残日数の近似に使う。roadmap §5-6） |
 | 担当者 | R | 書かない | 表示だけ |
 | 依存関係 | A | 書かない（`relates` に留める案もある） | 取り込まない |
@@ -149,11 +149,11 @@ Redmine 側の見積との差は、必要になれば比較表示する。
 「最後に更新した方が勝つ」（更新時刻での自動解決）は**採らない**。時刻は PC と Redmine で
 ずれるうえ、勝ち負けが利用者に見えないため。
 
-### 5-2. 実績（`task_facts`）の扱い
+### 5-2. 実績（`task_progress`）の扱い
 
 実績はアプリでも手直しできる（タスクの編集ウィンドウ）。Redmine の履歴から作った値と
-手直しした値を区別するため、`task_facts` 自体は変えず、基準値テーブルに「Redmine から作った
-実績の値」を持つ。今の `task_facts` が基準値と違えば「アプリで手直し済み」とみなし、Redmine の
+手直しした値を区別するため、`task_progress` 自体は変えず、基準値テーブルに「Redmine から作った
+実績の値」を持つ。今の `task_progress` が基準値と違えば「アプリで手直し済み」とみなし、Redmine の
 履歴が変わっても上書きしない（上の表の「L が違う」にそのまま当たる）。
 
 ### 5-3. 基準値は Undo の対象外にする
@@ -339,7 +339,7 @@ CREATE TABLE redmine_config (
     base_url TEXT NOT NULL,
     project_identifier TEXT NOT NULL,
     sync_origin_id TEXT NOT NULL,          -- ファイルごとの UUID（§7-5）
-    mapping_json TEXT NOT NULL DEFAULT '{}' -- ステータス・チーム・カスタムフィールドの対応
+    mapping_json TEXT NOT NULL DEFAULT '{}' -- ステータス・チーム・カスタムフィールドの対応（マイルストーン → バージョンは redmine_links）
 );
 
 -- タスク ↔ チケットの対応（1:N 可）。Undo の対象外（§5-3）。
@@ -449,7 +449,7 @@ ALTER TABLE workflow_tasks ADD COLUMN owner_job_id INTEGER
 タスクとして持つ。
 
 **別テーブル（`job_extra_tasks` など）にしない理由**: 確定（`confirmed_schedule`）・変更案
-（`draft_moves`）・実績（`task_facts`）・上書き（`job_task_overrides`）・ジョブ間の依存
+（`draft_moves`）・実績（`task_progress`）・上書き（`job_task_overrides`）・ジョブ間の依存
 （`job_external_dependencies`）・状態は、すべて `(job_id, workflow_task_id)` をキーにしている。
 所有ジョブの列を足すだけなら、これらがすべて**そのまま**ジョブ固有のタスクにも効く。別テーブルに
 すると、これらすべてに並行するテーブルと分岐が要り、確定・変更案の不変条件を二重に守ることになる。

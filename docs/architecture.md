@@ -1328,15 +1328,14 @@ DBを読み込み直した（`deserialize`）後は、コミットしていな�
 読み込みはトランザクションの巻き戻しでは戻らないため。回帰テストは
 `tests/test_db_robustness.py`・`tests/test_task_facts.py`。
 
-**実績（`task_facts`、v19）**: タスクを進行中・完了にしたとき（`upsert_job_task_override` /
-`clear_job_task_override` で状態が変わるとき）、`_record_status_fact` がそのときの日程を
-実績として記録する（未着手に戻したら消す）。日程は `gui/main.py` が `displayed_rows_provider`
+**実績（`task_progress`。v19 で `task_facts` として入り、v24 で状態と1つの表にした）**: タスクを
+進行中・完了にしたとき（`upsert_job_task_override` / `clear_job_task_override` で状態が変わるとき）、
+`_set_status` が状態と一緒にそのときの日程を実績として記録する（未着手に戻したら行ごと消す）。日程は `gui/main.py` が `displayed_rows_provider`
 として渡す——最新の計算結果があればそれ、古ければその場で計算する（`ScheduleCache.compute_now`。
 ガントチャートを開かずにジョブ作成タブで完了にしても記録するため）。複数のタスクをまとめて
 変えるときは、1回の操作（Undoの1単位）の中で最初に取った日程を使い回す（`_displayed_row`）。
 実績は確定行とは別に持つ（v18 までは確定行に書いていたので、確定していない計画・確定後に
-足したタスクでは記録できず、後の編集で完了のタスクが動いた）。v18 のファイルは開くときに
-確定行から写す。進行中・完了のタスクは実績で固定して計算する（`build_plan` の
+足したタスクでは記録できず、後の編集で完了のタスクが動いた）。進行中・完了のタスクは実績で固定して計算する（`build_plan` の
 `fact_value`）: 進行中は開始日だけ（日数・チームは今の入力に従う。延ばせる）、完了は
 開始日〜終了日そのもの。どちらも休業日でも次の稼働日へ送らない（スケジューラの任意列
 `Start_Pin_Exact`・`Fixed_End_Date`）ので、休業日を後から足しても・年をまたいでも動かない。

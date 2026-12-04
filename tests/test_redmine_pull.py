@@ -18,8 +18,9 @@ def issue(iid, status=1, parent=None, created="2026-10-01T03:00:00Z", closed=Non
     return i
 
 
-def to_status(status, at):
-    return {"created_on": at, "details": [{"property": "attr", "name": "status_id", "new_value": str(status)}]}
+def to_status(status, at, old=None):
+    return {"created_on": at, "details": [{"property": "attr", "name": "status_id", "new_value": str(status),
+                                           "old_value": None if old is None else str(old)}]}
 
 
 def task(status=None, fact=None, issue_id=10, link_id=1):
@@ -69,6 +70,18 @@ def test_created_in_a_started_status_falls_back_to_created_on():
     item = plan_one(task(), group, journals={10: [], 11: []})
     assert item.remote_state == "in_progress"
     assert item.remote_fact["start"] == "2026-10-04"
+
+
+def test_created_started_then_closed_starts_at_creation():
+    """着手の状態で作った分割を後で閉じた: 開始は作成日時（閉じた日ではない）。"""
+    group = [issue(10), issue(11, status=5, parent=10, created="2026-10-04T03:00:00Z", closed="2026-10-09T03:00:00Z")]
+    item = plan_one(task(), group, journals={10: [], 11: [to_status(5, "2026-10-09T03:00:00Z", old=2)]})
+    assert item.remote_fact["start"] == "2026-10-04"
+    # 新規で作って、後で着手した: 開始は着手した日
+    group = [issue(10), issue(11, status=5, parent=10, created="2026-10-01T03:00:00Z", closed="2026-10-09T03:00:00Z")]
+    item = plan_one(task(), group, journals={10: [], 11: [to_status(2, "2026-10-03T03:00:00Z", old=1),
+                                                          to_status(5, "2026-10-09T03:00:00Z", old=2)]})
+    assert item.remote_fact["start"] == "2026-10-03"
 
 
 def test_missing_status_base_is_taken_as_not_started():

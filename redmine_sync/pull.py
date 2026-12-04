@@ -141,14 +141,18 @@ def seen_marker(group: list[dict[str, Any]]) -> str:
 
 
 def started_at(issue: dict[str, Any], journals: list[dict[str, Any]] | None, status_map: dict[str, str]) -> str | None:
-    """そのチケットに最初に着手した時刻（ステータスの変更履歴から。無ければ、着手の状態なら作成日時）。"""
-    for j in sorted(journals or [], key=lambda j: j.get("created_on") or ""):
-        for d in j.get("details") or []:
-            if d.get("property") == "attr" and d.get("name") == "status_id" \
-                    and status_map.get(str(d.get("new_value"))) in STARTED:
-                return j.get("created_on")
-    if issue_state(issue, status_map) in STARTED:
+    """そのチケットに最初に着手した時刻。作られたときから着手の状態なら作成日時、そうでなければ
+    ステータスの変更履歴で最初に着手の状態になった時刻（作られたときの状態は、最初のステータスの変更の
+    「変更前」の値。変更が無ければ今の状態）。"""
+    changes = [(j.get("created_on"), d) for j in sorted(journals or [], key=lambda j: j.get("created_on") or "")
+               for d in j.get("details") or []
+               if d.get("property") == "attr" and d.get("name") == "status_id"]
+    initial = status_map.get(str(changes[0][1].get("old_value"))) if changes else issue_state(issue, status_map)
+    if initial in STARTED:
         return issue.get("created_on")
+    for at, d in changes:
+        if status_map.get(str(d.get("new_value"))) in STARTED:
+            return at
     return None
 
 

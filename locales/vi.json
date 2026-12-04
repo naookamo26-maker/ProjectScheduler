@@ -908,5 +908,7 @@
  "確認の後にアプリで変わったため、取り込まなかったもの: {names}": "Không nhập vì đã thay đổi trong ứng dụng sau khi kiểm tra: {names}",
  "結び付いたタスク {n}件": "Tác vụ đã liên kết: {n}",
  "衝突": "Xung đột",
- "選んだ {n}件を取り込む": "Nhập {n} mục đã chọn"
+ "選んだ {n}件を取り込む": "Nhập {n} mục đã chọn",
+ "1つのバージョンに、2つ以上のマイルストーンを対応づけることはできません。": "Không thể ánh xạ một phiên bản với hai mốc trở lên.",
+ "このファイルは古い形式です（ファイルのバージョン: {version}、このアプリが対応するバージョン: {supported}）。このバージョンのProjectSchedulerでは開けません。": "Tệp này dùng định dạng cũ (phiên bản tệp: {version}, ứng dụng này hỗ trợ: {supported}). Không thể mở bằng phiên bản ProjectScheduler này."
 }

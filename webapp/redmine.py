@@ -363,7 +363,7 @@ _PLAN_ATTR = "_redmine_push_plan"
 
 def _ps_key(job, task_id=None):
     """PS キー（チケットのカスタムフィールド「PSキー」に書く、アプリ側の識別子）。"""
-    key = job["stable_key"] or f"JOB_{job['id']:03d}"
+    key = job["stable_key"]
     return key if task_id is None else f"{key}:T_{task_id}"
 
 
