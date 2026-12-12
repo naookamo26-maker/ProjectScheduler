@@ -54,6 +54,7 @@ class Api:
             on_change=self._db_changed, displayed_rows_provider=self._displayed_task_rows)
         self.worker = None  # プロジェクトを開くたびに作り直す
         self.quit_hook = None  # 窓を閉じる処理（webapp/main.py が入れる）
+        self.agent_last_edit = None  # エージェントが最後に書いた変更 (revision, Undo の名前)（webapp/agent.py）
         self._db_thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="db")
         self._closed = False
         self._lock = threading.Lock()
@@ -116,6 +117,7 @@ class Api:
         """プロジェクトを開き直したときに、日程の計算役も作り直す。"""
         if self.worker is not None:
             self.worker.shutdown()
+        self.agent_last_edit = None
         self.worker = ScheduleWorker(self.session.db, on_updated=lambda: self.events.emit("schedule_updated"))
 
     def shutdown(self):

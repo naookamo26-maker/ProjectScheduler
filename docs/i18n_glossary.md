@@ -108,6 +108,7 @@ GUIの文言とメッセージを英語・ベトナム語・中国語（簡体�
 | 保存 / 保存しない | Save / Don't save | Lưu / Không lưu | 保存 / 不保存 |
 | 表示テーマ（システムに合わせる / ライト / ダーク） | Theme (Follow system / Light / Dark) | Giao diện (Theo hệ thống / Sáng / Tối) | 主题（跟随系统 / 浅色 / 深色） |
 | Web 版 | web version | phiên bản web | Web 版 |
+| AI エージェント（HTTP API から計画を読み書きするプログラム。`docs/api.md`） | AI agent | tác tử AI | AI 代理 |
 
 ## Redmine 連携
 
