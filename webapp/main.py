@@ -12,6 +12,10 @@ Web 版の起動（docs/web_migration_plan.md 1-1）。
   （長めに待つ問い合わせ）。ダイアログは使えないので、画面がパスを尋ねる
 - どちらも、PC 内の他のプログラムや他のサイトから勝手に呼ばれないよう、起動のたびに作る
   合言葉（トークン）を画面に埋め込み、呼び出しに添えさせる（ブラウザ）。窓は js_api なので不要
+
+AI エージェント・スクリプト向けの API（`/api/agent/…`、webapp/agent.py・docs/api.md）は、どちらの起動でも
+同じ HTTP サーバーで受ける（窓の版では、そのためだけに裏でサーバーを動かす）。居場所と合言葉は
+`~/.projectscheduler_server.json` に書き出す。`--no-agent-api` で出さない。
 """
 
 import argparse
@@ -27,12 +31,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import i18n
+from webapp import agent
 from webapp.api import Api
 from webapp.settings import AppSettings
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 TOKEN_PLACEHOLDER = "__API_TOKEN__"
+AGENT_PREFIX = "/api/agent/"
 FILE_TYPES = ("Project Scheduler Files (*.pschedule)", "All files (*.*)")
 
 
@@ -71,14 +77,21 @@ def make_server(api, port=0, token=None, directory=None):
                        "application/json; charset=utf-8")
 
         def _authorized(self):
-            return self._host_ok() and secrets.compare_digest(
-                self.headers.get("X-Api-Token") or "", token)
+            given = self.headers.get("X-Api-Token") or ""
+            bearer = self.headers.get("Authorization") or ""
+            if not given and bearer.lower().startswith("bearer "):
+                given = bearer[7:].strip()
+            return self._host_ok() and secrets.compare_digest(given, token)
 
         def do_GET(self):
             if not self._host_ok():
                 self.send_error(403)
                 return
             url = urlsplit(self.path)
+            if url.path.startswith(AGENT_PREFIX):
+                params = {k: v[-1] for k, v in parse_qs(url.query).items()}
+                self._agent("GET", url.path, params)
+                return
             if url.path == "/api/events":
                 if not self._authorized():
                     self.send_error(403)
@@ -102,8 +115,32 @@ def make_server(api, port=0, token=None, directory=None):
                 body = body.replace(TOKEN_PLACEHOLDER.encode(), token.encode())
             self._send(200, body, ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
 
+        def _agent(self, method, path, params):
+            """エージェント向けの API（webapp/agent.py・docs/api.md）。合言葉は X-Api-Token か
+            Authorization: Bearer で渡す（~/.projectscheduler_server.json に書いてある）。"""
+            if not self._authorized():
+                self._json({"error": "forbidden: send the token in X-Api-Token", "code": "forbidden"}, 403)
+                return
+            status, body = agent.handle(api, method, path[len(AGENT_PREFIX):], params)
+            self._json(body, status)
+
         def do_POST(self):
-            if urlsplit(self.path).path != "/api/call" or not self._authorized():
+            path = urlsplit(self.path).path
+            if path.startswith(AGENT_PREFIX):
+                if not self._host_ok():
+                    self.send_error(403)
+                    return
+                raw = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
+                try:
+                    params = json.loads(raw or b"{}")
+                except ValueError:
+                    params = None
+                if not isinstance(params, dict):
+                    self._json({"error": "bad request: JSON object expected", "code": "bad_request"}, 400)
+                    return
+                self._agent("POST", path, params)
+                return
+            if path != "/api/call" or not self._authorized():
                 self.send_error(403)
                 return
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
@@ -124,9 +161,11 @@ def make_server(api, port=0, token=None, directory=None):
     return server
 
 
-def run_browser(api, port=0, open_browser=True):
+def run_browser(api, port=0, open_browser=True, agent_api=True):
     server = make_server(api, port)
     print(f"ブラウザで開いてください: {server.url}  （終了は Ctrl+C）")
+    if agent_api:
+        print(f"エージェント向けの API: {agent.write_server_file(server, 'browser')}")
     if open_browser:
         webbrowser.open(server.url)
     try:
@@ -135,6 +174,26 @@ def run_browser(api, port=0, open_browser=True):
         pass
     finally:
         server.server_close()
+        if agent_api:
+            agent.remove_server_file()
+
+
+def start_agent_server(api, port=0):
+    """窓の版で、エージェント向けの API だけのために HTTP サーバーを裏で動かす（画面は js_api のまま）。
+    同じサーバーで画面のファイルも返すが、合言葉は居場所のファイルにしか書かない。"""
+    server = make_server(api, port)
+    thread = threading.Thread(target=server.serve_forever, name="agent-http", daemon=True)
+    thread.start()
+    agent.write_server_file(server, "window")
+    return server
+
+
+def stop_agent_server(server):
+    if server is None:
+        return
+    server.shutdown()
+    server.server_close()
+    agent.remove_server_file()
 
 
 # -- 窓（pywebview） --------------------------------------------------------------------------
@@ -214,8 +273,15 @@ def dropped_project_path(event):
     return None
 
 
-def run_window(api, width=1400, height=860):
+def run_window(api, width=1400, height=860, agent_api=True, port=0):
     import webview  # pywebview（Windows では WebView2 を使う）
+
+    agent_server = None
+    if agent_api:
+        try:
+            agent_server = start_agent_server(api, port)
+        except OSError as e:  # ポートが使えないなどでも、画面は開く
+            print(f"エージェント向けの API を起動できませんでした: {e}", file=sys.stderr)
 
     holder = {}
     js_api = JsApi(api, holder)
@@ -268,6 +334,7 @@ def run_window(api, width=1400, height=860):
         webview.start()
     finally:
         deliver.stop()
+        stop_agent_server(agent_server)
 
 
 # -- 入口 ---------------------------------------------------------------------------------------
@@ -276,8 +343,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Project Scheduler (web version)")
     parser.add_argument("project", nargs="?", help=".pschedule file to open")
     parser.add_argument("--browser", action="store_true", help="open in the default browser instead of a window")
-    parser.add_argument("--port", type=int, default=0, help="port for --browser (default: any free port)")
+    parser.add_argument("--port", type=int, default=0,
+                        help="port of the local HTTP server (default: any free port)")
     parser.add_argument("--no-open", action="store_true", help="with --browser, do not open the browser automatically")
+    parser.add_argument("--no-agent-api", action="store_true",
+                        help="do not publish the HTTP API for AI agents (~/.projectscheduler_server.json)")
     args = parser.parse_args(argv)
 
     settings = AppSettings()
@@ -290,9 +360,9 @@ def main(argv=None):
                 print(response["error"], file=sys.stderr)
                 return 1
         if args.browser:
-            run_browser(api, args.port, open_browser=not args.no_open)
+            run_browser(api, args.port, open_browser=not args.no_open, agent_api=not args.no_agent_api)
         else:
-            run_window(api)
+            run_window(api, agent_api=not args.no_agent_api, port=args.port)
     finally:
         api.shutdown()
     return 0

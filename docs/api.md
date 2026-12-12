@@ -1,0 +1,264 @@
+# HTTP API（AI エージェント・スクリプトから使う）
+
+ProjectScheduler は、起動中は裏で小さな HTTP サーバーを動かしています。同じ PC で動く AI エージェント（Claude Code など、curl や Python を実行できるもの）やスクリプトから、この API を呼んで計画を読み、変更の**試算**ができます。MCP の登録は要りません。
+
+このページは、エージェントが読んでそのまま使えるように書いています。
+
+今できるのは**読み取りと試算だけ**です。試算はプロジェクトの複製の上で計算して捨てるので、開いているプロジェクト・Undo の履歴・画面には何も残りません。計画を実際に変えるのは、今は人が画面で行います。
+
+## 1. サーバーを起動する
+
+ふだんどおりアプリを開けば、サーバーも動いています（窓の版でも、`--browser` でも同じ）。画面なしで動かすときは次のとおりです。
+
+```
+python run_web.py D:/plans/game.pschedule --browser --no-open
+```
+
+- 待ち受けるのは `127.0.0.1` だけです。ほかの PC やクラウドからは届きません。
+- ポートは空いている番号を自動で選びます。決めたいときは `--port 8770` のように指定します。
+- 出したくないときは `--no-agent-api` を付けて起動します。
+
+## 2. サーバーの居場所と合言葉を調べる
+
+起動中のサーバーは、ホームフォルダの `.projectscheduler_server.json` に居場所と合言葉（トークン）を書き出します（終わるときに消します）。
+
+```json
+{"app": "projectscheduler", "version": "2.5.0", "mode": "window",
+ "url": "http://127.0.0.1:53817/", "api": "http://127.0.0.1:53817/api/agent/",
+ "token": "dt6CACx4gAiR...", "pid": 12345, "started_at": 1797041636.9}
+```
+
+- いくつも起動したときは、最後に起動したものが入っています。
+- 強制終了したときはファイルが残ることがあります。`api` に `info` を足して呼び、返らなければ止まっています。
+- 合言葉は起動のたびに変わります。毎回このファイルから読んでください。
+
+```
+# Windows（PowerShell）
+$p = Get-Content "$HOME\.projectscheduler_server.json" | ConvertFrom-Json
+curl.exe -s -H "X-Api-Token: $($p.token)" ($p.api + "info")
+# macOS・Linux
+T=$(python -c "import json,os;print(json.load(open(os.path.expanduser('~/.projectscheduler_server.json')))['token'])")
+A=$(python -c "import json,os;print(json.load(open(os.path.expanduser('~/.projectscheduler_server.json')))['api'])")
+curl -s -H "X-Api-Token: $T" "${A}info"
+```
+
+## 3. 呼び方の決まり
+
+- **すべての呼び出しに合言葉を付けます**: ヘッダー `X-Api-Token: <token>`（または `Authorization: Bearer <token>`）。無い・違うと 403 です。
+- GET は引数をクエリ文字列で、POST は JSON の本文で渡します（`Content-Type: application/json`）。クエリの日本語は URL エンコードしてください（Python の `urllib.parse.quote`、curl の `--data-urlencode` と `-G`）。
+- 成功すると 200 で JSON が返ります。失敗すると次の形で返ります: `{"error": "理由", "code": "短い名前", "data": …}`。
+  - 400: 引数の誤り（`bad_request`）、プロジェクトが開いていない（`no_project`）、日程を計算できない（`schedule_unavailable`。理由は `error`）
+  - 404: 名前が見つからない（`not_found`）。名前の一部が合うものがあれば `data.candidates` に入ります
+  - 500: 予期しないエラー
+- `error` の文言は、アプリの言語の設定に従います（日本語・英語など）。分岐には `code` を使ってください。
+- ジョブ・チーム・マイルストーン・ワークフロー・タスクは**名前**で指します（画面に出ている名前そのもの）。ジョブは `key`（`JOB_012` の形の安定キー）でも指せます。
+- 日付は `2026-09-24` の形です。タスク・ジョブの日程は、開始日 `start` と最後の日 `last_day`（その日を含む）で返します。
+- `slack_days` は、画面のマイルストーン表の「スラック」と同じ数え方です（締切までの余裕の日数。負なら締切を超えます）。
+- 日程は、画面と同じ計算の結果です。直前に画面で編集した直後は、計算が終わるまで応答を待たせます（大きなプロジェクトで数秒）。
+- `priority` は画面の優先度と同じです（数が小さいほど先に置きます。null は「指定なし」＝最後）。
+- チームの `lines`（同時に進められるタスクの数）は、null が「上限なし」、0 が「その期間は稼働なし」です。
+
+## 4. 読み取り
+
+### `GET info` ― 今の状態
+
+開いているプロジェクト、日程の計算の状態、計画の確定の状態、使える名前の一覧、試算で使える変更の種類を返します。最初に 1 回呼んでください。
+
+```json
+{"app": "projectscheduler", "version": "2.5.0", "pid": 12345,
+ "project": {"open": true, "path": "D:/plans/game.pschedule", "name": "game.pschedule", "dirty": false, "...": "..."},
+ "schedule": {"state": "fresh", "message": null},
+ "plan": {"status": "unconfirmed", "detail": "", "ready": true},
+ "project_name": "新規RPGタイトル開発プロジェクト", "start_date": "2026-09-01", "distribution_ratio": 0.7,
+ "counts": {"jobs": 45, "teams": 9, "milestones": 4, "workflows": 3},
+ "teams": ["2Dデザイン", "TA", "..."], "milestones": [{"name": "展示会向けプロトタイプ", "due": "2026-12-18"}],
+ "workflows": ["カットシーン制作", "..."], "tags_in_use": ["緊急"],
+ "routes": ["GET info", "GET job", "..."], "change_types": {"team_lines": ["team", "lines", "from?"], "...": "..."}}
+```
+
+- `schedule.state`: `fresh`（最新の日程あり）・`pending`（計算中）・`error`（計算できない。理由は `message`）・`stale`（まだ計算していない）
+- `plan.status`: `unconfirmed`（まだ確定していない）・`confirmed`（確定した計画のまま）・`draft`（確定の後に変更があり、変更案になっている）
+- プロジェクトが開いていないときは `project.open` が false で、名前の一覧は出ません。
+
+### `GET summary` ― 全体の要約
+
+KPI とマイルストーンごとの見通しです。「間に合うか」をまず見るときに使います。
+
+```json
+{"kpi": {"jobs": 45, "tasks": 340, "plan_last_day": "2028-07-13", "last_milestone_slack_days": 46,
+         "done": 0, "in_progress": 0, "not_started": 340, "peak_concurrency": 18, "peak_month": "2027-09",
+         "overrun_tasks": 0, "overrun_jobs": 0, "max_overrun_days": 0, "start_pin_violations": 0},
+ "milestones": [{"name": "展示会向けプロトタイプ", "due": "2026-12-18", "last_day": "2026-12-16",
+                 "slack_days": 1, "on_time": true, "overrun_tasks": 0}]}
+```
+
+- `overrun_*`: マイルストーンの締切を超えるタスク・ジョブの数と、最大の超過日数
+- `start_pin_violations`: 開始固定日を守れなかったタスクの数
+
+### `GET milestones` ― マイルストーンの見通し
+
+`summary` の `milestones` と同じものです。
+
+### `GET jobs` ― ジョブの一覧
+
+| 引数 | 意味 |
+|---|---|
+| `q` | 名前・`key` の一部 |
+| `tag`・`milestone`・`workflow` | そのタグ・既定のマイルストーン・ワークフローのものだけ（名前は完全一致） |
+| `late=1` | 締切を超えるタスクがあるジョブだけ |
+| `sort` | `name`（既定）・`last_day`・`slack`（余裕の少ない順）・`priority` |
+| `limit` | 返す件数（既定 50、最大 1000）。全体の件数は `total` |
+
+```json
+{"total": 45, "jobs": [{"name": "主人公", "key": "JOB_001", "workflow": "キャラクター制作",
+  "milestone": "アルファ版（コアアセット確定）", "due": "2027-06-04", "priority": 1, "tags": [],
+  "tasks": 9, "done": 0, "in_progress": 0, "start": "2026-09-24", "last_day": "2026-12-16",
+  "slack_days": 169, "overrun_tasks": 0, "max_overrun_days": 0}]}
+```
+
+### `GET job?job=名前` ― 1 つのジョブの詳細
+
+`jobs` の 1 行に、タスクごとの日程（`task_list`）と、無効にしたタスクの名前（`inactive_tasks`）を足したものです。`task_list` の各行は `tasks` と同じ形に、開始固定日 `start_pin` を足したものです。
+
+### `GET tasks` ― タスクの日程
+
+| 引数 | 意味 |
+|---|---|
+| `job`・`team`・`milestone` | そのジョブ・担当チーム・マイルストーンのタスクだけ |
+| `from`・`to` | その期間にかかるタスクだけ（日付） |
+| `late=1` | 締切を超えるタスクだけ |
+| `limit` | 返す件数（既定 50、最大 1000）。開始日の順 |
+
+```json
+{"total": 182, "tasks": [{"job": "地下水路", "task": "ラフモデル", "team": "背景モデル",
+  "milestone": "ベータ版（全カットシーン組み込み）", "start": "2027-05-25", "last_day": "2027-06-03",
+  "status": "not_started", "overrun_days": 0, "pushed_by_capacity": false, "pin_violation": null}]}
+```
+
+- `status`: `not_started`・`in_progress`・`done`
+- `pushed_by_capacity`: チームのライン数が足りずに、置きたい日からずれた
+- `pin_violation`: 開始固定日を守れなかったときの説明（無ければ null）
+
+### `GET teams` ― チームの一覧
+
+```json
+{"teams": [{"name": "モーション", "lines": 6, "line_changes": [{"from": "2027-06-01", "lines": 4}],
+  "tasks": 50, "peak": 6, "peak_month": "2027-08", "pushed_by_capacity": 3, "overrun_tasks": 0}]}
+```
+
+- `lines` は開発開始日からのライン数、`line_changes` は期間の途中の変更（その日以降のライン数）です。
+- `peak` は、同時に走るタスクの最大数です。`lines` に達しているチームが詰まりの元です。
+
+### `GET load` ― チームの週ごとの負荷
+
+週（月曜始まり）ごとに、その週の中で同時に走るタスクの最大数（`load`）と、その週のライン数（`capacity`、null は上限なし）を返します。
+
+| 引数 | 意味 |
+|---|---|
+| `team` | 1 チームだけ（省くと全チーム） |
+| `from`・`to` | その期間の週だけ |
+| `over=1` | `load` が `capacity` に達している週だけ（詰まっている週を探すとき） |
+
+```json
+{"granularity": "week (Monday start)", "teams": [{"team": "モーション",
+  "weeks": [{"week": "2027-08-23", "load": 6, "capacity": 6}]}]}
+```
+
+### `GET ui` ― 画面で今選んでいるもの
+
+画面が最後に操作されたときの状態です。「今見ているジョブについて」のような依頼に使います。
+
+```json
+{"connected": true, "project_open": true, "tab": "gantt", "selected_job": "主人公",
+ "selected_tasks": [{"job": "主人公", "task": "デザイン"}]}
+```
+
+- `tab`: `basic`（基本情報設定）・`workflows`（ワークフロー設計）・`jobs`（ジョブ作成）・`gantt`（ガントチャート）・`analysis`（プロジェクト分析）
+- `selected_job`: ジョブ作成のタブで選んでいるジョブ。`selected_tasks`: ガントチャートで選んでいるタスク
+- 画面がまだ一度も操作されていないときは `connected` が false です。
+
+## 5. 試算（`POST simulate`）
+
+変更をプロジェクトの複製に当てて計算し直し、今の計画と比べます。**開いているプロジェクトには何も残りません**（Undo の履歴にも入らず、未保存の印も付きません）。何通りも試して、良い案を人に提案するのに使います。
+
+```json
+{"changes": [{"type": "team_lines", "team": "モーション", "lines": 8},
+             {"type": "job_priority", "job": "主人公", "priority": 1}],
+ "top": 20}
+```
+
+変更は書いた順に当てます。1 つでも当てられなければ、何も計算せずにエラーを返します（`error` が `changes[1]: …` のように、何番目かを示します）。
+
+| `type` | 引数 | 意味 |
+|---|---|---|
+| `team_lines` | `team`・`lines`（null は上限なし）・`from`（省略可） | チームのライン数。`from` を省くと開発開始日からの値を変え、`from` を付けるとその日以降のライン数（期間の途中の変更）を足す・書き換える |
+| `job_priority` | `job`・`priority`（null は指定なし） | ジョブの優先度 |
+| `task_days` | `job`・`task`・`days`（1 以上） | そのジョブのタスクの所要日数（営業日） |
+| `task_team` | `job`・`task`・`team` | そのジョブのタスクの担当チーム |
+| `task_active` | `job`・`task`・`active`（true・false） | そのジョブのタスクを有効・無効にする |
+| `start_pin` | `job`・`task`・`date`（null で外す） | そのジョブのタスクの開始固定日 |
+| `holiday` | `date`・`team`（省くと全チーム共通） | 休業日を足す |
+| `milestone_due` | `milestone`・`date` | マイルストーンの締切 |
+| `distribution_ratio` | `value`（0.0〜1.0） | 配置（ガントチャートの「配置」。0 に近いほど最速の日程に、1 に近いほど締切側に寄せる） |
+
+返り値:
+
+```json
+{"applied": 2,
+ "kpi": {"plan_last_day": {"before": "2028-07-13", "after": "2028-06-30"},
+         "overrun_jobs": {"before": 2, "after": 0}, "...": {"before": 0, "after": 0}},
+ "milestones": [{"name": "アルファ版（コアアセット確定）",
+                 "due_before": "2027-06-04", "due_after": "2027-06-04",
+                 "last_day_before": "2027-06-08", "last_day_after": "2027-05-18",
+                 "slack_days_before": -5, "slack_days_after": 16,
+                 "overrun_tasks_before": 1, "overrun_tasks_after": 0}],
+ "jobs_moved": {"total": 7, "earlier": 5, "later": 2,
+                "top": [{"job": "主人公", "last_day_before": "2027-06-08", "last_day_after": "2027-05-18",
+                         "shift_days": -21, "slack_days_before": -5, "slack_days_after": 16}]},
+ "note": "simulation only: the open project was not changed"}
+```
+
+- `kpi`: `summary` の KPI の、変更の前（今の計画）と後
+- `milestones`: マイルストーンごとの前と後
+- `jobs_moved`: 最後の日が動いたジョブの数（早まった・遅れた）と、動いた日数の大きい順に `top` 件
+
+計画を確定している（`info` の `plan.status` が `confirmed`・`draft`）ときは、画面と同じく、確定した日程を守ったまま変更の影響だけを計算し直します。大きなプロジェクト（1 万タスク以上）では、1 回の試算に数秒かかります。
+
+## 6. 例: 「アルファ版に間に合わせるには、どのチームを増やせばよいか」
+
+1. `GET summary` で、締切を超えるマイルストーンを見つける（`slack_days` が負）。
+2. `GET tasks?milestone=アルファ版（コアアセット確定）&late=1` で、超えているタスクと担当チームを見る。
+3. `GET load?over=1` で、そのチームが詰まっている週を見る。
+4. 候補ごとに `POST simulate` を呼ぶ（例: `{"type": "team_lines", "team": "モーション", "lines": 7, "from": "2027-03-01"}`）。マイルストーンの `slack_days_after` が 0 以上になる、いちばん小さい変更を探す。
+5. 結果を人に提案する（変更そのものは、人が画面で行う）。
+
+## 7. Python から使う
+
+標準ライブラリだけで呼べます。
+
+```python
+import json, os, urllib.parse, urllib.request
+
+info = json.load(open(os.path.expanduser("~/.projectscheduler_server.json"), encoding="utf-8"))
+API, TOKEN = info["api"], info["token"]
+
+def call(route, body=None, **params):
+    url = API + route + ("?" + urllib.parse.urlencode(params) if params else "")
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", "X-Api-Token": TOKEN})
+    try:
+        return json.load(urllib.request.urlopen(req, timeout=120))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(json.load(e)["error"])
+
+for m in call("summary")["milestones"]:
+    print(m["name"], m["due"], m["last_day"], m["slack_days"])
+r = call("simulate", {"changes": [{"type": "team_lines", "team": "モーション", "lines": 8}]})
+print(r["kpi"]["overrun_jobs"], r["jobs_moved"]["top"][:3])
+```
+
+## 8. 今はできないこと
+
+- **計画を変えること**: ジョブ・タスク・チームの編集、確定、保存は、今は画面で人が行います（書き込みの API は、Undo でまとめて戻せる形で後から足す予定です）。
+- **Redmine への送信**: 取り消せないので、API には出しません。
+- **画面を動かすこと**: タブを切り替える・ジョブを選ぶなどの操作は、まだ API にしていません。
