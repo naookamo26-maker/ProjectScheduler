@@ -52,6 +52,17 @@
   `web/js/bridge.js` が Undo の記録に添え、Undo/Redo で戻したときに `web/js/actions.js` が戻す。
   新しいタブ・編集機能では、戻したい表示状態を store に持たせる。
 
+## エージェント向けの API（`webapp/agent.py`、`docs/api.md`）
+
+- 起動中は `/api/agent/…` で、AI エージェント・スクリプトから計画の読み取りと試算（`simulate`）ができる。
+  居場所と合言葉は `~/.projectscheduler_server.json`。今は読み取りと試算だけで、開いているプロジェクトは変えない。
+- 画面の機能（項目・計算・確定の状態・タブ）を変えたら、エージェントからも同じことが読めるように
+  `webapp/agent.py` を直し、`docs/api.md` と `tests/test_webapp_agent.py` も合わせて直す。
+  試算に変更の種類を足したら、`CHANGE_TYPES` と `docs/api.md` の表にも足す。
+- 応答はジョブ・チームなどを**名前**で返し、ID・描画用のデータは出さない。取り消せない操作
+  （Redmine への送信）は出さない。書き込みを足すときは `undo_group` で1回の依頼を1つの Undo にまとめ、
+  確定と保存は人が行う。
+
 ## テストの実行範囲
 
 テストは「必要な依存パッケージ＝実行コスト」で4階層に分類してある（`pytest.ini`の
@@ -126,6 +137,7 @@
 | `docs/user_guide/` | 利用者向けドキュメント（原稿・撮影/ビルドの手順・執筆方針は`outline.md`） | 利用者向けドキュメントを書く・直すとき。画面を変えたら画像の撮り直しを検討する |
 | `docs/project_analysis_tab_design.md` (337行) | プロジェクト分析タブ（実装中）の設計案 | プロジェクト分析タブの実装・仕様を検討するときだけ |
 | `docs/redmine_integration_design.md` | Redmine 連携の設計案（項目ごとの正・3者比較・変更案としての取り込み・着手順） | Redmine 連携を設計・実装するときだけ |
+| `docs/api.md` | AI エージェント・スクリプト向けの HTTP API（`webapp/agent.py`。エージェントが読んでそのまま使う形） | エージェント向けの API を触るとき・画面の機能を変えたとき（下の「エージェント向けの API」） |
 | `docs/web_migration_plan.md` | 画面の Web 化（PySide6 → pywebview）の移行の記録・画面の見直しの記録 | Web 版の画面の設計判断を調べるとき・`prototype/webview_jobs/` を触るとき |
 
 コードを読むときは、まず`grep -n`で対象の定義位置を特定し、その周辺だけを読む。

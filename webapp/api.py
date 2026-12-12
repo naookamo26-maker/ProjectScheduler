@@ -81,6 +81,14 @@ class Api:
         except Exception as e:  # noqa: BLE001 - 画面へ理由を出すため
             return {"error": str(e) or e.__class__.__name__, "code": "error"}
 
+    def run_on_db(self, fn, *args):
+        """fn(*args) を DB のスレッドで動かして、戻り値を返す（例外はそのまま伝える）。
+        エージェント向けの API（webapp/agent.py）が使う。画面の UI 状態には触れない。
+        DB のスレッドの中から呼ぶと止まってしまうので、HTTP のスレッドなど外から呼ぶ。"""
+        if self._closed:
+            raise ApiError("closed", "closed")
+        return self._db_thread.submit(fn, *args).result()
+
     def call_json(self, body):
         """HTTP の本文（{"name", "args", "ui_state"}）から呼ぶ。"""
         try:

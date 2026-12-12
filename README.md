@@ -52,8 +52,16 @@ python run_web.py --browser             # 既定のブラウザで開く（開�
 - [`docs/architecture.md`](docs/architecture.md) — アーキテクチャ
 - [`docs/db_design.md`](docs/db_design.md) — DB設計（`.pschedule`のテーブル定義）
 - [`docs/web_migration_plan.md`](docs/web_migration_plan.md) — 画面の Web 化（PySide6 → pywebview）の記録
+- [`docs/api.md`](docs/api.md) — AI エージェント・スクリプト向けの HTTP API
 - [`docs/packaging.md`](docs/packaging.md) — 配布物（`.exe`・利用者ガイドPDF）の作り方
 - [`docs/roadmap.md`](docs/roadmap.md) — 今後の検討事項（未着手の課題と設計方針の記録）
+
+### AI エージェントからの利用
+
+起動中は、同じ PC の AI エージェント（Claude Code など）やスクリプトから HTTP API で計画を読み、
+変更の試算（「このチームを1ライン増やしたら、どのマイルストーンに間に合うか」など）ができる。
+居場所と合言葉はホームフォルダの `.projectscheduler_server.json` に書き出す。今は読み取りと試算だけで、
+開いているプロジェクトは変えない。使い方は [`docs/api.md`](docs/api.md)（エージェントが読んでそのまま使える形）。
 
 ### プログラムからの利用
 
