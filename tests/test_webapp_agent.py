@@ -134,8 +134,10 @@ def test_simulate_accepts_every_change_type(gantt):
         {"type": "holiday", "date": "2026-01-12"},
         {"type": "milestone_due", "milestone": "M1", "date": "2026-03-15"},
         {"type": "distribution_ratio", "value": 0.5},
+        {"type": "task_milestone", "job": "ジョブ1", "task": "検証", "milestone": "M1"},
     ]
-    assert set(c["type"] for c in changes) == set(agent.CHANGE_TYPES)
+    # 計画を作る変更は、下の「計画を作る」のテストで確かめる
+    assert set(c["type"] for c in changes) | {c["type"] for c in PLAN_FROM_SCRATCH} == set(agent.CHANGE_TYPES)
     r = good(post(gantt.api, "simulate", {"changes": changes}))
     assert r["applied"] == len(changes)
     m1 = next(m for m in r["milestones"] if m["name"] == "M1")
@@ -291,3 +293,92 @@ def test_undo_takes_back_only_the_agents_own_last_edit(gantt):
     assert status == 409 and body["code"] == "conflict"
     assert team_lines(a, "チーム1") == 4
     assert post(a, "undo", {})[0] == 400
+
+
+# -- 計画を作る ------------------------------------------------------------------------------------
+
+PLAN_FROM_SCRATCH = [
+    {"type": "project", "name": "資料から作った計画", "start_date": "2026-04-01"},
+    {"type": "team_add", "name": "企画", "lines": 2},
+    {"type": "team_add", "name": "開発"},
+    {"type": "milestone_add", "name": "リリース", "date": "2026-09-30", "note": "資料 p.3"},
+    {"type": "workflow_add", "name": "機能開発",
+     "tasks": [{"name": "仕様", "team": "企画", "days": 5}, {"name": "実装", "team": "開発", "days": 10}],
+     "dependencies": [{"from": "仕様", "to": "実装"}]},
+    {"type": "workflow_task_add", "workflow": "機能開発", "name": "受け入れ", "team": "企画", "days": 3},
+    {"type": "workflow_dependency_add", "workflow": "機能開発", "from": "実装", "to": "受け入れ", "lag": 1},
+    {"type": "job_add", "name": "ログイン", "workflow": "機能開発", "milestone": "リリース", "priority": 1,
+     "tags": ["認証"]},
+    {"type": "job_add", "name": "課金", "workflow": "機能開発", "milestone": "リリース"},
+    {"type": "job_dependency_add", "job": "課金", "task": "実装", "depends_on_job": "ログイン",
+     "depends_on_task": "実装"},
+]
+
+
+def test_an_agent_can_build_a_plan_in_an_empty_project_as_one_undo_step(api):
+    ok(api.call("new_project", [True]))
+    assert get(api, "summary")[0] == 400  # 空のプロジェクトは日程を計算できない
+    sim = good(post(api, "simulate", {"changes": PLAN_FROM_SCRATCH}))
+    assert sim["kpi"]["jobs"] == {"before": None, "after": 2} and sim["kpi"]["tasks"]["after"] == 6
+    assert sim["milestones"][0]["name"] == "リリース" and sim["milestones"][0]["due_before"] is None
+    assert on_db(api, lambda db: db.list_jobs()) == []  # 試算は何も残さない
+
+    r = good(post(api, "edit", {"changes": PLAN_FROM_SCRATCH, "label": "企画書から計画を作る"}))
+    assert r["undo_label"] == "AI: 企画書から計画を作る" and "schedule_error" not in r
+    info = good(get(api, "info"))
+    assert info["project_name"] == "資料から作った計画" and info["start_date"] == "2026-04-01"
+    assert info["counts"] == {"jobs": 2, "teams": 2, "milestones": 1, "workflows": 1}
+
+    wf = good(get(api, "workflows"))["workflows"]
+    assert wf == [{"name": "機能開発", "jobs": 2,
+                   "tasks": [{"name": "仕様", "team": "企画", "days": 5}, {"name": "実装", "team": "開発", "days": 10},
+                             {"name": "受け入れ", "team": "企画", "days": 3}],
+                   "dependencies": [{"from": "仕様", "to": "実装", "dep_type": "FS", "lag": 0},
+                                    {"from": "実装", "to": "受け入れ", "dep_type": "FS", "lag": 1}]}]
+    login = good(get(api, "job", job="ログイン"))
+    assert login["priority"] == 1 and login["tags"] == ["認証"] and login["milestone"] == "リリース"
+    kakin = good(get(api, "job", job="課金"))
+    assert kakin["depends_on"] == [{"task": "実装", "depends_on_job": "ログイン", "depends_on_task": "実装"}]
+    ok(api.call("undo"))  # 画面の Ctrl+Z 1回で、作ったものがまとめて消える
+    assert on_db(api, lambda db: (db.list_jobs(), db.list_teams(), db.list_workflows())) == ([], [], [])
+
+
+def test_a_half_built_plan_is_written_and_says_why_it_cannot_be_scheduled_yet(api):
+    ok(api.call("new_project", [True]))
+    r = good(post(api, "edit", {"changes": PLAN_FROM_SCRATCH[:5]}))  # ジョブはまだ無い
+    assert "ジョブ" in r["schedule_error"] and "kpi" not in r
+    assert on_db(api, lambda db: [w["name"] for w in db.list_workflows()]) == ["機能開発"]
+    status, body = post(api, "simulate", {"changes": [{"type": "team_add", "name": "QA"}]})
+    assert status == 400 and body["code"] == "schedule_unavailable"  # 試算は計算できないと比べられない
+
+
+def test_new_jobs_can_be_added_to_an_existing_plan(gantt):
+    r = good(post(gantt.api, "simulate", {"changes": [
+        {"type": "job_add", "name": "ジョブ4", "workflow": "WF-A", "milestone": "M1"},
+        {"type": "task_milestone", "job": "ジョブ4", "task": "検証", "milestone": "M2"}]}))
+    assert r["kpi"]["jobs"] == {"before": 3, "after": 4}
+
+
+@pytest.mark.parametrize("change, code", [
+    ({"type": "team_add", "name": "チーム1"}, "bad_request"),  # 名前が重なる
+    ({"type": "team_add", "name": " "}, "bad_request"),
+    ({"type": "team_add", "name": "X", "lines": -1}, "bad_request"),
+    ({"type": "milestone_add", "name": "X", "date": "9/30"}, "bad_request"),
+    ({"type": "workflow_add", "name": "X", "tasks": [{"name": "t", "team": "チーム1", "days": 0}]}, "bad_request"),
+    ({"type": "workflow_add", "name": "X", "tasks": [{"name": "t", "team": "チーム1", "days": 1.5}]}, "bad_request"),
+    ({"type": "workflow_add", "name": "X", "tasks": [{"name": "t", "team": "チーム9", "days": 1}]}, "not_found"),
+    ({"type": "workflow_dependency_add", "workflow": "WF-A", "from": "検証", "to": "設計"}, "bad_request"),  # 循環
+    ({"type": "workflow_dependency_add", "workflow": "WF-A", "from": "設計", "to": "実装"}, "bad_request"),  # 既にある
+    ({"type": "workflow_dependency_add", "workflow": "WF-A", "from": "設計", "to": "検証", "dep_type": "XX"},
+     "bad_request"),
+    ({"type": "job_add", "name": "X", "workflow": "WF-Z"}, "not_found"),
+    ({"type": "job_add", "name": "X", "workflow": "WF-A", "priority": 0}, "bad_request"),
+    ({"type": "job_dependency_add", "job": "ジョブ1", "task": "設計", "depends_on_job": "ジョブ1",
+      "depends_on_task": "設計"}, "bad_request"),
+])
+def test_bad_create_changes_write_nothing(gantt, change, code):
+    a = gantt.api
+    before = on_db(a, lambda db: db.revision)
+    status, body = post(a, "edit", {"changes": [change]})
+    assert status in (400, 404) and body["code"] == code, body
+    assert on_db(a, lambda db: db.revision) == before

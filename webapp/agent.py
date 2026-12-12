@@ -11,6 +11,8 @@ AI エージェント・スクリプト向けの HTTP API（`/api/agent/…`。�
 - 書き込み（`edit`）は試算と同じ形の変更を開いているプロジェクトに書く。1回の呼び出しを1回の Undo に
   まとめ（画面の Ctrl+Z で戻せる）、先に複製で確かめて半端に書かない。保存・確定・Redmine への送信は
   出さない（人が画面で行う）
+- 変更には、既にあるものを変える種類のほかに、チーム・マイルストーン・ワークフロー・ジョブを作る種類も
+  ある（資料から計画を組み立てるため）。作りかけで日程を計算できないときも、書き込みは行い、理由を返す
 
 DB に触れる処理は `Api.run_on_db` で DB のスレッドへ渡し、日程の計算を待つあいだ・試算の計算は
 HTTP のスレッドで行う（画面の操作を止めない）。日程の結果（DataFrame）は計算役（`ScheduleWorker`）が
@@ -33,6 +35,7 @@ from gui.gantt_generator import (
     validate_for_generation,
 )
 from gui.plan_confirmation import PlanState
+from webapp.workflows import would_create_cycle
 from gui.summary_metrics import (
     GRANULARITY_WEEK, compute_kpi, compute_milestone_rows, compute_team_summary_rows, period_starts,
     weekly_capacity, weekly_concurrency_by_team,
@@ -63,6 +66,16 @@ CHANGE_TYPES = {
     "holiday": ["date", "team?"],
     "milestone_due": ["milestone", "date"],
     "distribution_ratio": ["value"],
+    "task_milestone": ["job", "task", "milestone"],
+    # 計画を作る（資料から計画を組み立てるとき。docs/api.md の「計画を作る」）
+    "project": ["name?", "start_date?"],
+    "team_add": ["name", "lines?"],
+    "milestone_add": ["name", "date", "note?"],
+    "workflow_add": ["name", "tasks?", "dependencies?"],
+    "workflow_task_add": ["workflow", "name", "team", "days"],
+    "workflow_dependency_add": ["workflow", "from", "to", "dep_type?", "lag?"],
+    "job_add": ["name", "workflow", "milestone?", "priority?", "tags?"],
+    "job_dependency_add": ["job", "task", "depends_on_job", "depends_on_task"],
 }
 
 _ROUTES = {}
@@ -213,6 +226,9 @@ class Catalog:
 
     def find_milestone(self, text):
         return _find_named(self.milestones, text, tr("マイルストーンが見つかりません"))
+
+    def find_workflow(self, text):
+        return _find_named(self.workflows, text, tr("ワークフローが見つかりません"))
 
     def team_name(self, label):
         team = self.team_by_label.get(label)
@@ -434,13 +450,45 @@ def job(api, params):
         "name": found["name"], "key": found["stable_key"], "workflow": found["workflow_name"],
         "milestone": found["milestone_name"], "priority": found["priority"], "tags": parse_tags(found["tags"]),
         "tasks": 0}
-    overrides = api.run_on_db(lambda: api.session.db.list_job_tasks_with_overrides(found["id"]))
+    def read():
+        db = api.session.db
+        deps = [{"task": d["task_name"], "depends_on_job": d["depends_on_job_name"],
+                 "depends_on_task": d["depends_on_task_name"]}
+                for d in db.list_external_dependencies(found["id"]) if d["is_active"]]
+        return db.list_job_tasks_with_overrides(found["id"]), deps
+    overrides, depends_on = api.run_on_db(read)
     inactive = [t["task_name"] for t in overrides if t["is_active"] is not None and not t["is_active"]]
     pins = {t["task_name"]: t["start_pin_date"] for t in overrides if t["start_pin_date"]}
     tasks = _task_rows(df[df["Job_ID"] == label], display, cat, MAX_LIMIT)
     for t in tasks:
         t["start_pin"] = pins.get(t["task"])
-    return {**detail, "task_list": tasks, "inactive_tasks": inactive}
+    return {**detail, "task_list": tasks, "inactive_tasks": inactive, "depends_on": depends_on}
+
+
+@route("GET", "workflows")
+def workflows(api, params):
+    """ワークフローの一覧: タスク（担当チーム・既定の日数）と、タスクの依存。workflow で1つに絞る。
+    ジョブを作るときに、どのワークフローを使うか・タスクの名前を調べるのに使う。"""
+    def read():
+        db = api.session.require_open()
+        cat = Catalog(db)
+        wanted = [cat.find_workflow(params["workflow"])] if params.get("workflow") else cat.workflows
+        used = {}
+        for j in cat.jobs:
+            used[j["workflow_id"]] = used.get(j["workflow_id"], 0) + 1
+        out = []
+        for w in wanted:
+            tasks = db.list_workflow_tasks(w["id"])
+            names = {t["id"]: t["name"] for t in tasks}
+            out.append({
+                "name": w["name"], "jobs": used.get(w["id"], 0),
+                "tasks": [{"name": t["name"], "team": t["team_name"], "days": t["default_days"]} for t in tasks],
+                "dependencies": [{"from": names[d["predecessor_task_id"]], "to": names[d["successor_task_id"]],
+                                  "dep_type": d["dep_type"], "lag": d["lag_days"]}
+                                 for d in db.list_task_dependencies(w["id"])],
+            })
+        return {"workflows": out, "note": "dependency: 'to' starts after 'from' ends (FS) or starts (SS), plus lag business days"}
+    return api.run_on_db(read)
 
 
 @route("GET", "tasks")
@@ -612,6 +660,147 @@ def _apply_change(db, cat, change):
         db.update_milestone(ms["id"], ms["name"], _date_arg(_require(change, "date"), "date"), ms["note"] or "")
     elif kind == "distribution_ratio":
         db.set_distribution_ratio(_require(change, "value"))
+    elif kind == "task_milestone":
+        job_row = cat.find_job(_require(change, "job"))
+        task = _find_task(db, job_row, _require(change, "task"))
+        if "milestone" not in change:
+            raise ApiError("missing argument: milestone", CODE_BAD_REQUEST)
+        ms = cat.find_milestone(change["milestone"]) if change["milestone"] else None
+        db.update_job_task_override_fields(job_row["id"], task["workflow_task_id"],
+                                           milestone_id=ms["id"] if ms else None)
+    else:
+        _apply_create(db, cat, kind, change)
+
+
+# -- 計画を作る変更（資料から計画を組み立てるとき） --------------------------------------------------
+
+def _name_arg(change, key="name"):
+    name = " ".join(str(_require(change, key)).split())
+    if not name:
+        raise ApiError(f"{key}: non-empty text", CODE_BAD_REQUEST)
+    return name
+
+
+def _days_arg(value, where="days"):
+    bad = ApiError(f"{where}: integer (1 or more)", CODE_BAD_REQUEST)
+    if isinstance(value, bool) or (isinstance(value, float) and not value.is_integer()):
+        raise bad
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        raise bad from None
+    if days < 1:
+        raise bad
+    return days
+
+
+def _lines_arg(value):
+    if value is None:
+        return None
+    try:
+        lines = int(value)
+    except (TypeError, ValueError):
+        raise ApiError("lines: 0 or more, or null", CODE_BAD_REQUEST) from None
+    if lines < 0:
+        raise ApiError("lines: 0 or more, or null", CODE_BAD_REQUEST)
+    return lines
+
+
+def _priority_arg(value):
+    if value is None:
+        return None
+    try:
+        priority = int(value)
+    except (TypeError, ValueError):
+        raise ApiError("priority: integer (1 or more), or null", CODE_BAD_REQUEST) from None
+    if priority < 1:
+        raise ApiError("priority: integer (1 or more), or null", CODE_BAD_REQUEST)
+    return priority
+
+
+def _tags_arg(value):
+    if value is None:
+        return ""
+    if isinstance(value, (list, tuple)):
+        return ",".join(str(v) for v in value)
+    return str(value)
+
+
+def _workflow_task(db, workflow, text):
+    text = str(text).strip()
+    tasks = db.list_workflow_tasks(workflow["id"])
+    for t in tasks:
+        if t["name"] == text:
+            return t
+    raise _not_found(tr("タスクが見つかりません"), text, [t["name"] for t in tasks])
+
+
+def _add_workflow_task(db, cat, workflow, spec, where):
+    if not isinstance(spec, dict):
+        raise ApiError(f"{where}: object", CODE_BAD_REQUEST)
+    team = cat.find_team(_require(spec, "team"))
+    db.add_workflow_task(workflow["id"], _name_arg(spec), team["id"], _days_arg(_require(spec, "days"), f"{where}.days"))
+
+
+def _add_workflow_dependency(db, workflow, spec, where):
+    """ワークフローの中の依存（from が終わってから to）。循環になるものは止める（画面と同じ）。"""
+    if not isinstance(spec, dict):
+        raise ApiError(f"{where}: object", CODE_BAD_REQUEST)
+    pred = _workflow_task(db, workflow, _require(spec, "from"))
+    succ = _workflow_task(db, workflow, _require(spec, "to"))
+    deps = db.list_task_dependencies(workflow["id"])
+    if any(d["predecessor_task_id"] == pred["id"] and d["successor_task_id"] == succ["id"] for d in deps):
+        raise ApiError(tr("この依存関係は既に存在するか、不正です"), CODE_BAD_REQUEST)
+    if would_create_cycle(deps, pred["id"], succ["id"]):
+        raise ApiError(tr("この依存関係を追加すると循環依存になるため、追加できません。"), CODE_BAD_REQUEST)
+    db.add_task_dependency(workflow["id"], pred["id"], succ["id"], spec.get("dep_type") or "FS", spec.get("lag") or 0)
+
+
+def _job_task_by_name(db, job_row, text):
+    """ジョブが展開するタスク（共有のタスクとジョブ固有のタスク）を名前で探す。"""
+    text = str(text).strip()
+    tasks = db.list_job_tasks(job_row["id"])
+    for t in tasks:
+        if t["name"] == text:
+            return t
+    raise _not_found(tr("タスクが見つかりません"), text, [t["name"] for t in tasks])
+
+
+def _apply_create(db, cat, kind, change):
+    if kind == "project":
+        project = db.get_project()
+        name = " ".join(str(change["name"]).split()) if change.get("name") is not None else project["project_name"]
+        start = _date_arg(change["start_date"], "start_date") if change.get("start_date") else project["start_date"]
+        db.set_project(name, start)
+    elif kind == "team_add":
+        db.add_team(_name_arg(change), _lines_arg(change.get("lines")))
+    elif kind == "milestone_add":
+        db.add_milestone(_name_arg(change), _date_arg(_require(change, "date"), "date"), str(change.get("note") or ""))
+    elif kind == "workflow_add":
+        tasks, deps = change.get("tasks") or [], change.get("dependencies") or []
+        if not isinstance(tasks, list) or not isinstance(deps, list):
+            raise ApiError("tasks, dependencies: list", CODE_BAD_REQUEST)
+        db.add_workflow(_name_arg(change))
+        workflow = Catalog(db).find_workflow(_name_arg(change))
+        for i, spec in enumerate(tasks):
+            _add_workflow_task(db, cat, workflow, spec, f"tasks[{i}]")
+        for i, spec in enumerate(deps):
+            _add_workflow_dependency(db, workflow, spec, f"dependencies[{i}]")
+    elif kind == "workflow_task_add":
+        _add_workflow_task(db, cat, cat.find_workflow(_require(change, "workflow")), change, "task")
+    elif kind == "workflow_dependency_add":
+        _add_workflow_dependency(db, cat.find_workflow(_require(change, "workflow")), change, "dependency")
+    elif kind == "job_add":
+        workflow = cat.find_workflow(_require(change, "workflow"))
+        ms = cat.find_milestone(change["milestone"]) if change.get("milestone") else None
+        db.add_job(_name_arg(change), workflow["id"], ms["id"] if ms else None,
+                   _priority_arg(change.get("priority")), _tags_arg(change.get("tags")))
+    elif kind == "job_dependency_add":
+        job_row = cat.find_job(_require(change, "job"))
+        target = cat.find_job(_require(change, "depends_on_job"))
+        task = _job_task_by_name(db, job_row, _require(change, "task"))
+        dep_task = _job_task_by_name(db, target, _require(change, "depends_on_task"))
+        db.add_external_dependency(job_row["id"], task["id"], target["id"], dep_task["id"])
 
 
 def _prepare(db):
@@ -672,20 +861,47 @@ def _apply_all(db, changes):
 
 
 def _try_on_copy(db, changes):
-    """複製に変更を当てて、計算の材料を作る（開いているプロジェクトは変えない）。"""
+    """複製に変更を当てて、計算の材料を作る（開いているプロジェクトは変えない）。
+    変更を当てられなければ ApiError。当てられたが日程を計算できない（作りかけの計画など）ときは、
+    材料の代わりに計算できない理由の ApiError を返す。"""
     sandbox = _sandbox_copy(db)
     try:
         _apply_all(sandbox, changes)
-        return _prepare(sandbox)
+        try:
+            return _prepare(sandbox)
+        except ApiError as e:
+            if e.code != CODE_SCHEDULE:
+                raise
+            return e
     finally:
         sandbox.close()
 
 
+def _base_schedule(api):
+    """変更の前の日程。計算できない（空・作りかけのプロジェクト）ときは None。"""
+    try:
+        return _fresh_schedule(api)
+    except ApiError as e:
+        if e.code != CODE_SCHEDULE:
+            raise
+        return None
+
+
 def _compare(base, prepared, top):
-    """今の計画（base）と、変更を当てた計画を比べる。"""
-    base_df, base_display, base_cat = base
+    """今の計画（base。計算できなければ None）と、変更を当てた計画を比べる。"""
     frames, plan, ratio, display, cat = prepared
     df = _compute(frames, plan, ratio)
+    if base is None:
+        kpi_after = _kpi(df, display, cat)
+        return {
+            "kpi": {k: {"before": None, "after": v} for k, v in kpi_after.items()},
+            "milestones": [{"name": r["name"], **{f"{v}_before": None for v in ("due", "last_day", "slack_days", "overrun_tasks")},
+                            **{f"{v}_after": r[v] for v in ("due", "last_day", "slack_days", "overrun_tasks")}}
+                           for r in _milestone_rows(df, display)],
+            "jobs_moved": {"total": 0, "earlier": 0, "later": 0, "top": []},
+            "base": "the schedule before the changes could not be computed",
+        }
+    base_df, base_display, base_cat = base
     base_jobs = _job_summaries(base_df, base_display, base_cat)
     new_jobs = _job_summaries(df, display, cat)
     moved = []
@@ -716,8 +932,10 @@ def simulate(api, params):
     body: {"changes": [{"type": "team_lines", "team": "背景", "lines": 3}, …], "top": 20}
     返り値: KPI・マイルストーンの前後と、最後の日が動いたジョブ（動いた日数の大きい順に top 件）。"""
     changes, top = _changes_arg(params)
-    base = _fresh_schedule(api)
+    base = _base_schedule(api)
     prepared = api.run_on_db(lambda: _try_on_copy(api.session.require_open(), changes))
+    if isinstance(prepared, ApiError):
+        raise prepared
     return {"applied": len(changes), **_compare(base, prepared, top),
             "note": "simulation only: the open project was not changed"}
 
@@ -741,7 +959,7 @@ def edit(api, params):
     すべての変更をまず複製に当てて確かめ、1つでも当てられなければ何も書かない。
     返り値: 試算と同じ比較に、Undo の名前・プロジェクトの状態・この変更の後の revision を足したもの。"""
     changes, top = _changes_arg(params)
-    base = _fresh_schedule(api)
+    base = _base_schedule(api)
 
     def write():
         db = api.session.require_open()
@@ -757,8 +975,18 @@ def edit(api, params):
         api.agent_last_edit = (db.revision, label)  # undo で、この変更の直後かを見分けるため
         return prepared, label, db.revision, api.app_state()
     prepared, label, revision, state = api.run_on_db(write)
-    return {"applied": len(changes), "undo_label": label, "revision": revision,
-            **_compare(base, prepared, top),
+    # 作りかけの計画（ジョブがまだ無いなど）は、日程を計算できなくても書く。理由は schedule_error で返す
+    error = prepared if isinstance(prepared, ApiError) else None
+    if error is None:
+        try:
+            comparison = _compare(base, prepared, top)
+        except ApiError as e:
+            if e.code != CODE_SCHEDULE:
+                raise
+            error = e
+    if error is not None:
+        comparison = {"schedule_error": str(error)}
+    return {"applied": len(changes), "undo_label": label, "revision": revision, **comparison,
             "project": state["project"], "plan": state["plan_band"],
             "note": "written to the open project (not saved). The user can undo it with Ctrl+Z."}
 
