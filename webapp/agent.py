@@ -6,8 +6,11 @@ AI エージェント・スクリプト向けの HTTP API（`/api/agent/…`。�
 
 - ジョブ・チーム・マイルストーン・タスクは**名前**で指す（ジョブは `stable_key`（`JOB_012` の形）でもよい）
 - 日付は `2026-09-24` の形。タスクの日程は開始日（`start`）と最後の日（`last_day`、その日を含む）で返す
-- 今は**読み取りと試算だけ**。試算（`simulate`）はプロジェクトの複製の上で計算して捨てるので、
-  開いているプロジェクト・Undo の履歴・画面には何も残らない
+- 試算（`simulate`）はプロジェクトの複製の上で計算して捨てるので、開いているプロジェクト・Undo の履歴・
+  画面には何も残らない
+- 書き込み（`edit`）は試算と同じ形の変更を開いているプロジェクトに書く。1回の呼び出しを1回の Undo に
+  まとめ（画面の Ctrl+Z で戻せる）、先に複製で確かめて半端に書かない。保存・確定・Redmine への送信は
+  出さない（人が画面で行う）
 
 DB に触れる処理は `Api.run_on_db` で DB のスレッドへ渡し、日程の計算を待つあいだ・試算の計算は
 HTTP のスレッドで行う（画面の操作を止めない）。日程の結果（DataFrame）は計算役（`ScheduleWorker`）が
@@ -47,6 +50,7 @@ MAX_LIMIT = 1000
 CODE_NOT_FOUND = "not_found"
 CODE_BAD_REQUEST = "bad_request"
 CODE_SCHEDULE = "schedule_unavailable"
+CODE_CONFLICT = "conflict"
 
 # 試算で使える変更の種類と、その引数（docs/api.md の「試算」）
 CHANGE_TYPES = {
@@ -88,7 +92,7 @@ def handle(api, method, path, params):
         body = {"error": str(e), "code": e.code}
         if e.data is not None:
             body["data"] = _plain(e.data)
-        return (404 if e.code == CODE_NOT_FOUND else 400), body
+        return {CODE_NOT_FOUND: 404, CODE_CONFLICT: 409}.get(e.code, 400), body
     except Exception as e:  # noqa: BLE001 - エージェントへ理由を返すため
         return 500, {"error": str(e) or e.__class__.__name__, "code": "error"}
 
@@ -643,12 +647,7 @@ def _diff(before, after, key_fields, value_fields):
     return rows
 
 
-@route("POST", "simulate")
-def simulate(api, params):
-    """変更を複製に当てて計算し直し、今の計画と比べる。開いているプロジェクトには何も残らない。
-
-    body: {"changes": [{"type": "team_lines", "team": "背景", "lines": 3}, …], "top": 20}
-    返り値: KPI・マイルストーンの前後と、最後の日が動いたジョブ（動いた日数の大きい順に top 件）。"""
+def _changes_arg(params):
     changes = params.get("changes")
     if not isinstance(changes, list) or not changes:
         raise ApiError("changes: non-empty list", CODE_BAD_REQUEST)
@@ -656,27 +655,37 @@ def simulate(api, params):
         top = max(1, min(int(params.get("top") or 20), MAX_LIMIT))
     except (TypeError, ValueError):
         raise ApiError("top: integer", CODE_BAD_REQUEST) from None
-    base_df, base_display, base_cat = _fresh_schedule(api)
+    return changes, top
 
-    def prepare():
-        db = api.session.require_open()
-        sandbox = _sandbox_copy(db)
+
+def _apply_all(db, changes):
+    """変更を書いた順にすべて当てる。当てられない変更があれば、何番目かを添えた ApiError にする。"""
+    cat = Catalog(db)
+    for i, change in enumerate(changes):
         try:
-            cat = Catalog(sandbox)
-            for i, change in enumerate(changes):
-                try:
-                    _apply_change(sandbox, cat, change)
-                except ApiError as e:
-                    raise ApiError(f"changes[{i}]: {e}", e.code, e.data) from e
-                except (TypeError, ValueError, ProjectDatabaseError) as e:
-                    raise ApiError(f"changes[{i}]: {e}", CODE_BAD_REQUEST) from e
-                cat = Catalog(sandbox)  # 名前・ライン数が変わったときに、次の変更が新しい値を見るように
-            return _prepare(sandbox)
-        finally:
-            sandbox.close()
-    frames, plan, ratio, display, cat = api.run_on_db(prepare)
-    df = _compute(frames, plan, ratio)
+            _apply_change(db, cat, change)
+        except ApiError as e:
+            raise ApiError(f"changes[{i}]: {e}", e.code, e.data) from e
+        except (TypeError, ValueError, ProjectDatabaseError) as e:
+            raise ApiError(f"changes[{i}]: {e}", CODE_BAD_REQUEST) from e
+        cat = Catalog(db)  # 名前・ライン数が変わったときに、次の変更が新しい値を見るように
 
+
+def _try_on_copy(db, changes):
+    """複製に変更を当てて、計算の材料を作る（開いているプロジェクトは変えない）。"""
+    sandbox = _sandbox_copy(db)
+    try:
+        _apply_all(sandbox, changes)
+        return _prepare(sandbox)
+    finally:
+        sandbox.close()
+
+
+def _compare(base, prepared, top):
+    """今の計画（base）と、変更を当てた計画を比べる。"""
+    base_df, base_display, base_cat = base
+    frames, plan, ratio, display, cat = prepared
+    df = _compute(frames, plan, ratio)
     base_jobs = _job_summaries(base_df, base_display, base_cat)
     new_jobs = _job_summaries(df, display, cat)
     moved = []
@@ -692,11 +701,90 @@ def simulate(api, params):
     moved.sort(key=lambda r: (-abs(r["shift_days"]), r["job"]))
     kpi_before, kpi_after = _kpi(base_df, base_display, base_cat), _kpi(df, display, cat)
     return {
-        "applied": len(changes),
         "kpi": {k: {"before": kpi_before[k], "after": kpi_after[k]} for k in kpi_after},
         "milestones": _diff(_milestone_rows(base_df, base_display), _milestone_rows(df, display),
                             ["name"], ["due", "last_day", "slack_days", "overrun_tasks"]),
         "jobs_moved": {"total": len(moved), "earlier": sum(1 for r in moved if r["shift_days"] < 0),
                        "later": sum(1 for r in moved if r["shift_days"] > 0), "top": moved[:top]},
-        "note": "simulation only: the open project was not changed",
     }
+
+
+@route("POST", "simulate")
+def simulate(api, params):
+    """変更を複製に当てて計算し直し、今の計画と比べる。開いているプロジェクトには何も残らない。
+
+    body: {"changes": [{"type": "team_lines", "team": "背景", "lines": 3}, …], "top": 20}
+    返り値: KPI・マイルストーンの前後と、最後の日が動いたジョブ（動いた日数の大きい順に top 件）。"""
+    changes, top = _changes_arg(params)
+    base = _fresh_schedule(api)
+    prepared = api.run_on_db(lambda: _try_on_copy(api.session.require_open(), changes))
+    return {"applied": len(changes), **_compare(base, prepared, top),
+            "note": "simulation only: the open project was not changed"}
+
+
+# -- 書き込み ---------------------------------------------------------------------------------------
+
+def _edit_label(changes, label):
+    """Undo の履歴に出す名前。エージェントが渡した説明があればそれを、無ければ件数を出す。"""
+    text = " ".join(str(label or "").split())[:80]
+    if text:
+        return tr("AI: {label}", label=text)
+    return tr("AI エージェントの変更（{n}件）", n=len(changes))
+
+
+@route("POST", "edit")
+def edit(api, params):
+    """変更を開いているプロジェクトに書く（試算と同じ変更の形）。1回の呼び出しが Undo の1回分になり、
+    画面の Ctrl+Z で戻せる。保存・確定はしない（人が画面で行う）。
+
+    body: {"changes": [...], "label": "Undo の履歴に出す説明（省略可）", "top": 20}
+    すべての変更をまず複製に当てて確かめ、1つでも当てられなければ何も書かない。
+    返り値: 試算と同じ比較に、Undo の名前・プロジェクトの状態・この変更の後の revision を足したもの。"""
+    changes, top = _changes_arg(params)
+    base = _fresh_schedule(api)
+
+    def write():
+        db = api.session.require_open()
+        prepared = _try_on_copy(db, changes)  # 先に複製で確かめる（途中で失敗して半端に書かないように）
+        label = _edit_label(changes, params.get("label"))
+        before = db.serialize_state()
+        with db.undo_group(label):
+            try:
+                _apply_all(db, changes)
+            except Exception:
+                db.restore_state(before)  # 内容を戻す（同じ内容に戻れば Undo にも積まれない）
+                raise
+        api.agent_last_edit = (db.revision, label)  # undo で、この変更の直後かを見分けるため
+        return prepared, label, db.revision, api.app_state()
+    prepared, label, revision, state = api.run_on_db(write)
+    return {"applied": len(changes), "undo_label": label, "revision": revision,
+            **_compare(base, prepared, top),
+            "project": state["project"], "plan": state["plan_band"],
+            "note": "written to the open project (not saved). The user can undo it with Ctrl+Z."}
+
+
+@route("POST", "undo")
+def undo(api, params):
+    """エージェントが edit で書いた直後の変更だけを取り消す。
+
+    body: {"revision": edit が返した revision}。その後に画面などで別の変更があれば（revision が違う・
+    最後の Undo が別のもの）、取り消さずに 409 相当のエラー（code: conflict）を返す。"""
+    try:
+        revision = int(_require(params, "revision"))
+    except (TypeError, ValueError):
+        raise ApiError("revision: integer", CODE_BAD_REQUEST) from None
+
+    def run():
+        db = api.session.require_open()
+        manager = api.session.undo_manager
+        label = manager.undo_label() if manager.can_undo() else None
+        last = getattr(api, "agent_last_edit", None)
+        if db.revision != revision or last != (revision, label):
+            raise ApiError("the project changed after this edit; ask the user to undo it on the screen",
+                           CODE_CONFLICT)
+        api.session.undo()
+        api.agent_last_edit = None
+        return label, api.app_state()
+    label, state = api.run_on_db(run)
+    return {"undone": label, "project": state["project"], "plan": state["plan_band"]}
+

@@ -230,3 +230,64 @@ def test_the_server_file_is_written_for_agents_and_removed_only_by_its_writer(se
     agent.write_server_file(server, "window", home=tmp_path)
     agent.remove_server_file(home=tmp_path)
     assert not path.exists()
+
+
+# -- 書き込み ---------------------------------------------------------------------------------------
+
+def team_lines(api, name):
+    return on_db(api, lambda db: next(t["max_lines"] for t in db.list_teams() if t["name"] == name))
+
+
+def test_edit_writes_one_undo_step_that_the_screen_can_undo(gantt):
+    a = gantt.api
+    seq = a.events.last_seq
+    r = good(post(a, "edit", {"changes": [{"type": "team_lines", "team": "チーム1", "lines": 4},
+                                          {"type": "job_priority", "job": "ジョブ2", "priority": 2}],
+                              "label": "チーム1を増やす"}))
+    assert r["applied"] == 2 and r["undo_label"] == "AI: チーム1を増やす"
+    assert r["project"]["dirty"] is True and r["project"]["undo_label"] == "AI: チーム1を増やす"
+    assert set(r["kpi"]["plan_last_day"]) == {"before", "after"}
+    assert team_lines(a, "チーム1") == 4
+    assert any(e["type"] == "db_changed" for e in a.events.poll(seq, timeout=0))  # 画面が描き直す
+    ok(a.call("undo"))  # 画面の Ctrl+Z 1回で、2つの変更がまとめて戻る
+    assert team_lines(a, "チーム1") == 2
+    assert on_db(a, lambda db: next(j["priority"] for j in db.list_jobs() if j["name"] == "ジョブ2")) is None
+
+
+def test_edit_without_a_label_names_the_undo_step_by_count(gantt):
+    r = good(post(gantt.api, "edit", {"changes": [{"type": "team_lines", "team": "チーム1", "lines": 3}]}))
+    assert r["undo_label"] == "AI エージェントの変更（1件）"
+
+
+def test_edit_writes_nothing_when_any_change_is_bad(gantt):
+    a = gantt.api
+    before = on_db(a, lambda db: (db.revision, db.is_dirty()))
+    status, body = post(a, "edit", {"changes": [{"type": "team_lines", "team": "チーム1", "lines": 4},
+                                                {"type": "job_priority", "job": "ジョブ9", "priority": 1}]})
+    assert status == 404 and body["error"].startswith("changes[1]:")
+    assert on_db(a, lambda db: (db.revision, db.is_dirty())) == before
+    assert team_lines(a, "チーム1") == 2 and ok(a.call("app_state"))["project"]["can_undo"] is False
+
+
+def test_edit_on_a_committed_plan_becomes_a_draft_for_the_user_to_commit(gantt):
+    a = gantt.api
+    good(get(a, "summary"))  # 日程を計算しておく
+    ok(a.call("plan_action", ["confirm"]))
+    assert good(get(a, "info"))["plan"]["status"] == "confirmed"
+    r = good(post(a, "edit", {"changes": [{"type": "task_days", "job": "ジョブ1", "task": "実装", "days": 9}]}))
+    assert r["plan"]["status"] == "draft"
+
+
+def test_undo_takes_back_only_the_agents_own_last_edit(gantt):
+    a = gantt.api
+    r = good(post(a, "edit", {"changes": [{"type": "team_lines", "team": "チーム1", "lines": 4}]}))
+    u = good(post(a, "undo", {"revision": r["revision"]}))
+    assert u["undone"] == r["undo_label"] and team_lines(a, "チーム1") == 2
+    assert post(a, "undo", {"revision": r["revision"]})[0] == 409  # 2回目は取り消さない
+
+    r = good(post(a, "edit", {"changes": [{"type": "team_lines", "team": "チーム1", "lines": 4}]}))
+    ok(a.call("update_team", [gantt.ids["t2"], {"max_lines": 3}]))  # その後に画面で別の変更をした
+    status, body = post(a, "undo", {"revision": r["revision"]})
+    assert status == 409 and body["code"] == "conflict"
+    assert team_lines(a, "チーム1") == 4
+    assert post(a, "undo", {})[0] == 400

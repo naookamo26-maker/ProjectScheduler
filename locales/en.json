@@ -909,5 +909,7 @@
  "衝突": "Conflict",
  "選んだ {n}件を取り込む": "Import {n} selected",
  "1つのバージョンに、2つ以上のマイルストーンを対応づけることはできません。": "A version cannot be mapped to two or more milestones.",
- "このファイルは古い形式です（ファイルのバージョン: {version}、このアプリが対応するバージョン: {supported}）。このバージョンのProjectSchedulerでは開けません。": "This file uses an old format (file version: {version}, supported by this app: {supported}). It cannot be opened with this version of ProjectScheduler."
+ "このファイルは古い形式です（ファイルのバージョン: {version}、このアプリが対応するバージョン: {supported}）。このバージョンのProjectSchedulerでは開けません。": "This file uses an old format (file version: {version}, supported by this app: {supported}). It cannot be opened with this version of ProjectScheduler.",
+ "AI: {label}": "AI: {label}",
+ "AI エージェントの変更（{n}件）": "AI agent changes ({n})"
 }
